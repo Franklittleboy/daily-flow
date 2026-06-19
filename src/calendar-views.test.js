@@ -19,7 +19,7 @@ test("calendar views keep accepted month and week behavior", () => {
   assert.match(source, /clearCalendarSnapTimer\("week"\)/);
   assert.match(source, /clearCalendarSnapTimer\("month"\)/);
   assert.match(source, /getSlidingWeekPanels\(/);
-  assert.match(source, /getWeekDays\(anchorDate,\s*this\.plugin\.data\.settings\.weekStartsOn\)/);
+  assert.match(source, /getVisibleWeekDays\(anchorDate\)/);
   assert.match(source, /tasksForDate\(date\)[\s\S]*Number\(a\.completed\) - Number\(b\.completed\)/s);
   assert.match(source, /weekdayLabels\(\)/);
   assert.match(source, /daily-flow-week-all-day/);

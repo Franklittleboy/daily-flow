@@ -31272,7 +31272,7 @@ var DailyFlowView = class extends ItemView {
     for (const anchorDate of panelStarts) {
       const panel = createEl("div", "daily-flow-week-panel");
       const week = createEl("div", "daily-flow-week");
-      const days = core.getWeekDays(anchorDate, this.plugin.data.settings.weekStartsOn);
+      const days = this.getVisibleWeekDays(anchorDate);
       if (this.weekAllDayHeight) {
         week.style.setProperty("--daily-flow-week-all-day-height", `${this.weekAllDayHeight}px`);
       }
@@ -32148,6 +32148,9 @@ var DailyFlowView = class extends ItemView {
       core.addDays(currentWeekStart, 1)
     ];
   }
+  getVisibleWeekDays(anchorDate) {
+    return Array.from({ length: 7 }, (_, index) => core.formatLocalDate(core.addDays(anchorDate, index)));
+  }
   getSlidingMonthCells(anchorDate) {
     const start = core.startOfWeek(core.addDays(anchorDate, -35), this.plugin.data.settings.weekStartsOn);
     const cells = [];
@@ -32188,7 +32191,6 @@ var DailyFlowView = class extends ItemView {
       const start = core.parseLocalDate(viewport.dataset.rangeStart);
       if (start) {
         this.anchorDate = core.addDays(start, targetIndex);
-        this.render();
       }
     }, 140);
   }

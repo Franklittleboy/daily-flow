@@ -278,7 +278,7 @@ test("week view task rows stay compact for dense daily schedules", () => {
   assert.match(source, /daily-flow-week-time-grid/);
   assert.match(source, /getSlidingWeekPanels\(/);
   assert.match(source, /core\.startOfWeek\(new Date\(\),\s*this\.plugin\.data\.settings\.weekStartsOn\)/);
-  assert.match(source, /core\.getWeekDays\(anchorDate,\s*this\.plugin\.data\.settings\.weekStartsOn\)/);
+  assert.match(source, /getVisibleWeekDays\(anchorDate\)/);
   assert.match(source, /for \(let hour = 0; hour < 24; hour \+= 1\)/);
   assert.doesNotMatch(source, /daily-flow-week-index/);
   assert.match(styles, /\.daily-flow-week-task\s*{[^}]*height:\s*18px/s);
@@ -292,6 +292,7 @@ test("week view task rows stay compact for dense daily schedules", () => {
   assert.match(styles, /\.daily-flow-week-track\s*{[^}]*height:\s*100%/s);
   assert.match(styles, /\.daily-flow-week-panel\s*{[^}]*flex:\s*0 0 100%/s);
   assert.match(styles, /\.daily-flow-week-panel\s*{[^}]*min-height:\s*100%/s);
+  assert.match(styles, /\.daily-flow-week-panel\s*{[^}]*height:\s*100%/s);
   assert.match(styles, /\.daily-flow-week\s*{[^}]*height:\s*100%/s);
   assert.match(styles, /\.daily-flow-week\s*{[^}]*grid-template-columns:\s*repeat\(7,\s*minmax\(0,\s*1fr\)\)/s);
   assert.match(styles, /\.daily-flow-week-head\s*{[^}]*grid-template-columns:\s*repeat\(7,\s*minmax\(0,\s*1fr\)\)/s);
@@ -299,6 +300,7 @@ test("week view task rows stay compact for dense daily schedules", () => {
   assert.match(styles, /\.daily-flow-week\s*{[^}]*grid-template-rows:\s*24px var\(--daily-flow-week-all-day-height,\s*minmax\(260px,\s*1fr\)\) 6px minmax\(300px,\s*1fr\)/s);
   assert.match(styles, /\.daily-flow-week\s*{[^}]*overflow:\s*hidden/s);
   assert.match(styles, /\.daily-flow-week-time-scroll\s*{[^}]*grid-column:\s*1 \/ -1/s);
+  assert.match(styles, /\.daily-flow-week-time-scroll\s*{[^}]*height:\s*100%/s);
   assert.match(styles, /\.daily-flow-week-time-scroll\s*{[^}]*overflow-y:\s*auto/s);
   assert.match(styles, /\.daily-flow-week-time-grid\s*{[^}]*grid-auto-rows:\s*64px/s);
   assert.match(styles, /\.daily-flow-week-time-label\s*{[^}]*display:\s*flex/s);
