@@ -16,6 +16,9 @@ test("calendar views keep accepted month and week behavior", () => {
   assert.match(source, /positionMonthDayListCard\(/);
   assert.match(source, /resetCalendarViewport\(/);
   assert.match(source, /getSlidingMonthCells\(/);
+  assert.match(source, /clearCalendarSnapTimer\("week"\)/);
+  assert.match(source, /clearCalendarSnapTimer\("month"\)/);
+  assert.match(source, /getSlidingWeekPanels\(/);
   assert.match(source, /getWeekDays\(anchorDate,\s*this\.plugin\.data\.settings\.weekStartsOn\)/);
   assert.match(source, /tasksForDate\(date\)[\s\S]*Number\(a\.completed\) - Number\(b\.completed\)/s);
   assert.match(source, /weekdayLabels\(\)/);
@@ -30,4 +33,5 @@ test("calendar views keep accepted month and week behavior", () => {
   assert.match(styles, /\.daily-flow-week-viewport/);
   assert.match(styles, /\.daily-flow-month-viewport/);
   assert.match(styles, /\.daily-flow-day-overflow-row/);
+  assert.doesNotMatch(source, /daily-flow-week-index/);
 });

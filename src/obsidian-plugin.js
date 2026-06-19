@@ -374,6 +374,8 @@ class DailyFlowView extends ItemView {
         mode.appendChild(option);
       }
       mode.addEventListener("change", () => {
+        this.clearCalendarSnapTimer("week");
+        this.clearCalendarSnapTimer("month");
         this.calendarMode = mode.value;
         this.calendarSessionFresh = true;
         this.closeMonthDayList();
@@ -723,7 +725,7 @@ class DailyFlowView extends ItemView {
   renderWeek(main) {
     const viewport = createEl("div", "daily-flow-week-viewport");
     const track = createEl("div", "daily-flow-week-track");
-    const panelStarts = this.getWeekPanelAnchors(this.anchorDate);
+    const panelStarts = this.getSlidingWeekPanels(this.anchorDate);
     const timeScrolls = [];
 
     for (const anchorDate of panelStarts) {
@@ -735,14 +737,12 @@ class DailyFlowView extends ItemView {
       }
 
       const head = createEl("div", "daily-flow-week-head");
-      head.appendChild(createEl("div", "daily-flow-week-index", `${this.isoWeekNumber(core.parseLocalDate(days[0]) || anchorDate)}周`));
-      for (const label of this.weekdayLabels()) {
-        head.appendChild(createEl("div", "daily-flow-week-day-name", label));
+      for (const date of days) {
+        head.appendChild(createEl("div", "daily-flow-week-day-name", this.weekdayLabelForDate(date)));
       }
       week.appendChild(head);
 
       const allDay = createEl("div", "daily-flow-week-all-day");
-      allDay.appendChild(createEl("div", "daily-flow-week-all-day-gutter"));
       for (const date of days) {
         const column = createEl("section", "daily-flow-week-column");
         if (core.isToday(date)) {
@@ -807,6 +807,12 @@ class DailyFlowView extends ItemView {
     return this.plugin.data.settings.weekStartsOn === "sunday"
       ? ["周日", ...labels.slice(0, 6)]
       : labels;
+  }
+
+  weekdayLabelForDate(dateString) {
+    const date = core.parseLocalDate(dateString);
+    const labels = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+    return date ? labels[date.getDay()] : "";
   }
 
   hourLabel(hour) {
@@ -1692,12 +1698,12 @@ class DailyFlowView extends ItemView {
     }
   }
 
-  getWeekPanelAnchors(anchorDate) {
+  getSlidingWeekPanels(anchorDate) {
     const currentWeekStart = core.startOfWeek(anchorDate, this.plugin.data.settings.weekStartsOn);
     return [
-      core.addDays(currentWeekStart, -7),
+      core.addDays(currentWeekStart, -1),
       currentWeekStart,
-      core.addDays(currentWeekStart, 7)
+      core.addDays(currentWeekStart, 1)
     ];
   }
 
@@ -1742,7 +1748,7 @@ class DailyFlowView extends ItemView {
       viewport.scrollTo({ left: targetLeft, behavior: "smooth" });
       const start = core.parseLocalDate(viewport.dataset.rangeStart);
       if (start) {
-        this.anchorDate = core.addDays(start, targetIndex * 7);
+        this.anchorDate = core.addDays(start, targetIndex);
         this.render();
       }
     }, 140);

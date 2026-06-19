@@ -30956,6 +30956,8 @@ var DailyFlowView = class extends ItemView {
         mode.appendChild(option);
       }
       mode.addEventListener("change", () => {
+        this.clearCalendarSnapTimer("week");
+        this.clearCalendarSnapTimer("month");
         this.calendarMode = mode.value;
         this.calendarSessionFresh = true;
         this.closeMonthDayList();
@@ -31265,7 +31267,7 @@ var DailyFlowView = class extends ItemView {
   renderWeek(main) {
     const viewport = createEl("div", "daily-flow-week-viewport");
     const track = createEl("div", "daily-flow-week-track");
-    const panelStarts = this.getWeekPanelAnchors(this.anchorDate);
+    const panelStarts = this.getSlidingWeekPanels(this.anchorDate);
     const timeScrolls = [];
     for (const anchorDate of panelStarts) {
       const panel = createEl("div", "daily-flow-week-panel");
@@ -31275,13 +31277,11 @@ var DailyFlowView = class extends ItemView {
         week.style.setProperty("--daily-flow-week-all-day-height", `${this.weekAllDayHeight}px`);
       }
       const head = createEl("div", "daily-flow-week-head");
-      head.appendChild(createEl("div", "daily-flow-week-index", `${this.isoWeekNumber(core.parseLocalDate(days[0]) || anchorDate)}\u5468`));
-      for (const label of this.weekdayLabels()) {
-        head.appendChild(createEl("div", "daily-flow-week-day-name", label));
+      for (const date of days) {
+        head.appendChild(createEl("div", "daily-flow-week-day-name", this.weekdayLabelForDate(date)));
       }
       week.appendChild(head);
       const allDay = createEl("div", "daily-flow-week-all-day");
-      allDay.appendChild(createEl("div", "daily-flow-week-all-day-gutter"));
       for (const date of days) {
         const column = createEl("section", "daily-flow-week-column");
         if (core.isToday(date)) {
@@ -31338,6 +31338,11 @@ var DailyFlowView = class extends ItemView {
   weekdayLabels() {
     const labels = ["\u5468\u4E00", "\u5468\u4E8C", "\u5468\u4E09", "\u5468\u56DB", "\u5468\u4E94", "\u5468\u516D", "\u5468\u65E5"];
     return this.plugin.data.settings.weekStartsOn === "sunday" ? ["\u5468\u65E5", ...labels.slice(0, 6)] : labels;
+  }
+  weekdayLabelForDate(dateString) {
+    const date = core.parseLocalDate(dateString);
+    const labels = ["\u5468\u65E5", "\u5468\u4E00", "\u5468\u4E8C", "\u5468\u4E09", "\u5468\u56DB", "\u5468\u4E94", "\u5468\u516D"];
+    return date ? labels[date.getDay()] : "";
   }
   hourLabel(hour) {
     const suffix = hour < 12 ? "AM" : "PM";
@@ -32135,12 +32140,12 @@ var DailyFlowView = class extends ItemView {
       this.calendarSnapTimers[mode] = null;
     }
   }
-  getWeekPanelAnchors(anchorDate) {
+  getSlidingWeekPanels(anchorDate) {
     const currentWeekStart = core.startOfWeek(anchorDate, this.plugin.data.settings.weekStartsOn);
     return [
-      core.addDays(currentWeekStart, -7),
+      core.addDays(currentWeekStart, -1),
       currentWeekStart,
-      core.addDays(currentWeekStart, 7)
+      core.addDays(currentWeekStart, 1)
     ];
   }
   getSlidingMonthCells(anchorDate) {
@@ -32182,7 +32187,7 @@ var DailyFlowView = class extends ItemView {
       viewport.scrollTo({ left: targetLeft, behavior: "smooth" });
       const start = core.parseLocalDate(viewport.dataset.rangeStart);
       if (start) {
-        this.anchorDate = core.addDays(start, targetIndex * 7);
+        this.anchorDate = core.addDays(start, targetIndex);
         this.render();
       }
     }, 140);
