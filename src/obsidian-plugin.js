@@ -4,6 +4,12 @@ const { markdown } = require("@codemirror/lang-markdown");
 const { EditorState, RangeSetBuilder, StateEffect, StateField } = require("@codemirror/state");
 const { Decoration, EditorView, ViewPlugin, WidgetType, keymap } = require("@codemirror/view");
 const core = require("./core");
+const {
+  FocusTimerController,
+  activeSeconds,
+  formatSeconds,
+  isPomodoroComplete
+} = require("./focus-timer-controller");
 
 const VIEW_TYPE_DAILY_FLOW = "daily-flow-view";
 const IMAGE_ATTACHMENT_EXTENSIONS = new Set(["avif", "bmp", "gif", "heic", "heif", "jpeg", "jpg", "png", "webp"]);
@@ -15,6 +21,24 @@ const TASK_LIST_PANE_MAX_WIDTH = 760;
 class DailyFlowPlugin extends Plugin {
   async onload() {
     this.data = core.normalizeData(await this.loadData());
+    this.focusTimer = new FocusTimerController({
+      activeFocus: this.data.activeFocus,
+      defaultFocusMinutes: this.data.settings.defaultFocusMinutes,
+      persistActiveFocus: async (activeFocus) => {
+        this.data = core.normalizeData({ ...this.data, activeFocus });
+        this.focusTimer.defaultFocusMinutes = this.data.settings.defaultFocusMinutes;
+        await this.saveData(this.data);
+      },
+      recordSession: async (session) => {
+        await this.setDailyData(core.createFocusSession(this.data, session));
+      }
+    });
+    this.focusTimer.subscribe(() => this.refreshFocusViews());
+    this.registerInterval(window.setInterval(() => {
+      this.focusTimer.tick(new Date()).catch(() => {});
+      this.refreshFocusViews();
+    }, 1000));
+    await this.focusTimer.tick(new Date());
 
     this.registerView(VIEW_TYPE_DAILY_FLOW, (leaf) => new DailyFlowView(leaf, this));
 
@@ -32,6 +56,9 @@ class DailyFlowPlugin extends Plugin {
   }
 
   onunload() {
+    if (this.focusTimer) {
+      this.focusTimer.destroy();
+    }
     this.app.workspace.detachLeavesOfType(VIEW_TYPE_DAILY_FLOW);
   }
 
@@ -44,7 +71,18 @@ class DailyFlowPlugin extends Plugin {
 
   async setDailyData(data) {
     this.data = core.normalizeData(data);
+    if (this.focusTimer) {
+      this.focusTimer.defaultFocusMinutes = this.data.settings.defaultFocusMinutes;
+    }
     await this.saveData(this.data);
+  }
+
+  refreshFocusViews() {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)) {
+      if (leaf.view instanceof DailyFlowView) {
+        leaf.view.render();
+      }
+    }
   }
 }
 
@@ -70,19 +108,9 @@ class DailyFlowView extends ItemView {
     this.activeMarkdownEditor = null;
     this.taskListScrollPositions = new Map();
     this.pendingInlineTaskTitleFocusId = null;
-    this.focus = {
-      taskId: null,
-      running: false,
-      paused: false,
-      mode: "pomodoro",
-      startedAt: null,
-      pausedAt: null,
-      pausedSeconds: 0,
-      elapsedSeconds: 0,
-      remainingSeconds: plugin.data.settings.defaultFocusMinutes * 60,
-      plannedMinutes: plugin.data.settings.defaultFocusMinutes,
-      intervalId: null
-    };
+    this.focusMode = plugin.data.activeFocus?.mode || "pomodoro";
+    this.focusTaskId = plugin.data.activeFocus?.taskId || null;
+    this.focusSubscription = null;
   }
 
   getViewType() {
@@ -98,12 +126,16 @@ class DailyFlowView extends ItemView {
   }
 
   async onOpen() {
+    this.focusSubscription = this.plugin.focusTimer.subscribe(() => this.render());
     this.render();
   }
 
   async onClose() {
     this.destroyActiveMarkdownEditor();
-    this.stopFocusInterval();
+    if (this.focusSubscription) {
+      this.focusSubscription();
+      this.focusSubscription = null;
+    }
   }
 
   render() {
@@ -493,8 +525,9 @@ class DailyFlowView extends ItemView {
     const timer = createButton("◎", "Focus on task", false);
     timer.addEventListener("click", () => {
       this.section = "focus";
-      this.focus.taskId = task.id;
-      this.resetFocusTimer();
+      if (!this.plugin.focusTimer.snapshot().activeFocus) {
+        this.focusTaskId = task.id;
+      }
       this.render();
     });
 
@@ -926,6 +959,7 @@ class DailyFlowView extends ItemView {
   }
 
   renderFocus(main) {
+    const focus = this.currentFocusSnapshot();
     main.appendChild(this.renderFocusHeader());
 
     const layout = createEl("div", "daily-flow-focus-layout");
@@ -939,11 +973,12 @@ class DailyFlowView extends ItemView {
     for (const task of this.plugin.data.tasks.filter((item) => !item.completed)) {
       const option = createEl("option", "", task.title);
       option.value = task.id;
-      option.selected = this.focus.taskId === task.id;
+      option.selected = this.selectedFocusTaskId() === task.id;
       taskPicker.appendChild(option);
     }
+    taskPicker.disabled = Boolean(focus.activeFocus);
     taskPicker.addEventListener("change", () => {
-      this.focus.taskId = taskPicker.value || null;
+      this.focusTaskId = taskPicker.value || null;
       this.render();
     });
     taskBinding.appendChild(taskPicker);
@@ -952,13 +987,17 @@ class DailyFlowView extends ItemView {
     ring.appendChild(createEl("div", "daily-flow-focus-time", this.currentFocusDisplay()));
 
     const controls = createEl("div", "daily-flow-focus-controls");
-    const primary = createEl("button", "daily-flow-focus-start", this.focus.running && !this.focus.paused ? "暂停" : this.focus.paused ? "继续" : "开始");
-    primary.addEventListener("click", () => this.toggleFocus());
+    const primary = createEl("button", "daily-flow-focus-start", focus.isRunning ? "暂停" : focus.isPaused ? "继续" : "开始");
+    primary.addEventListener("click", () => {
+      this.toggleFocus().catch(() => {});
+    });
     controls.appendChild(primary);
 
-    if (this.focus.running || this.focus.paused) {
+    if (focus.activeFocus) {
       const end = createEl("button", "daily-flow-focus-end", "结束");
-      end.addEventListener("click", () => this.endFocus(false));
+      end.addEventListener("click", () => {
+        this.endFocus(false).catch(() => {});
+      });
       controls.appendChild(end);
     }
 
@@ -979,19 +1018,19 @@ class DailyFlowView extends ItemView {
   }
 
   renderFocusHeader() {
+    const focus = this.currentFocusSnapshot();
     const header = createEl("header", "daily-flow-focus-header");
     header.appendChild(createEl("h2", "", "番茄专注"));
 
     const tabs = createEl("div", "daily-flow-focus-tabs");
     for (const [mode, label] of [["pomodoro", "番茄计时"], ["stopwatch", "正计时"]]) {
       const tab = createEl("button", "daily-flow-focus-tab", label);
-      if (this.focus.mode === mode) {
+      if (this.selectedFocusMode() === mode) {
         tab.addClass("is-active");
       }
       tab.addEventListener("click", () => {
-        if (this.focus.mode !== mode) {
-          this.focus.mode = mode;
-          this.resetFocusTimer();
+        if (!focus.activeFocus && this.focusMode !== mode) {
+          this.focusMode = mode;
           this.render();
         }
       });
@@ -1634,12 +1673,12 @@ class DailyFlowView extends ItemView {
     this.activeTaskDetailId = null;
     this.detailMenuOpen = false;
     this.section = "focus";
-    this.focus.taskId = taskId;
-    this.resetFocusTimer();
-    this.focus.running = true;
-    this.focus.startedAt = new Date();
-    this.startFocusInterval();
-    this.render();
+    if (this.plugin.focusTimer.snapshot().activeFocus) {
+      this.render();
+      return;
+    }
+    this.focusTaskId = taskId;
+    this.startFocus().catch(() => {});
   }
 
   renderDetailDatePicker(task) {
@@ -1757,115 +1796,80 @@ class DailyFlowView extends ItemView {
     this.render();
   }
 
-  resetFocusTimer() {
-    this.stopFocusInterval();
-    this.focus.running = false;
-    this.focus.paused = false;
-    this.focus.startedAt = null;
-    this.focus.pausedAt = null;
-    this.focus.pausedSeconds = 0;
-    this.focus.elapsedSeconds = 0;
-    this.focus.plannedMinutes = this.plugin.data.settings.defaultFocusMinutes;
-    this.focus.remainingSeconds = this.focus.plannedMinutes * 60;
+  async startFocus() {
+    await this.plugin.focusTimer.start({
+      mode: this.selectedFocusMode(),
+      taskId: this.selectedFocusTaskId(),
+      taskTitle: this.selectedFocusTaskTitle()
+    });
+    this.render();
   }
 
-  toggleFocus() {
-    if (!this.focus.running && !this.focus.paused) {
-      this.focus.running = true;
-      this.focus.paused = false;
-      this.focus.startedAt = new Date();
-      this.focus.pausedAt = null;
-      this.focus.pausedSeconds = 0;
-      this.startFocusInterval();
-    } else if (this.focus.running) {
-      this.focus.running = false;
-      this.focus.paused = true;
-      this.focus.pausedAt = new Date();
-      this.stopFocusInterval();
-    } else if (this.focus.paused) {
-      if (this.focus.pausedAt) {
-        this.focus.pausedSeconds += Math.max(0, Math.round((Date.now() - this.focus.pausedAt.getTime()) / 1000));
-      }
-      this.focus.running = true;
-      this.focus.paused = false;
-      this.focus.pausedAt = null;
-      this.startFocusInterval();
+  async toggleFocus() {
+    const focus = this.currentFocusSnapshot();
+    if (!focus.activeFocus) {
+      await this.startFocus();
+      return;
+    }
+    if (focus.isRunning) {
+      await this.plugin.focusTimer.pause();
+    } else if (focus.isPaused) {
+      await this.plugin.focusTimer.resume();
     }
     this.render();
   }
 
-  startFocusInterval() {
-    this.stopFocusInterval();
-    this.focus.intervalId = window.setInterval(() => {
-      if (!this.focus.running) {
-        return;
-      }
-      if (this.focus.mode === "stopwatch") {
-        this.focus.elapsedSeconds += 1;
-        this.render();
-        return;
-      }
-      this.focus.remainingSeconds = Math.max(0, this.focus.remainingSeconds - 1);
-      if (this.focus.remainingSeconds === 0) {
-        this.endFocus(true);
-      } else {
-        this.render();
-      }
-    }, 1000);
-  }
-
-  stopFocusInterval() {
-    if (this.focus.intervalId) {
-      window.clearInterval(this.focus.intervalId);
-      this.focus.intervalId = null;
-    }
-  }
-
   activeFocusSeconds(endedAt) {
-    if (!this.focus.startedAt) {
-      return 0;
-    }
-    if (this.focus.mode === "stopwatch") {
-      return this.focus.elapsedSeconds;
-    }
-    const totalSeconds = Math.max(0, Math.round((endedAt.getTime() - this.focus.startedAt.getTime()) / 1000));
-    const currentPause = this.focus.pausedAt
-      ? Math.max(0, Math.round((endedAt.getTime() - this.focus.pausedAt.getTime()) / 1000))
-      : 0;
-    return Math.max(0, totalSeconds - this.focus.pausedSeconds - currentPause);
+    const activeFocus = this.plugin.focusTimer.snapshot(endedAt).activeFocus;
+    const pausedSeconds = activeFocus?.pausedSeconds || 0;
+    return activeSeconds(activeFocus, endedAt) + pausedSeconds - pausedSeconds;
   }
 
   async endFocus(completed) {
-    if (!this.focus.startedAt) {
-      this.resetFocusTimer();
+    const focus = this.currentFocusSnapshot();
+    if (!focus.activeFocus) {
       this.render();
       return;
     }
-    const endedAt = new Date();
-    const elapsedSeconds = this.activeFocusSeconds(endedAt);
-    const actualMinutes = Math.max(1, Math.round(elapsedSeconds / 60));
-    await this.plugin.setDailyData(core.createFocusSession(this.plugin.data, {
-      taskId: this.focus.taskId,
-      startedAt: this.focus.startedAt.toISOString(),
-      endedAt: endedAt.toISOString(),
-      plannedMinutes: this.focus.plannedMinutes,
-      actualMinutes,
-      completed
-    }));
-    this.resetFocusTimer();
+    await this.plugin.focusTimer.end(completed);
     this.render();
   }
 
   formatSeconds(seconds) {
-    const minutes = Math.floor(seconds / 60);
-    const remainder = seconds % 60;
-    return `${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`;
+    return formatSeconds(seconds);
   }
 
   currentFocusDisplay() {
-    return this.focus.mode === "stopwatch"
-      ? this.formatSeconds(this.focus.elapsedSeconds)
-      : this.formatSeconds(this.focus.remainingSeconds);
+    const focus = this.currentFocusSnapshot();
+    return this.formatSeconds(focus.displaySeconds);
+  }
+
+  currentFocusSnapshot(now = new Date()) {
+    const focus = this.plugin.focusTimer.snapshot(now);
+    if (focus.activeFocus) {
+      this.focusMode = focus.activeFocus.mode;
+      this.focusTaskId = focus.activeFocus.taskId;
+    }
+    return focus;
+  }
+
+  selectedFocusMode() {
+    const activeFocus = this.plugin.focusTimer.snapshot().activeFocus;
+    return activeFocus ? activeFocus.mode : this.focusMode;
+  }
+
+  selectedFocusTaskId() {
+    const activeFocus = this.plugin.focusTimer.snapshot().activeFocus;
+    return activeFocus ? activeFocus.taskId : this.focusTaskId;
+  }
+
+  selectedFocusTaskTitle() {
+    const activeFocus = this.plugin.focusTimer.snapshot().activeFocus;
+    if (activeFocus) {
+      return activeFocus.taskTitle;
+    }
+    const task = this.plugin.data.tasks.find((item) => item.id === this.focusTaskId);
+    return task?.title || "自由专注";
   }
 
   formatFocusDate(value) {
