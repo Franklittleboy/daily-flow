@@ -2,7 +2,7 @@
 
 **Date:** 2026-06-20
 
-**Status:** Approved architecture; written specification pending user review
+**Status:** Approved for implementation planning
 
 ## Summary
 
