@@ -52,6 +52,35 @@ test("empty slash command settings fall back to DailyFlow defaults", () => {
   ]);
 });
 
+test("focus companion settings and active focus have safe defaults", () => {
+  const data = normalizeData({});
+  assert.equal(data.activeFocus, null);
+  assert.equal(data.settings.focusCompanionEnabled, true);
+  assert.equal(data.settings.focusCompanionToken, "");
+});
+
+test("normalizeData preserves a valid active focus snapshot", () => {
+  const data = normalizeData({
+    activeFocus: {
+      sessionId: "focus-active-1",
+      mode: "pomodoro",
+      status: "paused",
+      taskId: null,
+      taskTitle: "自由专注",
+      startedAt: "2026-06-20T01:00:00.000Z",
+      pausedAt: "2026-06-20T01:10:00.000Z",
+      pausedSeconds: 12,
+      plannedSeconds: 1500,
+      revision: 2,
+      updatedAt: "2026-06-20T01:10:00.000Z"
+    }
+  });
+
+  assert.equal(data.activeFocus.sessionId, "focus-active-1");
+  assert.equal(data.activeFocus.status, "paused");
+  assert.equal(data.activeFocus.plannedSeconds, 1500);
+});
+
 test("createTask adds a dated incomplete task", () => {
   const data = createEmptyData();
   const result = createTask(data, {
@@ -214,6 +243,8 @@ test("updateSettings merges supported settings", () => {
     defaultFocusMinutes: 45,
     weekStartsOn: "sunday",
     showCompletedTasks: true,
+    focusCompanionEnabled: true,
+    focusCompanionToken: "",
     taskListPaneWidth: 540,
     taskNavPaneWidth: 320,
     collapsedTaskGroups: ["today:overdue", "inbox:noDate"],

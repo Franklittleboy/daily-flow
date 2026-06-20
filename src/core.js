@@ -8,6 +8,8 @@ const DEFAULT_SETTINGS = {
   defaultFocusMinutes: 25,
   weekStartsOn: "monday",
   showCompletedTasks: false,
+  focusCompanionEnabled: true,
+  focusCompanionToken: "",
   taskListPaneWidth: 540,
   taskNavPaneWidth: 320,
   collapsedTaskGroups: [],
@@ -157,6 +159,7 @@ function createEmptyData() {
   return {
     tasks: [],
     focusSessions: [],
+    activeFocus: null,
     settings: cloneSettings(DEFAULT_SETTINGS)
   };
 }
@@ -184,6 +187,8 @@ function normalizeSlashCommands(commands) {
 function cloneSettings(settings) {
   return {
     ...settings,
+    focusCompanionEnabled: settings?.focusCompanionEnabled !== false,
+    focusCompanionToken: typeof settings?.focusCompanionToken === "string" ? settings.focusCompanionToken : "",
     collapsedTaskGroups: Array.isArray(settings?.collapsedTaskGroups) ? [...settings.collapsedTaskGroups] : [],
     slashCommands: normalizeSlashCommands(settings?.slashCommands)
   };
@@ -202,6 +207,12 @@ function normalizeSettings(settings) {
   }
   if (typeof settings.showCompletedTasks === "boolean") {
     next.showCompletedTasks = settings.showCompletedTasks;
+  }
+  if (typeof settings.focusCompanionEnabled === "boolean") {
+    next.focusCompanionEnabled = settings.focusCompanionEnabled;
+  }
+  if (typeof settings.focusCompanionToken === "string") {
+    next.focusCompanionToken = settings.focusCompanionToken;
   }
   if (Number.isFinite(settings.taskListPaneWidth)) {
     next.taskListPaneWidth = Math.min(760, Math.max(360, Math.round(settings.taskListPaneWidth)));
@@ -287,6 +298,69 @@ function normalizeFocusSession(session) {
   };
 }
 
+function isIsoDateString(value) {
+  return typeof value === "string" && Number.isFinite(Date.parse(value));
+}
+
+function normalizeActiveFocus(activeFocus) {
+  if (!activeFocus || typeof activeFocus !== "object") {
+    return null;
+  }
+
+  const sessionId = typeof activeFocus.sessionId === "string" ? activeFocus.sessionId.trim() : "";
+  if (!sessionId) {
+    return null;
+  }
+
+  const mode = activeFocus.mode === "pomodoro" || activeFocus.mode === "stopwatch" ? activeFocus.mode : "";
+  const status = activeFocus.status === "running" || activeFocus.status === "paused" ? activeFocus.status : "";
+  if (!mode || !status) {
+    return null;
+  }
+
+  if (!isIsoDateString(activeFocus.startedAt) || !isIsoDateString(activeFocus.updatedAt)) {
+    return null;
+  }
+
+  if (!Number.isInteger(activeFocus.plannedSeconds) || activeFocus.plannedSeconds <= 0) {
+    return null;
+  }
+
+  if (!Number.isInteger(activeFocus.pausedSeconds) || activeFocus.pausedSeconds < 0) {
+    return null;
+  }
+
+  if (!Number.isInteger(activeFocus.revision) || activeFocus.revision <= 0) {
+    return null;
+  }
+
+  let pausedAt = null;
+  if (status === "paused") {
+    if (!isIsoDateString(activeFocus.pausedAt)) {
+      return null;
+    }
+    pausedAt = activeFocus.pausedAt;
+  } else if (activeFocus.pausedAt != null) {
+    return null;
+  }
+
+  return {
+    sessionId,
+    mode,
+    status,
+    taskId: typeof activeFocus.taskId === "string" && activeFocus.taskId ? activeFocus.taskId : null,
+    taskTitle: typeof activeFocus.taskTitle === "string" && activeFocus.taskTitle.trim()
+      ? activeFocus.taskTitle.trim()
+      : "自由专注",
+    startedAt: activeFocus.startedAt,
+    pausedAt,
+    pausedSeconds: activeFocus.pausedSeconds,
+    plannedSeconds: activeFocus.plannedSeconds,
+    revision: activeFocus.revision,
+    updatedAt: activeFocus.updatedAt
+  };
+}
+
 function normalizeData(raw) {
   const source = raw && typeof raw === "object" ? raw : {};
   return {
@@ -294,6 +368,7 @@ function normalizeData(raw) {
     focusSessions: Array.isArray(source.focusSessions)
       ? source.focusSessions.map(normalizeFocusSession).filter(Boolean)
       : [],
+    activeFocus: normalizeActiveFocus(source.activeFocus),
     settings: normalizeSettings(source.settings)
   };
 }
@@ -303,6 +378,7 @@ function cloneData(data) {
   return {
     tasks: normalized.tasks.map((task) => ({ ...task })),
     focusSessions: normalized.focusSessions.map((session) => ({ ...session })),
+    activeFocus: normalized.activeFocus ? { ...normalized.activeFocus } : null,
     settings: cloneSettings(normalized.settings)
   };
 }
