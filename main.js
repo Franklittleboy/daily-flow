@@ -30225,6 +30225,8 @@ var require_core = __commonJS({
       defaultFocusMinutes: 25,
       weekStartsOn: "monday",
       showCompletedTasks: false,
+      focusCompanionEnabled: true,
+      focusCompanionToken: "",
       taskListPaneWidth: 540,
       taskNavPaneWidth: 320,
       collapsedTaskGroups: [],
@@ -30356,6 +30358,7 @@ var require_core = __commonJS({
       return {
         tasks: [],
         focusSessions: [],
+        activeFocus: null,
         settings: cloneSettings(DEFAULT_SETTINGS)
       };
     }
@@ -30380,6 +30383,8 @@ var require_core = __commonJS({
     function cloneSettings(settings) {
       return {
         ...settings,
+        focusCompanionEnabled: settings?.focusCompanionEnabled !== false,
+        focusCompanionToken: typeof settings?.focusCompanionToken === "string" ? settings.focusCompanionToken : "",
         collapsedTaskGroups: Array.isArray(settings?.collapsedTaskGroups) ? [...settings.collapsedTaskGroups] : [],
         slashCommands: normalizeSlashCommands(settings?.slashCommands)
       };
@@ -30397,6 +30402,12 @@ var require_core = __commonJS({
       }
       if (typeof settings.showCompletedTasks === "boolean") {
         next.showCompletedTasks = settings.showCompletedTasks;
+      }
+      if (typeof settings.focusCompanionEnabled === "boolean") {
+        next.focusCompanionEnabled = settings.focusCompanionEnabled;
+      }
+      if (typeof settings.focusCompanionToken === "string") {
+        next.focusCompanionToken = settings.focusCompanionToken;
       }
       if (Number.isFinite(settings.taskListPaneWidth)) {
         next.taskListPaneWidth = Math.min(760, Math.max(360, Math.round(settings.taskListPaneWidth)));
@@ -30477,11 +30488,63 @@ var require_core = __commonJS({
         completed: Boolean(session.completed)
       };
     }
+    function isIsoDateString(value) {
+      return typeof value === "string" && Number.isFinite(Date.parse(value));
+    }
+    function normalizeActiveFocus(activeFocus) {
+      if (!activeFocus || typeof activeFocus !== "object") {
+        return null;
+      }
+      const sessionId = typeof activeFocus.sessionId === "string" ? activeFocus.sessionId.trim() : "";
+      if (!sessionId) {
+        return null;
+      }
+      const mode = activeFocus.mode === "pomodoro" || activeFocus.mode === "stopwatch" ? activeFocus.mode : "";
+      const status = activeFocus.status === "running" || activeFocus.status === "paused" ? activeFocus.status : "";
+      if (!mode || !status) {
+        return null;
+      }
+      if (!isIsoDateString(activeFocus.startedAt) || !isIsoDateString(activeFocus.updatedAt)) {
+        return null;
+      }
+      if (!Number.isInteger(activeFocus.plannedSeconds) || activeFocus.plannedSeconds <= 0) {
+        return null;
+      }
+      if (!Number.isInteger(activeFocus.pausedSeconds) || activeFocus.pausedSeconds < 0) {
+        return null;
+      }
+      if (!Number.isInteger(activeFocus.revision) || activeFocus.revision <= 0) {
+        return null;
+      }
+      let pausedAt = null;
+      if (status === "paused") {
+        if (!isIsoDateString(activeFocus.pausedAt)) {
+          return null;
+        }
+        pausedAt = activeFocus.pausedAt;
+      } else if (activeFocus.pausedAt != null) {
+        return null;
+      }
+      return {
+        sessionId,
+        mode,
+        status,
+        taskId: typeof activeFocus.taskId === "string" && activeFocus.taskId ? activeFocus.taskId : null,
+        taskTitle: typeof activeFocus.taskTitle === "string" && activeFocus.taskTitle.trim() ? activeFocus.taskTitle.trim() : "\u81EA\u7531\u4E13\u6CE8",
+        startedAt: activeFocus.startedAt,
+        pausedAt,
+        pausedSeconds: activeFocus.pausedSeconds,
+        plannedSeconds: activeFocus.plannedSeconds,
+        revision: activeFocus.revision,
+        updatedAt: activeFocus.updatedAt
+      };
+    }
     function normalizeData(raw) {
       const source = raw && typeof raw === "object" ? raw : {};
       return {
         tasks: Array.isArray(source.tasks) ? source.tasks.map(normalizeTask).filter(Boolean) : [],
         focusSessions: Array.isArray(source.focusSessions) ? source.focusSessions.map(normalizeFocusSession).filter(Boolean) : [],
+        activeFocus: normalizeActiveFocus(source.activeFocus),
         settings: normalizeSettings(source.settings)
       };
     }
@@ -30490,6 +30553,7 @@ var require_core = __commonJS({
       return {
         tasks: normalized.tasks.map((task) => ({ ...task })),
         focusSessions: normalized.focusSessions.map((session) => ({ ...session })),
+        activeFocus: normalized.activeFocus ? { ...normalized.activeFocus } : null,
         settings: cloneSettings(normalized.settings)
       };
     }
@@ -30636,22 +30700,631 @@ var require_core = __commonJS({
   }
 });
 
+// src/focus-timer-controller.js
+var require_focus_timer_controller = __commonJS({
+  "src/focus-timer-controller.js"(exports2, module2) {
+    function cloneActiveFocus(activeFocus) {
+      return activeFocus ? { ...activeFocus } : null;
+    }
+    function normalizeNow(now) {
+      if (now instanceof Date) {
+        return now;
+      }
+      return /* @__PURE__ */ new Date();
+    }
+    function activeSeconds2(activeFocus, now = /* @__PURE__ */ new Date()) {
+      if (!activeFocus) {
+        return 0;
+      }
+      const startedAt = Date.parse(activeFocus.startedAt);
+      if (!Number.isFinite(startedAt)) {
+        return 0;
+      }
+      if (activeFocus.mode === "stopwatch") {
+        const endedAt2 = activeFocus.status === "paused" && activeFocus.pausedAt ? Date.parse(activeFocus.pausedAt) : normalizeNow(now).getTime();
+        return Math.max(0, Math.round((endedAt2 - startedAt) / 1e3) - activeFocus.pausedSeconds);
+      }
+      const endedAt = activeFocus.status === "paused" && activeFocus.pausedAt ? Date.parse(activeFocus.pausedAt) : normalizeNow(now).getTime();
+      return Math.max(0, Math.round((endedAt - startedAt) / 1e3) - activeFocus.pausedSeconds);
+    }
+    function displaySeconds(activeFocus, now = /* @__PURE__ */ new Date()) {
+      if (!activeFocus) {
+        return 0;
+      }
+      if (activeFocus.mode === "stopwatch") {
+        return activeSeconds2(activeFocus, now);
+      }
+      return Math.max(0, activeFocus.plannedSeconds - activeSeconds2(activeFocus, now));
+    }
+    function formatSeconds2(seconds) {
+      const safeSeconds = Math.max(0, Math.round(seconds));
+      const minutes = Math.floor(safeSeconds / 60);
+      const remainder = safeSeconds % 60;
+      return `${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`;
+    }
+    function isPomodoroComplete2(activeFocus, now = /* @__PURE__ */ new Date()) {
+      return Boolean(activeFocus && activeFocus.mode === "pomodoro" && displaySeconds(activeFocus, now) === 0);
+    }
+    var FocusTimerController2 = class {
+      constructor(options = {}) {
+        this.defaultFocusMinutes = Number.isFinite(options.defaultFocusMinutes) && options.defaultFocusMinutes > 0 ? Math.round(options.defaultFocusMinutes) : 25;
+        this.now = typeof options.now === "function" ? options.now : () => /* @__PURE__ */ new Date();
+        this.createId = typeof options.createId === "function" ? options.createId : (() => `focus-${Date.now()}`);
+        this.persistActiveFocus = typeof options.persistActiveFocus === "function" ? options.persistActiveFocus : (async () => {
+        });
+        this.recordSession = typeof options.recordSession === "function" ? options.recordSession : (async () => {
+        });
+        this.activeFocus = cloneActiveFocus(options.activeFocus);
+        this.listeners = /* @__PURE__ */ new Set();
+        this.inFlightEnd = null;
+        this.destroyed = false;
+      }
+      subscribe(listener) {
+        if (typeof listener !== "function") {
+          return () => {
+          };
+        }
+        this.listeners.add(listener);
+        return () => {
+          this.listeners.delete(listener);
+        };
+      }
+      snapshot(now = this.now()) {
+        const activeFocus = cloneActiveFocus(this.activeFocus);
+        const plannedSeconds = activeFocus ? activeFocus.plannedSeconds : this.defaultFocusMinutes * 60;
+        const seconds = activeFocus ? displaySeconds(activeFocus, now) : plannedSeconds;
+        return {
+          activeFocus,
+          mode: activeFocus?.mode || "pomodoro",
+          status: activeFocus?.status || "idle",
+          taskId: activeFocus?.taskId || null,
+          taskTitle: activeFocus?.taskTitle || "\u81EA\u7531\u4E13\u6CE8",
+          displaySeconds: seconds,
+          formattedDisplay: formatSeconds2(seconds),
+          isRunning: activeFocus?.status === "running",
+          isPaused: activeFocus?.status === "paused"
+        };
+      }
+      async start(input, now = this.now()) {
+        if (this.activeFocus) {
+          throw new Error("A focus session is already active");
+        }
+        const startedAt = normalizeNow(now);
+        const next = {
+          sessionId: this.createId(),
+          mode: input?.mode === "stopwatch" ? "stopwatch" : "pomodoro",
+          status: "running",
+          taskId: typeof input?.taskId === "string" && input.taskId ? input.taskId : null,
+          taskTitle: typeof input?.taskTitle === "string" && input.taskTitle.trim() ? input.taskTitle.trim() : "\u81EA\u7531\u4E13\u6CE8",
+          startedAt: startedAt.toISOString(),
+          pausedAt: null,
+          pausedSeconds: 0,
+          plannedSeconds: this.defaultFocusMinutes * 60,
+          revision: 1,
+          updatedAt: startedAt.toISOString()
+        };
+        await this.persistActiveFocus(next);
+        this.activeFocus = next;
+        this.notify(startedAt);
+        return this.snapshot(startedAt);
+      }
+      async pause(now = this.now(), expected) {
+        const current = this.requireActiveFocus();
+        this.assertExpected(current, expected);
+        if (current.status !== "running") {
+          throw new Error("Focus session is not running");
+        }
+        const pausedAt = normalizeNow(now);
+        const next = {
+          ...current,
+          status: "paused",
+          pausedAt: pausedAt.toISOString(),
+          revision: current.revision + 1,
+          updatedAt: pausedAt.toISOString()
+        };
+        await this.persistActiveFocus(next);
+        this.activeFocus = next;
+        this.notify(pausedAt);
+        return this.snapshot(pausedAt);
+      }
+      async resume(now = this.now(), expected) {
+        const current = this.requireActiveFocus();
+        this.assertExpected(current, expected);
+        if (current.status !== "paused" || !current.pausedAt) {
+          throw new Error("Focus session is not paused");
+        }
+        const resumedAt = normalizeNow(now);
+        const pauseStartedAt = Date.parse(current.pausedAt);
+        const pauseSeconds = Number.isFinite(pauseStartedAt) ? Math.max(0, Math.round((resumedAt.getTime() - pauseStartedAt) / 1e3)) : 0;
+        const next = {
+          ...current,
+          status: "running",
+          pausedAt: null,
+          pausedSeconds: current.pausedSeconds + pauseSeconds,
+          revision: current.revision + 1,
+          updatedAt: resumedAt.toISOString()
+        };
+        await this.persistActiveFocus(next);
+        this.activeFocus = next;
+        this.notify(resumedAt);
+        return this.snapshot(resumedAt);
+      }
+      async end(completed, now = this.now(), expected) {
+        const current = this.requireActiveFocus();
+        this.assertExpected(current, expected);
+        const endedAt = normalizeNow(now);
+        const session = {
+          taskId: current.taskId,
+          startedAt: current.startedAt,
+          endedAt: endedAt.toISOString(),
+          plannedMinutes: Math.max(1, Math.round(current.plannedSeconds / 60)),
+          actualMinutes: Math.max(1, Math.round(activeSeconds2(current, endedAt) / 60)),
+          completed: Boolean(completed)
+        };
+        await this.recordSession(session);
+        await this.persistActiveFocus(null);
+        this.activeFocus = null;
+        this.notify(endedAt);
+        return session;
+      }
+      async tick(now = this.now()) {
+        if (!this.activeFocus || this.activeFocus.status !== "running" || this.activeFocus.mode !== "pomodoro") {
+          return this.snapshot(now);
+        }
+        if (!isPomodoroComplete2(this.activeFocus, now)) {
+          return this.snapshot(now);
+        }
+        if (!this.inFlightEnd) {
+          this.inFlightEnd = this.end(true, now, {
+            sessionId: this.activeFocus.sessionId,
+            revision: this.activeFocus.revision
+          }).finally(() => {
+            this.inFlightEnd = null;
+          });
+        }
+        await this.inFlightEnd;
+        return this.snapshot(now);
+      }
+      destroy() {
+        this.destroyed = true;
+        this.listeners.clear();
+      }
+      requireActiveFocus() {
+        if (!this.activeFocus) {
+          throw new Error("No active focus session");
+        }
+        return this.activeFocus;
+      }
+      assertExpected(current, expected) {
+        if (!expected) {
+          return;
+        }
+        if (expected.sessionId && expected.sessionId !== current.sessionId) {
+          throw new Error("Stale focus session");
+        }
+        if (Number.isInteger(expected.revision) && expected.revision !== current.revision) {
+          throw new Error("Stale focus revision");
+        }
+      }
+      notify(now = this.now()) {
+        if (this.destroyed) {
+          return;
+        }
+        const snapshot = this.snapshot(now);
+        for (const listener of this.listeners) {
+          listener(snapshot);
+        }
+      }
+    };
+    module2.exports = {
+      FocusTimerController: FocusTimerController2,
+      activeSeconds: activeSeconds2,
+      displaySeconds,
+      formatSeconds: formatSeconds2,
+      isPomodoroComplete: isPomodoroComplete2
+    };
+  }
+});
+
+// src/focus-companion-protocol.js
+var require_focus_companion_protocol = __commonJS({
+  "src/focus-companion-protocol.js"(exports2, module2) {
+    var PROTOCOL_VERSION = 1;
+    var COMPANION_PORT = 47321;
+    var ERROR_CODES = Object.freeze([
+      "unauthorized",
+      "unsupported_protocol",
+      "invalid_message",
+      "no_active_session",
+      "session_mismatch",
+      "revision_mismatch",
+      "invalid_transition",
+      "persistence_failed"
+    ]);
+    var MESSAGE_TYPES = /* @__PURE__ */ new Set([
+      "hello",
+      "request-state",
+      "state",
+      "pause",
+      "resume",
+      "end",
+      "open-dailyflow",
+      "request-settings",
+      "set-autostart",
+      "autostart-status",
+      "show-widget",
+      "command-result"
+    ]);
+    var REQUEST_ID_REQUIRED_TYPES = /* @__PURE__ */ new Set([
+      "hello",
+      "request-state",
+      "pause",
+      "resume",
+      "end",
+      "open-dailyflow",
+      "request-settings",
+      "set-autostart",
+      "autostart-status",
+      "command-result"
+    ]);
+    function createEnvelope(type, payload = {}, requestId) {
+      const message = {
+        protocolVersion: PROTOCOL_VERSION,
+        type,
+        payload: payload && typeof payload === "object" ? payload : {}
+      };
+      if (requestId !== void 0) {
+        message.requestId = requestId;
+      }
+      return message;
+    }
+    function parseMessage(raw) {
+      let message;
+      try {
+        message = JSON.parse(raw);
+      } catch {
+        return invalid("Message must be valid JSON.");
+      }
+      if (!message || typeof message !== "object" || Array.isArray(message)) {
+        return invalid("Message must be an object.");
+      }
+      if (message.protocolVersion !== PROTOCOL_VERSION) {
+        return {
+          ok: false,
+          error: {
+            code: "unsupported_protocol",
+            message: "Unsupported protocol version."
+          }
+        };
+      }
+      if (!MESSAGE_TYPES.has(message.type)) {
+        return invalid("Message type is not supported.");
+      }
+      if (REQUEST_ID_REQUIRED_TYPES.has(message.type)) {
+        if (typeof message.requestId !== "string" || !message.requestId.trim()) {
+          return invalid("Message type requires a requestId.");
+        }
+      } else if (Object.hasOwn(message, "requestId") && typeof message.requestId !== "string") {
+        return invalid("requestId must be a string when present.");
+      }
+      if (!Object.hasOwn(message, "payload")) {
+        message.payload = {};
+      } else if (!message.payload || typeof message.payload !== "object" || Array.isArray(message.payload)) {
+        return invalid("payload must be an object.");
+      }
+      return {
+        ok: true,
+        message: {
+          protocolVersion: PROTOCOL_VERSION,
+          type: message.type,
+          ...Object.hasOwn(message, "requestId") ? { requestId: message.requestId } : {},
+          payload: message.payload
+        }
+      };
+    }
+    function validateExpectedState(activeFocus, expected) {
+      if (!activeFocus) {
+        return {
+          ok: false,
+          error: {
+            code: "no_active_session",
+            message: "No focus session is active."
+          }
+        };
+      }
+      if (!expected || typeof expected !== "object") {
+        return { ok: true };
+      }
+      if (typeof expected.sessionId === "string" && expected.sessionId && expected.sessionId !== activeFocus.sessionId) {
+        return {
+          ok: false,
+          error: {
+            code: "session_mismatch",
+            message: "Command targeted a different focus session."
+          }
+        };
+      }
+      if (Number.isInteger(expected.revision) && expected.revision !== activeFocus.revision) {
+        return {
+          ok: false,
+          error: {
+            code: "revision_mismatch",
+            message: "Command revision is stale."
+          }
+        };
+      }
+      return { ok: true };
+    }
+    function reconnectDelay(attempt) {
+      if (attempt <= 0) {
+        return 1e3;
+      }
+      if (attempt === 1) {
+        return 2e3;
+      }
+      if (attempt === 2) {
+        return 5e3;
+      }
+      if (attempt === 3) {
+        return 1e4;
+      }
+      return 3e4;
+    }
+    function invalid(message) {
+      return {
+        ok: false,
+        error: {
+          code: "invalid_message",
+          message
+        }
+      };
+    }
+    module2.exports = {
+      PROTOCOL_VERSION,
+      COMPANION_PORT,
+      ERROR_CODES,
+      createEnvelope,
+      parseMessage,
+      validateExpectedState,
+      reconnectDelay
+    };
+  }
+});
+
+// src/focus-companion-bridge.js
+var require_focus_companion_bridge = __commonJS({
+  "src/focus-companion-bridge.js"(exports2, module2) {
+    var {
+      COMPANION_PORT,
+      createEnvelope,
+      parseMessage,
+      reconnectDelay,
+      validateExpectedState
+    } = require_focus_companion_protocol();
+    var FocusCompanionBridge2 = class {
+      constructor(options = {}) {
+        this.controller = options.controller;
+        this.token = options.token || "";
+        this.pluginVersion = options.pluginVersion || "";
+        this.WebSocketImpl = options.WebSocketImpl;
+        this.openExternal = options.openExternal || (async () => {
+        });
+        this.activateFocusView = options.activateFocusView || (async () => {
+        });
+        this.setTimeoutImpl = options.setTimeoutImpl || setTimeout;
+        this.clearTimeoutImpl = options.clearTimeoutImpl || clearTimeout;
+        this.onStatus = options.onStatus || (() => {
+        });
+        this.socket = null;
+        this.connected = false;
+        this.connecting = false;
+        this.destroyed = false;
+        this.retryAttempt = 0;
+        this.retryHandle = null;
+        this.lastLaunchSessionId = null;
+        this.unsubscribe = this.controller?.subscribe?.((snapshot) => {
+          if (this.connected) {
+            this.sendState(snapshot);
+          }
+        }) || null;
+      }
+      connect() {
+        if (this.destroyed || this.connecting || this.socket) {
+          return;
+        }
+        this.connecting = true;
+        const socket = new this.WebSocketImpl(`ws://127.0.0.1:${COMPANION_PORT}`);
+        this.socket = socket;
+        socket.addEventListener("open", () => {
+          this.connecting = false;
+          this.connected = true;
+          this.retryAttempt = 0;
+          this.onStatus("connected");
+          socket.send(JSON.stringify(createEnvelope("hello", {
+            token: this.token,
+            pluginVersion: this.pluginVersion
+          }, "hello")));
+          this.sendState(this.controller.snapshot());
+        });
+        socket.addEventListener("message", (event) => {
+          this.handleMessage(event.data).catch(() => {
+          });
+        });
+        socket.addEventListener("error", () => {
+          this.onStatus("disconnected");
+        });
+        socket.addEventListener("close", () => {
+          const currentSocket = this.socket;
+          if (currentSocket === socket) {
+            this.socket = null;
+          }
+          this.connecting = false;
+          this.connected = false;
+          this.onStatus("disconnected");
+          if (!this.destroyed) {
+            this.scheduleReconnect();
+          }
+        });
+      }
+      disconnect() {
+        this.clearReconnect();
+        if (this.socket) {
+          this.socket.close();
+          this.socket = null;
+        }
+        this.connecting = false;
+        this.connected = false;
+        this.onStatus("disconnected");
+      }
+      async launchForFocus(sessionId) {
+        if (!sessionId || this.lastLaunchSessionId === sessionId) {
+          return;
+        }
+        this.lastLaunchSessionId = sessionId;
+        await this.openExternal("dailyflow-companion://show");
+      }
+      requestSettings() {
+        this.send("request-settings", {}, "request-settings");
+      }
+      setLaunchAtLogin(enabled) {
+        this.send("set-autostart", { enabled: Boolean(enabled) }, "set-autostart");
+      }
+      destroy() {
+        this.destroyed = true;
+        if (this.unsubscribe) {
+          this.unsubscribe();
+          this.unsubscribe = null;
+        }
+        this.disconnect();
+      }
+      clearReconnect() {
+        if (this.retryHandle) {
+          this.clearTimeoutImpl(this.retryHandle);
+          this.retryHandle = null;
+        }
+      }
+      scheduleReconnect() {
+        this.clearReconnect();
+        const delay = reconnectDelay(this.retryAttempt);
+        this.retryHandle = this.setTimeoutImpl(() => {
+          this.retryHandle = null;
+          this.connect();
+        }, delay);
+        this.retryAttempt += 1;
+      }
+      send(type, payload = {}, requestId) {
+        if (!this.socket || !this.connected) {
+          return;
+        }
+        this.socket.send(JSON.stringify(createEnvelope(type, payload, requestId)));
+      }
+      sendState(snapshot = this.controller.snapshot()) {
+        this.send("state", { snapshot });
+      }
+      async handleMessage(raw) {
+        const parsed = parseMessage(raw);
+        if (!parsed.ok) {
+          return;
+        }
+        const { message } = parsed;
+        if (message.type === "pause") {
+          await this.runControllerCommand(message, () => this.controller.pause(void 0, message.payload));
+          return;
+        }
+        if (message.type === "resume") {
+          await this.runControllerCommand(message, () => this.controller.resume(void 0, message.payload));
+          return;
+        }
+        if (message.type === "end") {
+          await this.runControllerCommand(message, () => this.controller.end(Boolean(message.payload.completed), void 0, {
+            sessionId: message.payload.sessionId,
+            revision: message.payload.revision
+          }));
+          return;
+        }
+        if (message.type === "open-dailyflow") {
+          await this.activateFocusView();
+        }
+      }
+      async runControllerCommand(message, action) {
+        const snapshot = this.controller.snapshot();
+        const validation = validateExpectedState(snapshot.activeFocus, message.payload);
+        if (!validation.ok) {
+          this.send("command-result", { ok: false, error: validation.error }, message.requestId);
+          this.sendState(snapshot);
+          return;
+        }
+        try {
+          await action();
+          this.send("command-result", { ok: true }, message.requestId);
+          this.sendState(this.controller.snapshot());
+        } catch (error) {
+          this.send("command-result", {
+            ok: false,
+            error: {
+              code: "invalid_transition",
+              message: error?.message || "Command failed."
+            }
+          }, message.requestId);
+          this.sendState(this.controller.snapshot());
+        }
+      }
+    };
+    module2.exports = {
+      FocusCompanionBridge: FocusCompanionBridge2
+    };
+  }
+});
+
 // src/obsidian-plugin.js
-var { ItemView, Modal, Notice, Plugin, PluginSettingTab, Setting } = require("obsidian");
+var { ItemView, Modal, Notice, Platform, Plugin, PluginSettingTab, Setting, openExternal } = require("obsidian");
 var { history, historyKeymap, defaultKeymap, indentWithTab } = require_dist8();
 var { markdown } = require_dist18();
 var { EditorState, RangeSetBuilder, StateEffect, StateField } = require_dist2();
 var { Decoration, EditorView, ViewPlugin, WidgetType, keymap } = require_dist4();
 var core = require_core();
+var {
+  FocusTimerController,
+  activeSeconds,
+  formatSeconds,
+  isPomodoroComplete
+} = require_focus_timer_controller();
+var { FocusCompanionBridge } = require_focus_companion_bridge();
 var VIEW_TYPE_DAILY_FLOW = "daily-flow-view";
 var IMAGE_ATTACHMENT_EXTENSIONS = /* @__PURE__ */ new Set(["avif", "bmp", "gif", "heic", "heif", "jpeg", "jpg", "png", "webp"]);
 var TASK_NAV_PANE_MIN_WIDTH = 240;
 var TASK_NAV_PANE_MAX_WIDTH = 420;
 var TASK_LIST_PANE_MIN_WIDTH = 360;
 var TASK_LIST_PANE_MAX_WIDTH = 760;
+var FOCUS_COMPANION_TOKEN_RE = /^[a-f0-9]{64}$/;
 var DailyFlowPlugin = class extends Plugin {
   async onload() {
     this.data = core.normalizeData(await this.loadData());
+    this.focusCompanionBridge = null;
+    this.focusCompanionStatus = "disconnected";
+    this.focusTimer = new FocusTimerController({
+      activeFocus: this.data.activeFocus,
+      defaultFocusMinutes: this.data.settings.defaultFocusMinutes,
+      persistActiveFocus: async (activeFocus) => {
+        this.data = core.normalizeData({ ...this.data, activeFocus });
+        this.focusTimer.defaultFocusMinutes = this.data.settings.defaultFocusMinutes;
+        await this.saveData(this.data);
+      },
+      recordSession: async (session) => {
+        await this.setDailyData(core.createFocusSession(this.data, session));
+      }
+    });
+    this.focusTimer.subscribe(() => this.refreshFocusViews());
+    this.registerInterval(window.setInterval(() => {
+      this.focusTimer.tick(/* @__PURE__ */ new Date()).catch(() => {
+      });
+      this.refreshFocusViews();
+    }, 1e3));
+    await this.focusTimer.tick(/* @__PURE__ */ new Date());
+    this.registerObsidianProtocolHandler("dailyflow-companion-pair", async (params) => {
+      await this.handleFocusCompanionPair(params);
+    });
+    this.reconcileFocusCompanionBridge();
     this.registerView(VIEW_TYPE_DAILY_FLOW, (leaf) => new DailyFlowView(leaf, this));
     this.addRibbonIcon("calendar-check", "Open DailyFlow", () => {
       this.activateView();
@@ -30664,6 +31337,10 @@ var DailyFlowPlugin = class extends Plugin {
     this.addSettingTab(new DailyFlowSettingTab(this.app, this));
   }
   onunload() {
+    this.destroyFocusCompanionBridge();
+    if (this.focusTimer) {
+      this.focusTimer.destroy();
+    }
     this.app.workspace.detachLeavesOfType(VIEW_TYPE_DAILY_FLOW);
   }
   async activateView() {
@@ -30674,7 +31351,74 @@ var DailyFlowPlugin = class extends Plugin {
   }
   async setDailyData(data) {
     this.data = core.normalizeData(data);
+    if (this.focusTimer) {
+      this.focusTimer.defaultFocusMinutes = this.data.settings.defaultFocusMinutes;
+    }
     await this.saveData(this.data);
+    this.reconcileFocusCompanionBridge();
+  }
+  refreshFocusViews() {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)) {
+      if (leaf.view instanceof DailyFlowView) {
+        leaf.view.render();
+      }
+    }
+  }
+  reconcileFocusCompanionBridge() {
+    if (!Platform.isDesktopApp || this.data.settings.focusCompanionEnabled === false) {
+      this.destroyFocusCompanionBridge();
+      return;
+    }
+    const token = this.data.settings.focusCompanionToken;
+    if (!FOCUS_COMPANION_TOKEN_RE.test(token)) {
+      this.destroyFocusCompanionBridge();
+      return;
+    }
+    if (this.focusCompanionBridge) {
+      return;
+    }
+    this.focusCompanionBridge = new FocusCompanionBridge({
+      controller: this.focusTimer,
+      token,
+      pluginVersion: this.manifest.version,
+      WebSocketImpl: window.WebSocket,
+      openExternal,
+      activateFocusView: async () => this.activateView(),
+      setTimeoutImpl: window.setTimeout.bind(window),
+      clearTimeoutImpl: window.clearTimeout.bind(window),
+      onStatus: (status) => {
+        this.focusCompanionStatus = status;
+        this.refreshFocusViews();
+      }
+    });
+    this.focusCompanionBridge.connect();
+  }
+  destroyFocusCompanionBridge() {
+    if (this.focusCompanionBridge) {
+      this.focusCompanionBridge.destroy();
+      this.focusCompanionBridge = null;
+    }
+    this.focusCompanionStatus = "disconnected";
+  }
+  async handleFocusCompanionPair(params) {
+    const token = typeof params?.token === "string" ? params.token.trim() : "";
+    if (!FOCUS_COMPANION_TOKEN_RE.test(token)) {
+      new Notice("Focus companion token is invalid.");
+      return;
+    }
+    if (this.data.settings.focusCompanionToken && this.data.settings.focusCompanionToken !== token) {
+      const confirmed = await new Promise((resolve) => {
+        new FocusCompanionPairModal(this.app, resolve).open();
+      });
+      if (!confirmed) {
+        return;
+      }
+    }
+    await this.setDailyData(core.updateSettings(this.data, { focusCompanionToken: token }));
+    new Notice("DailyFlow companion paired.");
+    if (this.data.activeFocus?.sessionId && this.focusCompanionBridge) {
+      await this.focusCompanionBridge.launchForFocus(this.data.activeFocus.sessionId);
+    }
   }
 };
 var DailyFlowView = class extends ItemView {
@@ -30699,19 +31443,9 @@ var DailyFlowView = class extends ItemView {
     this.activeMarkdownEditor = null;
     this.taskListScrollPositions = /* @__PURE__ */ new Map();
     this.pendingInlineTaskTitleFocusId = null;
-    this.focus = {
-      taskId: null,
-      running: false,
-      paused: false,
-      mode: "pomodoro",
-      startedAt: null,
-      pausedAt: null,
-      pausedSeconds: 0,
-      elapsedSeconds: 0,
-      remainingSeconds: plugin.data.settings.defaultFocusMinutes * 60,
-      plannedMinutes: plugin.data.settings.defaultFocusMinutes,
-      intervalId: null
-    };
+    this.focusMode = plugin.data.activeFocus?.mode || "pomodoro";
+    this.focusTaskId = plugin.data.activeFocus?.taskId || null;
+    this.focusSubscription = null;
   }
   getViewType() {
     return VIEW_TYPE_DAILY_FLOW;
@@ -30723,11 +31457,15 @@ var DailyFlowView = class extends ItemView {
     return "calendar-check";
   }
   async onOpen() {
+    this.focusSubscription = this.plugin.focusTimer.subscribe(() => this.render());
     this.render();
   }
   async onClose() {
     this.destroyActiveMarkdownEditor();
-    this.stopFocusInterval();
+    if (this.focusSubscription) {
+      this.focusSubscription();
+      this.focusSubscription = null;
+    }
   }
   render() {
     this.rememberTaskListScrollPosition();
@@ -31070,8 +31808,9 @@ var DailyFlowView = class extends ItemView {
     const timer = createButton("\u25CE", "Focus on task", false);
     timer.addEventListener("click", () => {
       this.section = "focus";
-      this.focus.taskId = task.id;
-      this.resetFocusTimer();
+      if (!this.plugin.focusTimer.snapshot().activeFocus) {
+        this.focusTaskId = task.id;
+      }
       this.render();
     });
     row.appendChild(checkbox);
@@ -31453,6 +32192,7 @@ var DailyFlowView = class extends ItemView {
     doc.addEventListener("pointerup", up);
   }
   renderFocus(main) {
+    const focus = this.currentFocusSnapshot();
     main.appendChild(this.renderFocusHeader());
     const layout = createEl("div", "daily-flow-focus-layout");
     const timerPane = createEl("section", "daily-flow-focus-timer");
@@ -31465,23 +32205,30 @@ var DailyFlowView = class extends ItemView {
     for (const task of this.plugin.data.tasks.filter((item) => !item.completed)) {
       const option = createEl("option", "", task.title);
       option.value = task.id;
-      option.selected = this.focus.taskId === task.id;
+      option.selected = this.selectedFocusTaskId() === task.id;
       taskPicker.appendChild(option);
     }
+    taskPicker.disabled = Boolean(focus.activeFocus);
     taskPicker.addEventListener("change", () => {
-      this.focus.taskId = taskPicker.value || null;
+      this.focusTaskId = taskPicker.value || null;
       this.render();
     });
     taskBinding.appendChild(taskPicker);
     const ring = createEl("div", "daily-flow-focus-ring");
     ring.appendChild(createEl("div", "daily-flow-focus-time", this.currentFocusDisplay()));
     const controls = createEl("div", "daily-flow-focus-controls");
-    const primary = createEl("button", "daily-flow-focus-start", this.focus.running && !this.focus.paused ? "\u6682\u505C" : this.focus.paused ? "\u7EE7\u7EED" : "\u5F00\u59CB");
-    primary.addEventListener("click", () => this.toggleFocus());
+    const primary = createEl("button", "daily-flow-focus-start", focus.isRunning ? "\u6682\u505C" : focus.isPaused ? "\u7EE7\u7EED" : "\u5F00\u59CB");
+    primary.addEventListener("click", () => {
+      this.toggleFocus().catch(() => {
+      });
+    });
     controls.appendChild(primary);
-    if (this.focus.running || this.focus.paused) {
+    if (focus.activeFocus) {
       const end = createEl("button", "daily-flow-focus-end", "\u7ED3\u675F");
-      end.addEventListener("click", () => this.endFocus(false));
+      end.addEventListener("click", () => {
+        this.endFocus(false).catch(() => {
+        });
+      });
       controls.appendChild(end);
     }
     timerPane.appendChild(taskBinding);
@@ -31498,18 +32245,18 @@ var DailyFlowView = class extends ItemView {
     main.appendChild(layout);
   }
   renderFocusHeader() {
+    const focus = this.currentFocusSnapshot();
     const header = createEl("header", "daily-flow-focus-header");
     header.appendChild(createEl("h2", "", "\u756A\u8304\u4E13\u6CE8"));
     const tabs = createEl("div", "daily-flow-focus-tabs");
     for (const [mode, label] of [["pomodoro", "\u756A\u8304\u8BA1\u65F6"], ["stopwatch", "\u6B63\u8BA1\u65F6"]]) {
       const tab = createEl("button", "daily-flow-focus-tab", label);
-      if (this.focus.mode === mode) {
+      if (this.selectedFocusMode() === mode) {
         tab.addClass("is-active");
       }
       tab.addEventListener("click", () => {
-        if (this.focus.mode !== mode) {
-          this.focus.mode = mode;
-          this.resetFocusTimer();
+        if (!focus.activeFocus && this.focusMode !== mode) {
+          this.focusMode = mode;
           this.render();
         }
       });
@@ -32092,12 +32839,13 @@ var DailyFlowView = class extends ItemView {
     this.activeTaskDetailId = null;
     this.detailMenuOpen = false;
     this.section = "focus";
-    this.focus.taskId = taskId;
-    this.resetFocusTimer();
-    this.focus.running = true;
-    this.focus.startedAt = /* @__PURE__ */ new Date();
-    this.startFocusInterval();
-    this.render();
+    if (this.plugin.focusTimer.snapshot().activeFocus) {
+      this.render();
+      return;
+    }
+    this.focusTaskId = taskId;
+    this.startFocus().catch(() => {
+    });
   }
   renderDetailDatePicker(task) {
     const picker = createEl("div", "daily-flow-detail-date-picker");
@@ -32203,104 +32951,80 @@ var DailyFlowView = class extends ItemView {
     this.anchorDate = next;
     this.render();
   }
-  resetFocusTimer() {
-    this.stopFocusInterval();
-    this.focus.running = false;
-    this.focus.paused = false;
-    this.focus.startedAt = null;
-    this.focus.pausedAt = null;
-    this.focus.pausedSeconds = 0;
-    this.focus.elapsedSeconds = 0;
-    this.focus.plannedMinutes = this.plugin.data.settings.defaultFocusMinutes;
-    this.focus.remainingSeconds = this.focus.plannedMinutes * 60;
-  }
-  toggleFocus() {
-    if (!this.focus.running && !this.focus.paused) {
-      this.focus.running = true;
-      this.focus.paused = false;
-      this.focus.startedAt = /* @__PURE__ */ new Date();
-      this.focus.pausedAt = null;
-      this.focus.pausedSeconds = 0;
-      this.startFocusInterval();
-    } else if (this.focus.running) {
-      this.focus.running = false;
-      this.focus.paused = true;
-      this.focus.pausedAt = /* @__PURE__ */ new Date();
-      this.stopFocusInterval();
-    } else if (this.focus.paused) {
-      if (this.focus.pausedAt) {
-        this.focus.pausedSeconds += Math.max(0, Math.round((Date.now() - this.focus.pausedAt.getTime()) / 1e3));
+  async startFocus() {
+    const snapshot = await this.plugin.focusTimer.start({
+      mode: this.selectedFocusMode(),
+      taskId: this.selectedFocusTaskId(),
+      taskTitle: this.selectedFocusTaskTitle()
+    });
+    if (Platform.isDesktopApp) {
+      if (!this.plugin.focusCompanionBridge) {
+        await openExternal("dailyflow-companion://show");
+        this.plugin.reconcileFocusCompanionBridge();
       }
-      this.focus.running = true;
-      this.focus.paused = false;
-      this.focus.pausedAt = null;
-      this.startFocusInterval();
+      if (snapshot.activeFocus?.sessionId && this.plugin.focusCompanionBridge) {
+        await this.plugin.focusCompanionBridge.launchForFocus(snapshot.activeFocus.sessionId);
+      }
     }
     this.render();
   }
-  startFocusInterval() {
-    this.stopFocusInterval();
-    this.focus.intervalId = window.setInterval(() => {
-      if (!this.focus.running) {
-        return;
-      }
-      if (this.focus.mode === "stopwatch") {
-        this.focus.elapsedSeconds += 1;
-        this.render();
-        return;
-      }
-      this.focus.remainingSeconds = Math.max(0, this.focus.remainingSeconds - 1);
-      if (this.focus.remainingSeconds === 0) {
-        this.endFocus(true);
-      } else {
-        this.render();
-      }
-    }, 1e3);
-  }
-  stopFocusInterval() {
-    if (this.focus.intervalId) {
-      window.clearInterval(this.focus.intervalId);
-      this.focus.intervalId = null;
+  async toggleFocus() {
+    const focus = this.currentFocusSnapshot();
+    if (!focus.activeFocus) {
+      await this.startFocus();
+      return;
     }
+    if (focus.isRunning) {
+      await this.plugin.focusTimer.pause();
+    } else if (focus.isPaused) {
+      await this.plugin.focusTimer.resume();
+    }
+    this.render();
   }
   activeFocusSeconds(endedAt) {
-    if (!this.focus.startedAt) {
-      return 0;
-    }
-    if (this.focus.mode === "stopwatch") {
-      return this.focus.elapsedSeconds;
-    }
-    const totalSeconds = Math.max(0, Math.round((endedAt.getTime() - this.focus.startedAt.getTime()) / 1e3));
-    const currentPause = this.focus.pausedAt ? Math.max(0, Math.round((endedAt.getTime() - this.focus.pausedAt.getTime()) / 1e3)) : 0;
-    return Math.max(0, totalSeconds - this.focus.pausedSeconds - currentPause);
+    const activeFocus = this.plugin.focusTimer.snapshot(endedAt).activeFocus;
+    const pausedSeconds = activeFocus?.pausedSeconds || 0;
+    return activeSeconds(activeFocus, endedAt) + pausedSeconds - pausedSeconds;
   }
   async endFocus(completed) {
-    if (!this.focus.startedAt) {
-      this.resetFocusTimer();
+    const focus = this.currentFocusSnapshot();
+    if (!focus.activeFocus) {
       this.render();
       return;
     }
-    const endedAt = /* @__PURE__ */ new Date();
-    const elapsedSeconds = this.activeFocusSeconds(endedAt);
-    const actualMinutes = Math.max(1, Math.round(elapsedSeconds / 60));
-    await this.plugin.setDailyData(core.createFocusSession(this.plugin.data, {
-      taskId: this.focus.taskId,
-      startedAt: this.focus.startedAt.toISOString(),
-      endedAt: endedAt.toISOString(),
-      plannedMinutes: this.focus.plannedMinutes,
-      actualMinutes,
-      completed
-    }));
-    this.resetFocusTimer();
+    await this.plugin.focusTimer.end(completed);
     this.render();
   }
   formatSeconds(seconds) {
-    const minutes = Math.floor(seconds / 60);
-    const remainder = seconds % 60;
-    return `${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`;
+    return formatSeconds(seconds);
   }
   currentFocusDisplay() {
-    return this.focus.mode === "stopwatch" ? this.formatSeconds(this.focus.elapsedSeconds) : this.formatSeconds(this.focus.remainingSeconds);
+    const focus = this.currentFocusSnapshot();
+    return this.formatSeconds(focus.displaySeconds);
+  }
+  currentFocusSnapshot(now = /* @__PURE__ */ new Date()) {
+    const focus = this.plugin.focusTimer.snapshot(now);
+    if (focus.activeFocus) {
+      this.focusMode = focus.activeFocus.mode;
+      this.focusTaskId = focus.activeFocus.taskId;
+    }
+    return focus;
+  }
+  selectedFocusMode() {
+    const activeFocus = this.plugin.focusTimer.snapshot().activeFocus;
+    return activeFocus ? activeFocus.mode : this.focusMode;
+  }
+  selectedFocusTaskId() {
+    const activeFocus = this.plugin.focusTimer.snapshot().activeFocus;
+    return activeFocus ? activeFocus.taskId : this.focusTaskId;
+  }
+  selectedFocusTaskTitle() {
+    const activeFocus = this.plugin.focusTimer.snapshot().activeFocus;
+    if (activeFocus) {
+      return activeFocus.taskTitle;
+    }
+    const task = this.plugin.data.tasks.find((item) => item.id === this.focusTaskId);
+    return task?.title || "\u81EA\u7531\u4E13\u6CE8";
   }
   formatFocusDate(value) {
     const date = core.parseLocalDate(value);
@@ -32890,13 +33614,39 @@ var DailyFlowSettingTab = class extends PluginSettingTab {
     new Setting(containerEl).setName("Export JSON").setDesc("Copy all DailyFlow tasks, focus sessions, and settings to the clipboard.").addButton((button) => {
       button.setButtonText("Copy JSON").onClick(async () => {
         try {
-          await navigator.clipboard.writeText(JSON.stringify(this.plugin.data, null, 2));
+          await navigator.clipboard.writeText(JSON.stringify(sanitizeExportData(this.plugin.data), null, 2));
           new Notice("DailyFlow data copied.");
         } catch (error) {
           new Notice("Could not copy DailyFlow data.");
         }
       });
     });
+  }
+};
+var FocusCompanionPairModal = class extends Modal {
+  constructor(app, onResolve) {
+    super(app);
+    this.onResolve = onResolve;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.empty();
+    contentEl.createEl("h3", { text: "Replace DailyFlow companion pairing?" });
+    contentEl.createEl("p", { text: "A different companion token was received. Replace the existing pairing?" });
+    const actions = contentEl.createDiv({ cls: "daily-flow-modal-actions" });
+    const cancel = actions.createEl("button", { text: "Cancel" });
+    cancel.addEventListener("click", () => {
+      this.close();
+      this.onResolve(false);
+    });
+    const confirm = actions.createEl("button", { text: "Replace" });
+    confirm.addEventListener("click", () => {
+      this.close();
+      this.onResolve(true);
+    });
+  }
+  onClose() {
+    this.contentEl.empty();
   }
 };
 function createEl(tag, className, text) {
@@ -32927,6 +33677,15 @@ function formatDateTime(value) {
     return value;
   }
   return `${core.formatLocalDate(date)} ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+function sanitizeExportData(data) {
+  return {
+    ...data,
+    settings: {
+      ...data.settings,
+      focusCompanionToken: ""
+    }
+  };
 }
 function formatChineseDate(value, now = /* @__PURE__ */ new Date()) {
   const date = core.parseLocalDate(value);

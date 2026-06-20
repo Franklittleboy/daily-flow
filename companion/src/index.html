@@ -7,7 +7,16 @@
     <link rel="stylesheet" href="styles.css">
   </head>
   <body>
-    <main id="app">DailyFlow Companion</main>
+    <main class="focus-card" data-tauri-drag-region>
+      <button class="focus-progress" data-action="primary" aria-label="开始"></button>
+      <section class="focus-summary" data-tauri-drag-region>
+        <div class="focus-task">自由专注</div>
+        <div class="focus-time">25:00</div>
+        <div class="focus-status">未连接</div>
+      </section>
+      <button class="focus-more" data-action="menu" aria-label="更多">...</button>
+      <button class="focus-close" data-action="hide" aria-label="隐藏">x</button>
+    </main>
     <script type="module" src="main.js"></script>
   </body>
 </html>
