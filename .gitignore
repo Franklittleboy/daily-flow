@@ -4,3 +4,5 @@ dist/
 release/
 .DS_Store
 .worktrees/
+companion/src-tauri/gen/
+companion/src-tauri/target/

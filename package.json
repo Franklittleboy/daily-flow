@@ -5,6 +5,9 @@
   "main": "main.js",
   "scripts": {
     "build": "node scripts/build.mjs",
+    "companion:build": "pnpm --dir companion tauri build",
+    "companion:dev": "pnpm --dir companion tauri dev",
+    "companion:test": "node --test companion/src/*.test.js",
     "test": "node --test src/*.test.js",
     "typecheck": "node --check src/core.js && node --check src/obsidian-plugin.js"
   },
