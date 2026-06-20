@@ -1,7 +1,7 @@
 const { ItemView, Modal, Notice, Plugin, PluginSettingTab, Setting } = require("obsidian");
-const { history, historyKeymap, defaultKeymap } = require("@codemirror/commands");
+const { history, historyKeymap, defaultKeymap, indentWithTab } = require("@codemirror/commands");
 const { markdown } = require("@codemirror/lang-markdown");
-const { EditorState, RangeSetBuilder } = require("@codemirror/state");
+const { EditorState, RangeSetBuilder, StateEffect, StateField } = require("@codemirror/state");
 const { Decoration, EditorView, ViewPlugin, WidgetType, keymap } = require("@codemirror/view");
 const core = require("./core");
 
@@ -56,6 +56,7 @@ class DailyFlowView extends ItemView {
     this.taskFilter = "inbox";
     this.calendarMode = "month";
     this.anchorDate = new Date();
+    this.weekAllDayHeight = null;
     this.activeTaskDetailId = null;
     this.activeTaskComposer = null;
     this.detailDatePickerOpen = false;
@@ -67,6 +68,8 @@ class DailyFlowView extends ItemView {
     this.contextMenuTaskId = null;
     this.contextMenuPosition = null;
     this.activeMarkdownEditor = null;
+    this.taskListScrollPositions = new Map();
+    this.pendingInlineTaskTitleFocusId = null;
     this.focus = {
       taskId: null,
       running: false,
@@ -104,6 +107,7 @@ class DailyFlowView extends ItemView {
   }
 
   render() {
+    this.rememberTaskListScrollPosition();
     this.destroyActiveMarkdownEditor();
     const root = this.containerEl.children[1];
     root.empty();
@@ -116,12 +120,9 @@ class DailyFlowView extends ItemView {
 
     const main = createEl("main", "daily-flow-main");
     main.addClass(`is-${this.section}`);
-    main.addEventListener("click", () => {
-      if (this.contextMenuTaskId) {
-        this.contextMenuTaskId = null;
-        this.contextMenuPosition = null;
-        this.render();
-      }
+    main.addEventListener("click", (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      this.dismissTaskMenusForTarget(target);
     });
     shell.appendChild(main);
 
@@ -193,29 +194,43 @@ class DailyFlowView extends ItemView {
 
     const list = createEl("div", "daily-flow-task-list-pane");
     list.appendChild(this.renderHeader(label, () => this.openTaskModal({ dueDate: this.defaultDueDateForFilter() })));
+    const listScroll = createEl("div", "daily-flow-task-list-scroll");
+    listScroll.dataset.filter = this.taskFilter;
+    const listScrollTop = this.taskListScrollPositions.get(this.taskFilter) || 0;
 
     if (this.taskFilter === "inbox") {
       const groups = core.groupInboxTasks(this.plugin.data.tasks);
-      this.renderTaskGroup(list, "Overdue", groups.overdue);
-      this.renderTaskGroup(list, "Today", groups.today);
-      this.renderTaskGroup(list, "Future", groups.future);
-      this.renderTaskGroup(list, "No Date", groups.noDate);
+      this.renderTaskGroup(listScroll, "overdue", "已过期", groups.overdue);
+      this.renderTaskGroup(listScroll, "today", "今天", groups.today);
+      this.renderTaskGroup(listScroll, "future", "未来", groups.future);
+      this.renderTaskGroup(listScroll, "noDate", "无日期", groups.noDate);
+    } else if (this.taskFilter === "today") {
+      const groups = core.groupInboxTasks(this.plugin.data.tasks);
+      this.renderTaskGroup(listScroll, "overdue", "已过期", groups.overdue);
+      this.renderTaskGroup(listScroll, "today", "今天", groups.today);
     } else {
-      const tasks = this.taskFilter === "today"
-        ? core.getTodayTasks(this.plugin.data.tasks)
-        : core.getNextDaysTasks(this.plugin.data.tasks, 7);
-      this.renderTaskGroup(list, label, tasks);
+      this.renderTaskGroup(listScroll, "next7", label, core.getNextDaysTasks(this.plugin.data.tasks, 7));
     }
 
     if (this.plugin.data.settings.showCompletedTasks) {
-      this.renderTaskGroup(list, "Completed", this.plugin.data.tasks.filter((task) => task.completed));
+      this.renderTaskGroup(listScroll, "completed", "已完成", this.plugin.data.tasks.filter((task) => task.completed));
     }
+    list.appendChild(listScroll);
     board.appendChild(list);
     const detailResizer = createEl("div", "daily-flow-task-resizer");
     this.bindTaskListResizer(board, detailResizer);
     board.appendChild(detailResizer);
     this.renderTaskDetail(board, "panel");
     main.appendChild(board);
+    listScroll.scrollTop = listScrollTop;
+  }
+
+  rememberTaskListScrollPosition() {
+    const listScroll = this.containerEl.querySelector(".daily-flow-task-list-scroll");
+    const filter = listScroll?.dataset.filter;
+    if (filter) {
+      this.taskListScrollPositions.set(filter, listScroll.scrollTop);
+    }
   }
 
   renderTaskSidebar() {
@@ -387,20 +402,41 @@ class DailyFlowView extends ItemView {
     return header;
   }
 
-  renderTaskGroup(container, title, tasks) {
+  renderTaskGroup(container, key, title, tasks) {
     if (tasks.length === 0 && title !== "Inbox") {
       return;
     }
 
     const section = createEl("section", "daily-flow-task-group");
-    section.appendChild(createEl("h3", "", `${title} ${tasks.length}`));
+    const groupId = `${this.taskFilter}:${key}`;
+    const collapsedTaskGroups = new Set(this.plugin.data.settings.collapsedTaskGroups);
+    const isCollapsed = collapsedTaskGroups.has(groupId);
+    const toggle = createEl("button", "daily-flow-task-group-toggle");
+    toggle.setAttribute("aria-expanded", String(!isCollapsed));
+    toggle.appendChild(createTickTickIcon(isCollapsed ? "chevron-right" : "chevron-down"));
+    toggle.appendChild(createEl("span", "daily-flow-task-group-title", title));
+    toggle.appendChild(createEl("span", "daily-flow-task-group-count", String(tasks.length)));
+    toggle.addEventListener("click", async () => {
+      if (isCollapsed) {
+        collapsedTaskGroups.delete(groupId);
+      } else {
+        collapsedTaskGroups.add(groupId);
+      }
+      await this.plugin.setDailyData(core.updateSettings(this.plugin.data, {
+        collapsedTaskGroups: [...collapsedTaskGroups]
+      }));
+      this.render();
+    });
+    section.appendChild(toggle);
 
-    if (tasks.length === 0) {
+    if (!isCollapsed && tasks.length === 0) {
       section.appendChild(createEl("p", "daily-flow-empty", "No tasks yet."));
     }
 
-    for (const task of tasks) {
-      section.appendChild(this.renderTaskRow(task));
+    if (!isCollapsed) {
+      for (const task of tasks) {
+        section.appendChild(this.renderTaskRow(task));
+      }
     }
 
     container.appendChild(section);
@@ -412,22 +448,46 @@ class DailyFlowView extends ItemView {
       row.addClass("is-selected");
     }
     row.addEventListener("contextmenu", (event) => this.openTaskContextMenu(task, event));
-    const checkbox = createEl("input", "daily-flow-check");
-    checkbox.type = "checkbox";
-    checkbox.checked = task.completed;
-    checkbox.addEventListener("change", async () => {
-      await this.plugin.setDailyData(core.completeTask(this.plugin.data, task.id, checkbox.checked));
-      this.render();
-    });
-
-    const body = createEl("button", "daily-flow-task-body");
-    body.appendChild(createEl("span", "daily-flow-task-title", task.title));
-    if (task.note) {
-      body.setAttribute("title", task.note);
+    let checkbox;
+    if (!task.completed && this.hasTaskChildContent(task)) {
+      checkbox = createEl("button", "daily-flow-check daily-flow-task-content-check");
+      checkbox.setAttribute("role", "checkbox");
+      checkbox.setAttribute("aria-checked", "false");
+      checkbox.setAttribute("aria-label", "完成任务");
+      checkbox.appendChild(createTickTickIcon("task-content"));
+      checkbox.addEventListener("click", async () => {
+        await this.plugin.setDailyData(core.completeTask(this.plugin.data, task.id, true));
+        this.render();
+      });
+    } else {
+      checkbox = createEl("input", "daily-flow-check");
+      checkbox.type = "checkbox";
+      checkbox.checked = task.completed;
+      checkbox.addEventListener("change", async () => {
+        await this.plugin.setDailyData(core.completeTask(this.plugin.data, task.id, checkbox.checked));
+        this.render();
+      });
     }
-    body.addEventListener("click", () => this.openTaskDetail(task));
 
+    let body;
+    if (task.id === this.activeTaskDetailId) {
+      body = this.renderInlineTaskTitle(task);
+    } else {
+      body = createEl("button", "daily-flow-task-body");
+      body.appendChild(createEl("span", "daily-flow-task-title", task.title));
+      if (task.note) {
+        body.setAttribute("title", task.note);
+      }
+      body.addEventListener("click", () => this.openTaskDetail(task));
+    }
+
+    const overdueDays = this.taskOverdueDays(task);
     const date = createEl("button", "daily-flow-task-date", this.taskDateLabel(task));
+    if (overdueDays) {
+      date.addClass("is-overdue");
+    } else if (core.isToday(task.dueDate)) {
+      date.addClass("is-today");
+    }
     date.addEventListener("click", () => this.openTaskDetail(task));
 
     const timer = createButton("◎", "Focus on task", false);
@@ -443,6 +503,43 @@ class DailyFlowView extends ItemView {
     row.appendChild(date);
     row.appendChild(timer);
     return row;
+  }
+
+  renderInlineTaskTitle(task) {
+    const input = createEl("input", "daily-flow-task-title-input");
+    input.type = "text";
+    input.value = task.title;
+    let canceled = false;
+
+    if (this.pendingInlineTaskTitleFocusId === task.id) {
+      this.pendingInlineTaskTitleFocusId = null;
+      window.requestAnimationFrame(() => {
+        input.focus();
+        input.setSelectionRange(input.value.length, input.value.length);
+      });
+    }
+
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        input.blur();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        canceled = true;
+        input.value = task.title;
+        input.blur();
+      }
+    });
+    input.addEventListener("blur", async () => {
+      const nextTitle = canceled ? task.title : input.value.trim();
+      if (!nextTitle || nextTitle === task.title) {
+        input.value = task.title;
+        return;
+      }
+      await this.plugin.setDailyData(core.updateTask(this.plugin.data, task.id, { title: nextTitle }));
+      this.render();
+    });
+    return input;
   }
 
   openTaskContextMenu(task, event) {
@@ -541,6 +638,29 @@ class DailyFlowView extends ItemView {
     this.positionTaskContextMenu(menu);
   }
 
+  dismissTaskMenusForTarget(target) {
+    if (!target) {
+      return false;
+    }
+    let dismissed = false;
+    if (this.contextMenuTaskId && !target.closest(".daily-flow-task-context-menu")) {
+      this.contextMenuTaskId = null;
+      this.contextMenuPosition = null;
+      this.containerEl.querySelector(".daily-flow-task-context-menu")?.remove();
+      dismissed = true;
+    }
+    if (
+      this.detailMenuOpen &&
+      !target.closest(".daily-flow-detail-menu") &&
+      !target.closest(".daily-flow-detail-more")
+    ) {
+      this.detailMenuOpen = false;
+      this.containerEl.querySelector(".daily-flow-detail-menu")?.remove();
+      dismissed = true;
+    }
+    return dismissed;
+  }
+
   positionTaskContextMenu(menu) {
     if (!this.contextMenuPosition) {
       return;
@@ -584,18 +704,42 @@ class DailyFlowView extends ItemView {
 
   taskDateLabel(task) {
     if (!task.dueDate) {
-      return "No date";
+      return "";
+    }
+    const overdueDays = this.taskOverdueDays(task);
+    if (overdueDays) {
+      return `过期 ${overdueDays} 天`;
     }
     if (core.isToday(task.dueDate)) {
-      return "Today";
+      return "今天";
     }
     return task.dueDate.slice(5);
+  }
+
+  taskOverdueDays(task) {
+    if (!task.dueDate || task.completed) {
+      return 0;
+    }
+    const due = core.parseLocalDate(task.dueDate);
+    const today = core.parseLocalDate(core.formatLocalDate(new Date()));
+    if (!due || !today || due >= today) {
+      return 0;
+    }
+    return Math.max(1, Math.round((today.getTime() - due.getTime()) / 86400000));
+  }
+
+  hasTaskChildContent(task) {
+    return Boolean(
+      task.note?.trim()
+      || task.attachments?.length
+      || task.subtasks?.length
+    );
   }
 
   renderCalendar(main) {
     const title = this.calendarMode === "month"
       ? `${this.anchorDate.getFullYear()}-${String(this.anchorDate.getMonth() + 1).padStart(2, "0")}`
-      : "Week View";
+      : `${this.anchorDate.getFullYear()}年${this.anchorDate.getMonth() + 1}月`;
     main.appendChild(this.renderHeader(title, () => this.openTaskModal({ dueDate: core.formatLocalDate(this.anchorDate) })));
 
     if (this.calendarMode === "month") {
@@ -628,22 +772,28 @@ class DailyFlowView extends ItemView {
       }
 
       const dayTop = createEl("div", "daily-flow-day-top");
+      const dateLine = createEl("div", "daily-flow-date-line");
       const dayNumber = createEl("button", "daily-flow-day-number", String(Number(cell.date.slice(8, 10))));
       dayNumber.addEventListener("click", (event) => {
         event.stopPropagation();
         this.openTaskModal({ dueDate: cell.date });
       });
+      const lunar = core.formatLunarDay(cell.date);
+      dateLine.appendChild(dayNumber);
+      if (lunar) {
+        dateLine.appendChild(createEl("span", "daily-flow-lunar", lunar));
+      }
       const add = createEl("button", "daily-flow-day-add", "+ Add");
       add.addEventListener("click", (event) => {
         event.stopPropagation();
         this.openTaskModal({ dueDate: cell.date });
       });
-      dayTop.appendChild(dayNumber);
+      dayTop.appendChild(dateLine);
       dayTop.appendChild(add);
       day.appendChild(dayTop);
 
       const tasks = this.tasksForDate(cell.date);
-      for (const task of tasks.slice(0, 4)) {
+      for (const task of tasks.slice(0, 6)) {
         const bar = createEl("button", "daily-flow-calendar-task", task.title);
         this.styleCalendarTask(bar, task);
         bar.addEventListener("click", (event) => {
@@ -652,8 +802,8 @@ class DailyFlowView extends ItemView {
         });
         day.appendChild(bar);
       }
-      if (tasks.length > 4) {
-        day.appendChild(createEl("span", "daily-flow-more", `+${tasks.length - 4}`));
+      if (tasks.length > 6) {
+        day.appendChild(createEl("span", "daily-flow-more", `+${tasks.length - 6}`));
       }
       day.addEventListener("click", () => this.openTaskModal({ dueDate: cell.date }));
       grid.appendChild(day);
@@ -664,29 +814,115 @@ class DailyFlowView extends ItemView {
   renderWeek(main) {
     const week = createEl("div", "daily-flow-week");
     const days = core.getWeekDays(this.anchorDate, this.plugin.data.settings.weekStartsOn);
+    if (this.weekAllDayHeight) {
+      week.style.setProperty("--daily-flow-week-all-day-height", `${this.weekAllDayHeight}px`);
+    }
 
+    const head = createEl("div", "daily-flow-week-head");
+    head.appendChild(createEl("div", "daily-flow-week-index", `${this.isoWeekNumber(core.parseLocalDate(days[0]) || this.anchorDate)}周`));
+    for (const label of this.weekdayLabels()) {
+      head.appendChild(createEl("div", "daily-flow-week-day-name", label));
+    }
+    week.appendChild(head);
+
+    const allDay = createEl("div", "daily-flow-week-all-day");
+    allDay.appendChild(createEl("div", "daily-flow-week-all-day-gutter"));
     for (const date of days) {
       const column = createEl("section", "daily-flow-week-column");
-      const title = createEl("button", "daily-flow-week-date", date);
-      title.addEventListener("click", () => this.openTaskModal({ dueDate: date }));
-      column.appendChild(title);
-      const tasks = this.tasksForDate(date);
-      if (tasks.length === 0) {
-        column.appendChild(createEl("p", "daily-flow-empty", "No tasks"));
+      if (core.isToday(date)) {
+        column.addClass("is-today");
       }
+      const title = createEl("button", "daily-flow-week-date");
+      title.appendChild(createEl("span", "daily-flow-week-day-number", String(Number(date.slice(8, 10)))));
+      const lunar = core.formatLunarDay(date);
+      if (lunar) {
+        title.appendChild(createEl("span", "daily-flow-lunar", lunar));
+      }
+      title.addEventListener("click", (event) => {
+        event.stopPropagation();
+        this.openTaskModal({ dueDate: date });
+      });
+      column.appendChild(title);
+
+      const tasks = this.tasksForDate(date);
       for (const task of tasks) {
         const taskButton = createEl("button", "daily-flow-week-task", task.title);
         this.styleCalendarTask(taskButton, task);
-        taskButton.addEventListener("click", () => this.openTaskDetail(task));
+        taskButton.addEventListener("click", (event) => {
+          event.stopPropagation();
+          this.openTaskDetail(task);
+        });
         column.appendChild(taskButton);
       }
-      const add = createEl("button", "daily-flow-week-add", "+ Add task");
-      add.addEventListener("click", () => this.openTaskModal({ dueDate: date }));
-      column.appendChild(add);
-      week.appendChild(column);
+      column.addEventListener("click", () => this.openTaskModal({ dueDate: date }));
+      allDay.appendChild(column);
     }
+    week.appendChild(allDay);
+
+    const resizer = createEl("div", "daily-flow-week-resizer");
+    resizer.addEventListener("pointerdown", (event) => this.startWeekAllDayResize(event, week));
+    week.appendChild(resizer);
+
+    const timeScroll = createEl("div", "daily-flow-week-time-scroll");
+    const timeGrid = createEl("div", "daily-flow-week-time-grid");
+    for (let hour = 0; hour < 24; hour += 1) {
+      timeGrid.appendChild(createEl("div", "daily-flow-week-time-label", this.hourLabel(hour)));
+      for (const date of days) {
+        const slot = createEl("button", "daily-flow-week-time-cell");
+        slot.addEventListener("click", () => this.openTaskModal({ dueDate: date }));
+        timeGrid.appendChild(slot);
+      }
+    }
+    timeScroll.appendChild(timeGrid);
+    week.appendChild(timeScroll);
 
     main.appendChild(week);
+    requestAnimationFrame(() => {
+      timeScroll.scrollTop = 8 * 64;
+    });
+  }
+
+  weekdayLabels() {
+    const labels = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+    return this.plugin.data.settings.weekStartsOn === "sunday"
+      ? ["周日", ...labels.slice(0, 6)]
+      : labels;
+  }
+
+  hourLabel(hour) {
+    const suffix = hour < 12 ? "AM" : "PM";
+    const display = hour === 12 ? 12 : hour % 12;
+    return `${display} ${suffix}`;
+  }
+
+  isoWeekNumber(date) {
+    const target = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+    const day = target.getUTCDay() || 7;
+    target.setUTCDate(target.getUTCDate() + 4 - day);
+    const yearStart = new Date(Date.UTC(target.getUTCFullYear(), 0, 1));
+    return Math.ceil((((target - yearStart) / 86400000) + 1) / 7);
+  }
+
+  startWeekAllDayResize(event, week) {
+    event.preventDefault();
+    const allDay = week.querySelector(".daily-flow-week-all-day");
+    if (!allDay) {
+      return;
+    }
+    const startY = event.clientY;
+    const startHeight = allDay.getBoundingClientRect().height;
+    const doc = week.ownerDocument;
+    const move = (moveEvent) => {
+      const next = Math.max(180, Math.min(640, startHeight + moveEvent.clientY - startY));
+      this.weekAllDayHeight = next;
+      week.style.setProperty("--daily-flow-week-all-day-height", `${next}px`);
+    };
+    const up = () => {
+      doc.removeEventListener("pointermove", move);
+      doc.removeEventListener("pointerup", up);
+    };
+    doc.addEventListener("pointermove", move);
+    doc.addEventListener("pointerup", up);
   }
 
   renderFocus(main) {
@@ -991,6 +1227,9 @@ class DailyFlowView extends ItemView {
       return;
     }
     this.activeTaskDetailId = task.id;
+    if (this.section === "tasks") {
+      this.pendingInlineTaskTitleFocusId = task.id;
+    }
     this.detailDatePickerOpen = false;
     this.detailMenuOpen = false;
     this.detailPickerAnchorDate = core.parseLocalDate(task.dueDate) || new Date();
@@ -1033,7 +1272,9 @@ class DailyFlowView extends ItemView {
       ) {
         this.detailDatePickerOpen = false;
         this.render();
+        return;
       }
+      this.dismissTaskMenusForTarget(target);
     });
 
     const header = createEl("div", "daily-flow-detail-header");
@@ -1056,7 +1297,7 @@ class DailyFlowView extends ItemView {
       date.addClass("is-overdue");
     }
     date.addEventListener("click", (event) => {
-      event.stopPropagation();
+      this.dismissTaskMenusForTarget(event.target instanceof Element ? event.target : null);
       this.detailDatePickerOpen = !this.detailDatePickerOpen;
       this.detailMenuOpen = false;
       this.detailPickerAnchorDate = core.parseLocalDate(task.dueDate) || this.detailPickerAnchorDate || new Date();
@@ -1070,7 +1311,6 @@ class DailyFlowView extends ItemView {
       card.appendChild(this.renderDetailDatePicker(task));
     }
 
-    const content = createEl("div", "daily-flow-detail-content");
     const titleRow = createEl("div", "daily-flow-detail-title-row");
     const title = createEl("input", "daily-flow-detail-title");
     title.type = "text";
@@ -1095,8 +1335,9 @@ class DailyFlowView extends ItemView {
       }
     });
     titleRow.appendChild(title);
-    content.appendChild(titleRow);
+    card.appendChild(titleRow);
 
+    const content = createEl("div", "daily-flow-detail-content");
     content.appendChild(this.renderTaskMarkdownBody(task));
 
     content.appendChild(renderAttachments(task.attachments, (attachment) => this.openImagePreview(attachment)));
@@ -1500,6 +1741,8 @@ class DailyFlowView extends ItemView {
   styleCalendarTask(button, task) {
     if (task.completed) {
       button.addClass("is-completed");
+    } else {
+      button.addClass("is-todo");
     }
   }
 
@@ -1775,7 +2018,10 @@ const TICKTICK_ICONS = {
   copy: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="11" rx="2"></rect><path d="M5 15V6a1 1 0 0 1 1-1h9"></path></svg>',
   link: '<svg viewBox="0 0 24 24"><path d="M9.5 14.5 14.5 9.5"></path><path d="M8 11a4 4 0 0 1 0-6l1-1a4 4 0 0 1 6 6l-1 1"></path><path d="M10 13l-1 1a4 4 0 0 0 6 6l1-1a4 4 0 0 0 0-6"></path></svg>',
   "sticky-note": '<svg viewBox="0 0 24 24"><path d="M6 4h12v11l-5 5H6z"></path><path d="M13 20v-5h5"></path></svg>',
-  "file-text": '<svg viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7z"></path><path d="M14 3v5h5M9 12h6M9 16h6"></path></svg>'
+  "file-text": '<svg viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7z"></path><path d="M14 3v5h5M9 12h6M9 16h6"></path></svg>',
+  "task-content": '<svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="3"></rect><path d="M7.5 8h1M11 8h5.5M7.5 12h1M11 12h5.5M7.5 16h1M11 16h5.5"></path></svg>',
+  "chevron-down": '<svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"></path></svg>',
+  "chevron-right": '<svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"></path></svg>'
 };
 
 function createTickTickIcon(name) {
@@ -1880,7 +2126,8 @@ function createDailyFlowMarkdownEditor(parent, markdownText, options) {
       extensions: [
         history(),
         markdown(),
-        keymap.of([...defaultKeymap, ...historyKeymap]),
+        keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
+        dailyFlowListFolding(),
         dailyFlowMarkdownPreview(),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
@@ -1917,6 +2164,124 @@ function dailyFlowMarkdownPreview() {
   });
 }
 
+const toggleListFoldEffect = StateEffect.define();
+
+const listFoldState = StateField.define({
+  create(state) {
+    return createListFoldState(state, new Set());
+  },
+  update(value, transaction) {
+    const collapsed = new Set();
+    for (const position of value.collapsed) {
+      collapsed.add(transaction.changes.mapPos(position));
+    }
+    for (const effect of transaction.effects) {
+      if (!effect.is(toggleListFoldEffect)) {
+        continue;
+      }
+      if (collapsed.has(effect.value)) {
+        collapsed.delete(effect.value);
+      } else {
+        collapsed.add(effect.value);
+      }
+    }
+    return createListFoldState(transaction.state, collapsed);
+  },
+  provide(field) {
+    return EditorView.decorations.from(field, (value) => value.decorations);
+  }
+});
+
+function dailyFlowListFolding() {
+  return listFoldState;
+}
+
+function createListFoldState(state, collapsed) {
+  const ranges = [];
+  for (let lineNumber = 1; lineNumber <= state.doc.lines; lineNumber += 1) {
+    const line = state.doc.line(lineNumber);
+    const item = parseMarkdownListItem(line.text);
+    const next = lineNumber < state.doc.lines
+      ? parseMarkdownListItem(state.doc.line(lineNumber + 1).text)
+      : null;
+    if (!item || !next || next.indent <= item.indent) {
+      continue;
+    }
+
+    const isCollapsed = collapsed.has(line.from);
+    ranges.push(Decoration.widget({
+      widget: new ListFoldWidget(line.from, isCollapsed),
+      side: -1
+    }).range(line.from));
+    if (!isCollapsed) {
+      continue;
+    }
+    ranges.push(Decoration.widget({
+      widget: new ListFoldSummaryWidget(),
+      side: 1
+    }).range(line.to));
+
+    for (let childNumber = lineNumber + 1; childNumber <= state.doc.lines; childNumber += 1) {
+      const childLine = state.doc.line(childNumber);
+      const child = parseMarkdownListItem(childLine.text);
+      if (!child || child.indent <= item.indent) {
+        break;
+      }
+      ranges.push(Decoration.line({ class: "daily-flow-cm-folded-line" }).range(childLine.from));
+    }
+  }
+  return {
+    collapsed,
+    decorations: Decoration.set(ranges, true)
+  };
+}
+
+function parseMarkdownListItem(text) {
+  const match = /^(\s*)(?:[-*]\s+(?:\[[ xX]\]\s*)?)/.exec(text);
+  if (!match) {
+    return null;
+  }
+  return { indent: match[1].replace(/\t/g, "    ").length };
+}
+
+class ListFoldWidget extends WidgetType {
+  constructor(position, collapsed) {
+    super();
+    this.position = position;
+    this.collapsed = collapsed;
+  }
+
+  eq(other) {
+    return other.position === this.position && other.collapsed === this.collapsed;
+  }
+
+  toDOM(view) {
+    const button = document.createElement("button");
+    button.className = "daily-flow-cm-fold-toggle";
+    button.type = "button";
+    button.setAttribute("aria-label", this.collapsed ? "Expand nested items" : "Collapse nested items");
+    button.appendChild(createTickTickIcon(this.collapsed ? "chevron-right" : "chevron-down"));
+    button.addEventListener("mousedown", (event) => event.preventDefault());
+    button.addEventListener("click", () => {
+      view.dispatch({ effects: toggleListFoldEffect.of(this.position) });
+    });
+    return button;
+  }
+
+  ignoreEvent() {
+    return false;
+  }
+}
+
+class ListFoldSummaryWidget extends WidgetType {
+  toDOM() {
+    const summary = document.createElement("span");
+    summary.className = "daily-flow-cm-fold-summary";
+    summary.textContent = "...";
+    return summary;
+  }
+}
+
 function buildDailyFlowMarkdownDecorations(view) {
   const builder = new RangeSetBuilder();
   for (const { from, to } of view.visibleRanges) {
@@ -1937,9 +2302,11 @@ function addLineMarkdownDecorations(builder, line) {
   const text = line.text;
   const todo = /^(\s*)-\s+\[([ xX])\]\s?/.exec(text);
   if (todo) {
-    const markerFrom = line.from + todo[1].length;
+    const indent = todo[1];
+    addListLineDecoration(builder, line, getMarkdownListDepth(indent));
+    const markerFrom = line.from;
     const markerTo = line.from + todo[0].length;
-    const checkedAt = markerFrom + 3;
+    const checkedAt = line.from + indent.length + 3;
     builder.add(markerFrom, markerTo, Decoration.replace({
       widget: new TodoCheckboxWidget(todo[2].toLowerCase() === "x", checkedAt),
       inclusive: false
@@ -1950,7 +2317,9 @@ function addLineMarkdownDecorations(builder, line) {
 
   const bullet = /^(\s*)[-*]\s+/.exec(text);
   if (bullet) {
-    const markerFrom = line.from + bullet[1].length;
+    const indent = bullet[1];
+    addListLineDecoration(builder, line, getMarkdownListDepth(indent));
+    const markerFrom = line.from;
     const markerTo = line.from + bullet[0].length;
     builder.add(markerFrom, markerTo, Decoration.replace({
       widget: new BulletWidget(),
@@ -1972,6 +2341,20 @@ function addLineMarkdownDecorations(builder, line) {
   }
 
   addStrikeDecorations(builder, line);
+}
+
+function addListLineDecoration(builder, line, depth) {
+  builder.add(line.from, line.from, Decoration.line({
+    attributes: {
+      class: depth > 0 ? "daily-flow-cm-list-line is-nested" : "daily-flow-cm-list-line",
+      style: `--daily-flow-list-depth: ${depth}`
+    }
+  }));
+}
+
+function getMarkdownListDepth(indent) {
+  const width = indent.replace(/\t/g, "  ").length;
+  return width > 0 ? Math.max(1, Math.ceil(width / 2)) : 0;
 }
 
 function addStrikeDecorations(builder, line) {
