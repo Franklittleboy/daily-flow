@@ -1,4 +1,4 @@
-const { ItemView, Modal, Notice, Platform, Plugin, PluginSettingTab, Setting, openExternal } = require("obsidian");
+const { ItemView, Modal, Notice, Platform, Plugin, PluginSettingTab, Setting } = require("obsidian");
 const { history, historyKeymap, defaultKeymap, indentWithTab } = require("@codemirror/commands");
 const { markdown } = require("@codemirror/lang-markdown");
 const { EditorState, RangeSetBuilder, StateEffect, StateField } = require("@codemirror/state");
@@ -8,7 +8,7 @@ const {
   FocusTimerController,
   formatSeconds
 } = require("./focus-timer-controller");
-const { FocusCompanionBridge } = require("./focus-companion-bridge");
+const { DesktopFocusDisplay } = require("./desktop-focus-display");
 
 const VIEW_TYPE_DAILY_FLOW = "daily-flow-view";
 const IMAGE_ATTACHMENT_EXTENSIONS = new Set(["avif", "bmp", "gif", "heic", "heif", "jpeg", "jpg", "png", "webp"]);
@@ -16,13 +16,10 @@ const TASK_NAV_PANE_MIN_WIDTH = 240;
 const TASK_NAV_PANE_MAX_WIDTH = 420;
 const TASK_LIST_PANE_MIN_WIDTH = 360;
 const TASK_LIST_PANE_MAX_WIDTH = 760;
-const FOCUS_COMPANION_TOKEN_RE = /^[a-f0-9]{64}$/;
 
 class DailyFlowPlugin extends Plugin {
   async onload() {
     this.data = core.normalizeData(await this.loadData());
-    this.focusCompanionBridge = null;
-    this.focusCompanionStatus = "disconnected";
     this.focusTimer = new FocusTimerController({
       activeFocus: this.data.activeFocus,
       defaultFocusMinutes: this.data.settings.defaultFocusMinutes,
@@ -35,16 +32,27 @@ class DailyFlowPlugin extends Plugin {
         await this.setDailyData(core.createFocusSession(this.data, session));
       }
     });
+    if (Platform.isDesktopApp && (Platform.isMacOS || Platform.isWin)) {
+      this.desktopFocus = new DesktopFocusDisplay({
+        isMac: Platform.isMacOS,
+        getElectron: () => window.electron || window.require("electron"),
+        onError: (error) => {
+          console.warn("DailyFlow desktop focus display", error);
+          new Notice("桌面计时显示未能打开，专注仍在继续。请检查 Obsidian 桌面版本。");
+        }
+      });
+      this.registerDomEvent(window, "unload", () => this.desktopFocus?.close());
+    }
     this.focusTimer.subscribe(() => this.refreshFocusViews());
-    this.registerInterval(window.setInterval(() => {
+    // Desktop Node timers keep the readout ticking when Chromium throttles hidden pages.
+    const timers = this.desktopFocus && typeof window.require === "function" ? window.require("timers") : window;
+    const interval = timers.setInterval(() => {
       this.focusTimer.tick(new Date()).catch(() => {});
       this.refreshFocusViews({ timerOnly: true });
-    }, 1000));
+    }, 1000);
+    this.register(() => timers.clearInterval(interval));
     await this.focusTimer.tick(new Date());
-    this.registerObsidianProtocolHandler("dailyflow-companion-pair", async (params) => {
-      await this.handleFocusCompanionPair(params);
-    });
-    this.reconcileFocusCompanionBridge();
+    this.desktopFocus?.update(this.focusTimer.snapshot());
 
     this.registerView(VIEW_TYPE_DAILY_FLOW, (leaf) => new DailyFlowView(leaf, this));
 
@@ -62,7 +70,8 @@ class DailyFlowPlugin extends Plugin {
   }
 
   onunload() {
-    this.destroyFocusCompanionBridge();
+    this.desktopFocus?.close();
+    this.desktopFocus = null;
     if (this.focusTimer) {
       this.focusTimer.destroy();
     }
@@ -82,10 +91,10 @@ class DailyFlowPlugin extends Plugin {
       this.focusTimer.defaultFocusMinutes = this.data.settings.defaultFocusMinutes;
     }
     await this.saveData(this.data);
-    this.reconcileFocusCompanionBridge();
   }
 
   refreshFocusViews({ timerOnly = false } = {}) {
+    this.desktopFocus?.update(this.focusTimer.snapshot());
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)) {
       if (!(leaf.view instanceof DailyFlowView) || leaf.view.section !== "focus") {
         continue;
@@ -96,65 +105,6 @@ class DailyFlowPlugin extends Plugin {
       } else {
         leaf.view.render();
       }
-    }
-  }
-
-  reconcileFocusCompanionBridge() {
-    if (!Platform.isDesktopApp || this.data.settings.focusCompanionEnabled === false) {
-      this.destroyFocusCompanionBridge();
-      return;
-    }
-    const token = this.data.settings.focusCompanionToken;
-    if (!FOCUS_COMPANION_TOKEN_RE.test(token)) {
-      this.destroyFocusCompanionBridge();
-      return;
-    }
-    if (this.focusCompanionBridge) {
-      return;
-    }
-    this.focusCompanionBridge = new FocusCompanionBridge({
-      controller: this.focusTimer,
-      token,
-      pluginVersion: this.manifest.version,
-      WebSocketImpl: window.WebSocket,
-      openExternal,
-      activateFocusView: async () => this.activateView(),
-      setTimeoutImpl: window.setTimeout.bind(window),
-      clearTimeoutImpl: window.clearTimeout.bind(window),
-      onStatus: (status) => {
-        this.focusCompanionStatus = status;
-        this.refreshFocusViews();
-      }
-    });
-    this.focusCompanionBridge.connect();
-  }
-
-  destroyFocusCompanionBridge() {
-    if (this.focusCompanionBridge) {
-      this.focusCompanionBridge.destroy();
-      this.focusCompanionBridge = null;
-    }
-    this.focusCompanionStatus = "disconnected";
-  }
-
-  async handleFocusCompanionPair(params) {
-    const token = typeof params?.token === "string" ? params.token.trim() : "";
-    if (!FOCUS_COMPANION_TOKEN_RE.test(token)) {
-      new Notice("Focus companion token is invalid.");
-      return;
-    }
-    if (this.data.settings.focusCompanionToken && this.data.settings.focusCompanionToken !== token) {
-      const confirmed = await new Promise((resolve) => {
-        new FocusCompanionPairModal(this.app, resolve).open();
-      });
-      if (!confirmed) {
-        return;
-      }
-    }
-    await this.setDailyData(core.updateSettings(this.data, { focusCompanionToken: token }));
-    new Notice("DailyFlow companion paired.");
-    if (this.data.activeFocus?.sessionId && this.focusCompanionBridge) {
-      await this.focusCompanionBridge.launchForFocus(this.data.activeFocus.sessionId);
     }
   }
 }
@@ -2121,20 +2071,11 @@ class DailyFlowView extends ItemView {
   }
 
   async startFocus() {
-    const snapshot = await this.plugin.focusTimer.start({
+    await this.plugin.focusTimer.start({
       mode: this.selectedFocusMode(),
       taskId: this.selectedFocusTaskId(),
       taskTitle: this.selectedFocusTaskTitle()
     });
-    if (Platform.isDesktopApp) {
-      if (!this.plugin.focusCompanionBridge) {
-        await openExternal("dailyflow-companion://show");
-        this.plugin.reconcileFocusCompanionBridge();
-      }
-      if (snapshot.activeFocus?.sessionId && this.plugin.focusCompanionBridge) {
-        await this.plugin.focusCompanionBridge.launchForFocus(snapshot.activeFocus.sessionId);
-      }
-    }
     this.render();
   }
 
@@ -2888,35 +2829,6 @@ class DailyFlowSettingTab extends PluginSettingTab {
           }
         });
       });
-  }
-}
-
-class FocusCompanionPairModal extends Modal {
-  constructor(app, onResolve) {
-    super(app);
-    this.onResolve = onResolve;
-  }
-
-  onOpen() {
-    const { contentEl } = this;
-    contentEl.empty();
-    contentEl.createEl("h3", { text: "Replace DailyFlow companion pairing?" });
-    contentEl.createEl("p", { text: "A different companion token was received. Replace the existing pairing?" });
-    const actions = contentEl.createDiv({ cls: "daily-flow-modal-actions" });
-    const cancel = actions.createEl("button", { text: "Cancel" });
-    cancel.addEventListener("click", () => {
-      this.close();
-      this.onResolve(false);
-    });
-    const confirm = actions.createEl("button", { text: "Replace" });
-    confirm.addEventListener("click", () => {
-      this.close();
-      this.onResolve(true);
-    });
-  }
-
-  onClose() {
-    this.contentEl.empty();
   }
 }
 

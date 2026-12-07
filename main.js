@@ -30926,358 +30926,116 @@ var require_focus_timer_controller = __commonJS({
   }
 });
 
-// src/focus-companion-protocol.js
-var require_focus_companion_protocol = __commonJS({
-  "src/focus-companion-protocol.js"(exports2, module2) {
-    var PROTOCOL_VERSION = 1;
-    var COMPANION_PORT = 47321;
-    var ERROR_CODES = Object.freeze([
-      "unauthorized",
-      "unsupported_protocol",
-      "invalid_message",
-      "no_active_session",
-      "session_mismatch",
-      "revision_mismatch",
-      "invalid_transition",
-      "persistence_failed"
-    ]);
-    var MESSAGE_TYPES = /* @__PURE__ */ new Set([
-      "hello",
-      "request-state",
-      "state",
-      "pause",
-      "resume",
-      "end",
-      "open-dailyflow",
-      "request-settings",
-      "set-autostart",
-      "autostart-status",
-      "show-widget",
-      "command-result"
-    ]);
-    var REQUEST_ID_REQUIRED_TYPES = /* @__PURE__ */ new Set([
-      "hello",
-      "request-state",
-      "pause",
-      "resume",
-      "end",
-      "open-dailyflow",
-      "request-settings",
-      "set-autostart",
-      "autostart-status",
-      "command-result"
-    ]);
-    function createEnvelope(type, payload = {}, requestId) {
-      const message = {
-        protocolVersion: PROTOCOL_VERSION,
-        type,
-        payload: payload && typeof payload === "object" ? payload : {}
-      };
-      if (requestId !== void 0) {
-        message.requestId = requestId;
+// src/desktop-focus-display.js
+var require_desktop_focus_display = __commonJS({
+  "src/desktop-focus-display.js"(exports2, module2) {
+    var WINDOW_HTML = `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; height: 100vh; display: grid; place-items: center; font: 600 32px "Segoe UI", sans-serif; }
+  output { font-variant-numeric: tabular-nums; }
+</style></head><body><output aria-label="\u4E13\u6CE8\u65F6\u95F4"></output></body></html>`;
+    var WINDOW_URL = "data:text/html;charset=utf-8," + encodeURIComponent(WINDOW_HTML);
+    var DesktopFocusDisplay2 = class {
+      constructor({ isMac, getElectron, onError }) {
+        this.isMac = isMac;
+        this.getElectron = getElectron;
+        this.onError = onError;
+        this.sessionId = null;
+        this.tray = null;
+        this.win = null;
+        this.windowReady = false;
+        this.text = "";
       }
-      return message;
-    }
-    function parseMessage(raw) {
-      let message;
-      try {
-        message = JSON.parse(raw);
-      } catch {
-        return invalid("Message must be valid JSON.");
-      }
-      if (!message || typeof message !== "object" || Array.isArray(message)) {
-        return invalid("Message must be an object.");
-      }
-      if (message.protocolVersion !== PROTOCOL_VERSION) {
-        return {
-          ok: false,
-          error: {
-            code: "unsupported_protocol",
-            message: "Unsupported protocol version."
-          }
-        };
-      }
-      if (!MESSAGE_TYPES.has(message.type)) {
-        return invalid("Message type is not supported.");
-      }
-      if (REQUEST_ID_REQUIRED_TYPES.has(message.type)) {
-        if (typeof message.requestId !== "string" || !message.requestId.trim()) {
-          return invalid("Message type requires a requestId.");
-        }
-      } else if (Object.hasOwn(message, "requestId") && typeof message.requestId !== "string") {
-        return invalid("requestId must be a string when present.");
-      }
-      if (!Object.hasOwn(message, "payload")) {
-        message.payload = {};
-      } else if (!message.payload || typeof message.payload !== "object" || Array.isArray(message.payload)) {
-        return invalid("payload must be an object.");
-      }
-      return {
-        ok: true,
-        message: {
-          protocolVersion: PROTOCOL_VERSION,
-          type: message.type,
-          ...Object.hasOwn(message, "requestId") ? { requestId: message.requestId } : {},
-          payload: message.payload
-        }
-      };
-    }
-    function validateExpectedState(activeFocus, expected) {
-      if (!activeFocus) {
-        return {
-          ok: false,
-          error: {
-            code: "no_active_session",
-            message: "No focus session is active."
-          }
-        };
-      }
-      if (!expected || typeof expected !== "object") {
-        return { ok: true };
-      }
-      if (typeof expected.sessionId === "string" && expected.sessionId && expected.sessionId !== activeFocus.sessionId) {
-        return {
-          ok: false,
-          error: {
-            code: "session_mismatch",
-            message: "Command targeted a different focus session."
-          }
-        };
-      }
-      if (Number.isInteger(expected.revision) && expected.revision !== activeFocus.revision) {
-        return {
-          ok: false,
-          error: {
-            code: "revision_mismatch",
-            message: "Command revision is stale."
-          }
-        };
-      }
-      return { ok: true };
-    }
-    function reconnectDelay(attempt) {
-      if (attempt <= 0) {
-        return 1e3;
-      }
-      if (attempt === 1) {
-        return 2e3;
-      }
-      if (attempt === 2) {
-        return 5e3;
-      }
-      if (attempt === 3) {
-        return 1e4;
-      }
-      return 3e4;
-    }
-    function invalid(message) {
-      return {
-        ok: false,
-        error: {
-          code: "invalid_message",
-          message
-        }
-      };
-    }
-    module2.exports = {
-      PROTOCOL_VERSION,
-      COMPANION_PORT,
-      ERROR_CODES,
-      createEnvelope,
-      parseMessage,
-      validateExpectedState,
-      reconnectDelay
-    };
-  }
-});
-
-// src/focus-companion-bridge.js
-var require_focus_companion_bridge = __commonJS({
-  "src/focus-companion-bridge.js"(exports2, module2) {
-    var {
-      COMPANION_PORT,
-      createEnvelope,
-      parseMessage,
-      reconnectDelay,
-      validateExpectedState
-    } = require_focus_companion_protocol();
-    var FocusCompanionBridge2 = class {
-      constructor(options = {}) {
-        this.controller = options.controller;
-        this.token = options.token || "";
-        this.pluginVersion = options.pluginVersion || "";
-        this.WebSocketImpl = options.WebSocketImpl;
-        this.openExternal = options.openExternal || (async () => {
-        });
-        this.activateFocusView = options.activateFocusView || (async () => {
-        });
-        this.setTimeoutImpl = options.setTimeoutImpl || setTimeout;
-        this.clearTimeoutImpl = options.clearTimeoutImpl || clearTimeout;
-        this.onStatus = options.onStatus || (() => {
-        });
-        this.socket = null;
-        this.connected = false;
-        this.connecting = false;
-        this.destroyed = false;
-        this.retryAttempt = 0;
-        this.retryHandle = null;
-        this.lastLaunchSessionId = null;
-        this.unsubscribe = this.controller?.subscribe?.((snapshot) => {
-          if (this.connected) {
-            this.sendState(snapshot);
-          }
-        }) || null;
-      }
-      connect() {
-        if (this.destroyed || this.connecting || this.socket) {
-          return;
-        }
-        this.connecting = true;
-        const socket = new this.WebSocketImpl(`ws://127.0.0.1:${COMPANION_PORT}`);
-        this.socket = socket;
-        socket.addEventListener("open", () => {
-          this.connecting = false;
-          this.connected = true;
-          this.retryAttempt = 0;
-          this.onStatus("connected");
-          socket.send(JSON.stringify(createEnvelope("hello", {
-            token: this.token,
-            pluginVersion: this.pluginVersion
-          }, "hello")));
-          this.sendState(this.controller.snapshot());
-        });
-        socket.addEventListener("message", (event) => {
-          this.handleMessage(event.data).catch(() => {
-          });
-        });
-        socket.addEventListener("error", () => {
-          this.onStatus("disconnected");
-        });
-        socket.addEventListener("close", () => {
-          const currentSocket = this.socket;
-          if (currentSocket === socket) {
-            this.socket = null;
-          }
-          this.connecting = false;
-          this.connected = false;
-          this.onStatus("disconnected");
-          if (!this.destroyed) {
-            this.scheduleReconnect();
-          }
-        });
-      }
-      disconnect() {
-        this.clearReconnect();
-        if (this.socket) {
-          this.socket.close();
-          this.socket = null;
-        }
-        this.connecting = false;
-        this.connected = false;
-        this.onStatus("disconnected");
-      }
-      async launchForFocus(sessionId) {
-        if (!sessionId || this.lastLaunchSessionId === sessionId) {
-          return;
-        }
-        this.lastLaunchSessionId = sessionId;
-        await this.openExternal("dailyflow-companion://show");
-      }
-      requestSettings() {
-        this.send("request-settings", {}, "request-settings");
-      }
-      setLaunchAtLogin(enabled) {
-        this.send("set-autostart", { enabled: Boolean(enabled) }, "set-autostart");
-      }
-      destroy() {
-        this.destroyed = true;
-        if (this.unsubscribe) {
-          this.unsubscribe();
-          this.unsubscribe = null;
-        }
-        this.disconnect();
-      }
-      clearReconnect() {
-        if (this.retryHandle) {
-          this.clearTimeoutImpl(this.retryHandle);
-          this.retryHandle = null;
-        }
-      }
-      scheduleReconnect() {
-        this.clearReconnect();
-        const delay = reconnectDelay(this.retryAttempt);
-        this.retryHandle = this.setTimeoutImpl(() => {
-          this.retryHandle = null;
-          this.connect();
-        }, delay);
-        this.retryAttempt += 1;
-      }
-      send(type, payload = {}, requestId) {
-        if (!this.socket || !this.connected) {
-          return;
-        }
-        this.socket.send(JSON.stringify(createEnvelope(type, payload, requestId)));
-      }
-      sendState(snapshot = this.controller.snapshot()) {
-        this.send("state", { snapshot });
-      }
-      async handleMessage(raw) {
-        const parsed = parseMessage(raw);
-        if (!parsed.ok) {
-          return;
-        }
-        const { message } = parsed;
-        if (message.type === "pause") {
-          await this.runControllerCommand(message, () => this.controller.pause(void 0, message.payload));
-          return;
-        }
-        if (message.type === "resume") {
-          await this.runControllerCommand(message, () => this.controller.resume(void 0, message.payload));
-          return;
-        }
-        if (message.type === "end") {
-          await this.runControllerCommand(message, () => this.controller.end(Boolean(message.payload.completed), void 0, {
-            sessionId: message.payload.sessionId,
-            revision: message.payload.revision
-          }));
-          return;
-        }
-        if (message.type === "open-dailyflow") {
-          await this.activateFocusView();
-        }
-      }
-      async runControllerCommand(message, action) {
-        const snapshot = this.controller.snapshot();
-        const validation = validateExpectedState(snapshot.activeFocus, message.payload);
-        if (!validation.ok) {
-          this.send("command-result", { ok: false, error: validation.error }, message.requestId);
-          this.sendState(snapshot);
-          return;
-        }
+      update(snapshot) {
+        const sessionId = snapshot.activeFocus?.sessionId || null;
+        const newSession = sessionId !== this.sessionId;
+        if (newSession) this.close();
+        if (!sessionId) return;
+        this.sessionId = sessionId;
+        const text = snapshot.formattedDisplay;
+        if (!newSession && text === this.text) return;
+        this.text = text;
         try {
-          await action();
-          this.send("command-result", { ok: true }, message.requestId);
-          this.sendState(this.controller.snapshot());
-        } catch (error) {
-          this.send("command-result", {
-            ok: false,
-            error: {
-              code: "invalid_transition",
-              message: error?.message || "Command failed."
+          if (newSession) {
+            const electron = this.getElectron();
+            if (this.isMac) {
+              this.tray = new electron.remote.Tray(electron.nativeImage.createEmpty());
+            } else {
+              this.openWindow(electron.remote, snapshot.taskTitle);
             }
-          }, message.requestId);
-          this.sendState(this.controller.snapshot());
+          }
+          if (this.tray) this.tray.setTitle("\u{1F345} " + text, { fontType: "monospacedDigit" });
+          if (this.windowReady) this.writeWindowTime();
+        } catch (error) {
+          this.fail(error);
         }
       }
+      openWindow(remote, taskTitle) {
+        const win = new remote.BrowserWindow({
+          title: taskTitle,
+          width: 220,
+          height: 68,
+          useContentSize: true,
+          alwaysOnTop: true,
+          show: false,
+          skipTaskbar: true,
+          resizable: false,
+          maximizable: false,
+          minimizable: false,
+          webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false }
+        });
+        this.win = win;
+        win.removeMenu();
+        win.once("closed", () => {
+          if (this.win !== win) return;
+          this.win = null;
+          this.windowReady = false;
+        });
+        win.loadURL(WINDOW_URL).then(async () => {
+          if (this.win !== win) return;
+          win.setTitle(taskTitle);
+          this.windowReady = true;
+          await this.writeWindowTime();
+          if (this.win === win) win.showInactive();
+        }).catch((error) => {
+          if (this.win === win) this.fail(error);
+        });
+      }
+      writeWindowTime() {
+        const win = this.win;
+        return win.webContents.executeJavaScript(
+          'document.querySelector("output").textContent = ' + JSON.stringify(this.text)
+        ).catch((error) => {
+          if (this.win === win) this.fail(error);
+        });
+      }
+      fail(error) {
+        this.disposeSurface();
+        this.onError(error);
+      }
+      disposeSurface() {
+        const win = this.win;
+        this.win = null;
+        this.windowReady = false;
+        if (win && !win.isDestroyed()) win.destroy();
+        if (this.tray && !this.tray.isDestroyed()) this.tray.destroy();
+        this.tray = null;
+      }
+      close() {
+        this.disposeSurface();
+        this.sessionId = null;
+        this.text = "";
+      }
     };
-    module2.exports = {
-      FocusCompanionBridge: FocusCompanionBridge2
-    };
+    module2.exports = { DesktopFocusDisplay: DesktopFocusDisplay2 };
   }
 });
 
 // src/obsidian-plugin.js
-var { ItemView, Modal, Notice, Platform, Plugin, PluginSettingTab, Setting, openExternal } = require("obsidian");
+var { ItemView, Modal, Notice, Platform, Plugin, PluginSettingTab, Setting } = require("obsidian");
 var { history, historyKeymap, defaultKeymap, indentWithTab } = require_dist8();
 var { markdown } = require_dist18();
 var { EditorState, RangeSetBuilder, StateEffect, StateField } = require_dist2();
@@ -31287,19 +31045,16 @@ var {
   FocusTimerController,
   formatSeconds
 } = require_focus_timer_controller();
-var { FocusCompanionBridge } = require_focus_companion_bridge();
+var { DesktopFocusDisplay } = require_desktop_focus_display();
 var VIEW_TYPE_DAILY_FLOW = "daily-flow-view";
 var IMAGE_ATTACHMENT_EXTENSIONS = /* @__PURE__ */ new Set(["avif", "bmp", "gif", "heic", "heif", "jpeg", "jpg", "png", "webp"]);
 var TASK_NAV_PANE_MIN_WIDTH = 240;
 var TASK_NAV_PANE_MAX_WIDTH = 420;
 var TASK_LIST_PANE_MIN_WIDTH = 360;
 var TASK_LIST_PANE_MAX_WIDTH = 760;
-var FOCUS_COMPANION_TOKEN_RE = /^[a-f0-9]{64}$/;
 var DailyFlowPlugin = class extends Plugin {
   async onload() {
     this.data = core.normalizeData(await this.loadData());
-    this.focusCompanionBridge = null;
-    this.focusCompanionStatus = "disconnected";
     this.focusTimer = new FocusTimerController({
       activeFocus: this.data.activeFocus,
       defaultFocusMinutes: this.data.settings.defaultFocusMinutes,
@@ -31312,17 +31067,27 @@ var DailyFlowPlugin = class extends Plugin {
         await this.setDailyData(core.createFocusSession(this.data, session));
       }
     });
+    if (Platform.isDesktopApp && (Platform.isMacOS || Platform.isWin)) {
+      this.desktopFocus = new DesktopFocusDisplay({
+        isMac: Platform.isMacOS,
+        getElectron: () => window.electron || window.require("electron"),
+        onError: (error) => {
+          console.warn("DailyFlow desktop focus display", error);
+          new Notice("\u684C\u9762\u8BA1\u65F6\u663E\u793A\u672A\u80FD\u6253\u5F00\uFF0C\u4E13\u6CE8\u4ECD\u5728\u7EE7\u7EED\u3002\u8BF7\u68C0\u67E5 Obsidian \u684C\u9762\u7248\u672C\u3002");
+        }
+      });
+      this.registerDomEvent(window, "unload", () => this.desktopFocus?.close());
+    }
     this.focusTimer.subscribe(() => this.refreshFocusViews());
-    this.registerInterval(window.setInterval(() => {
+    const timers = this.desktopFocus && typeof window.require === "function" ? window.require("timers") : window;
+    const interval = timers.setInterval(() => {
       this.focusTimer.tick(/* @__PURE__ */ new Date()).catch(() => {
       });
       this.refreshFocusViews({ timerOnly: true });
-    }, 1e3));
+    }, 1e3);
+    this.register(() => timers.clearInterval(interval));
     await this.focusTimer.tick(/* @__PURE__ */ new Date());
-    this.registerObsidianProtocolHandler("dailyflow-companion-pair", async (params) => {
-      await this.handleFocusCompanionPair(params);
-    });
-    this.reconcileFocusCompanionBridge();
+    this.desktopFocus?.update(this.focusTimer.snapshot());
     this.registerView(VIEW_TYPE_DAILY_FLOW, (leaf) => new DailyFlowView(leaf, this));
     this.addRibbonIcon("calendar-check", "Open DailyFlow", () => {
       this.activateView();
@@ -31335,7 +31100,8 @@ var DailyFlowPlugin = class extends Plugin {
     this.addSettingTab(new DailyFlowSettingTab(this.app, this));
   }
   onunload() {
-    this.destroyFocusCompanionBridge();
+    this.desktopFocus?.close();
+    this.desktopFocus = null;
     if (this.focusTimer) {
       this.focusTimer.destroy();
     }
@@ -31353,9 +31119,9 @@ var DailyFlowPlugin = class extends Plugin {
       this.focusTimer.defaultFocusMinutes = this.data.settings.defaultFocusMinutes;
     }
     await this.saveData(this.data);
-    this.reconcileFocusCompanionBridge();
   }
   refreshFocusViews({ timerOnly = false } = {}) {
+    this.desktopFocus?.update(this.focusTimer.snapshot());
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)) {
       if (!(leaf.view instanceof DailyFlowView) || leaf.view.section !== "focus") {
         continue;
@@ -31366,62 +31132,6 @@ var DailyFlowPlugin = class extends Plugin {
       } else {
         leaf.view.render();
       }
-    }
-  }
-  reconcileFocusCompanionBridge() {
-    if (!Platform.isDesktopApp || this.data.settings.focusCompanionEnabled === false) {
-      this.destroyFocusCompanionBridge();
-      return;
-    }
-    const token = this.data.settings.focusCompanionToken;
-    if (!FOCUS_COMPANION_TOKEN_RE.test(token)) {
-      this.destroyFocusCompanionBridge();
-      return;
-    }
-    if (this.focusCompanionBridge) {
-      return;
-    }
-    this.focusCompanionBridge = new FocusCompanionBridge({
-      controller: this.focusTimer,
-      token,
-      pluginVersion: this.manifest.version,
-      WebSocketImpl: window.WebSocket,
-      openExternal,
-      activateFocusView: async () => this.activateView(),
-      setTimeoutImpl: window.setTimeout.bind(window),
-      clearTimeoutImpl: window.clearTimeout.bind(window),
-      onStatus: (status) => {
-        this.focusCompanionStatus = status;
-        this.refreshFocusViews();
-      }
-    });
-    this.focusCompanionBridge.connect();
-  }
-  destroyFocusCompanionBridge() {
-    if (this.focusCompanionBridge) {
-      this.focusCompanionBridge.destroy();
-      this.focusCompanionBridge = null;
-    }
-    this.focusCompanionStatus = "disconnected";
-  }
-  async handleFocusCompanionPair(params) {
-    const token = typeof params?.token === "string" ? params.token.trim() : "";
-    if (!FOCUS_COMPANION_TOKEN_RE.test(token)) {
-      new Notice("Focus companion token is invalid.");
-      return;
-    }
-    if (this.data.settings.focusCompanionToken && this.data.settings.focusCompanionToken !== token) {
-      const confirmed = await new Promise((resolve) => {
-        new FocusCompanionPairModal(this.app, resolve).open();
-      });
-      if (!confirmed) {
-        return;
-      }
-    }
-    await this.setDailyData(core.updateSettings(this.data, { focusCompanionToken: token }));
-    new Notice("DailyFlow companion paired.");
-    if (this.data.activeFocus?.sessionId && this.focusCompanionBridge) {
-      await this.focusCompanionBridge.launchForFocus(this.data.activeFocus.sessionId);
     }
   }
 };
@@ -33184,20 +32894,11 @@ var DailyFlowView = class extends ItemView {
     return this.monthVisibleTaskCount || 6;
   }
   async startFocus() {
-    const snapshot = await this.plugin.focusTimer.start({
+    await this.plugin.focusTimer.start({
       mode: this.selectedFocusMode(),
       taskId: this.selectedFocusTaskId(),
       taskTitle: this.selectedFocusTaskTitle()
     });
-    if (Platform.isDesktopApp) {
-      if (!this.plugin.focusCompanionBridge) {
-        await openExternal("dailyflow-companion://show");
-        this.plugin.reconcileFocusCompanionBridge();
-      }
-      if (snapshot.activeFocus?.sessionId && this.plugin.focusCompanionBridge) {
-        await this.plugin.focusCompanionBridge.launchForFocus(snapshot.activeFocus.sessionId);
-      }
-    }
     this.render();
   }
   async toggleFocus() {
@@ -33848,32 +33549,6 @@ var DailyFlowSettingTab = class extends PluginSettingTab {
         }
       });
     });
-  }
-};
-var FocusCompanionPairModal = class extends Modal {
-  constructor(app, onResolve) {
-    super(app);
-    this.onResolve = onResolve;
-  }
-  onOpen() {
-    const { contentEl } = this;
-    contentEl.empty();
-    contentEl.createEl("h3", { text: "Replace DailyFlow companion pairing?" });
-    contentEl.createEl("p", { text: "A different companion token was received. Replace the existing pairing?" });
-    const actions = contentEl.createDiv({ cls: "daily-flow-modal-actions" });
-    const cancel = actions.createEl("button", { text: "Cancel" });
-    cancel.addEventListener("click", () => {
-      this.close();
-      this.onResolve(false);
-    });
-    const confirm = actions.createEl("button", { text: "Replace" });
-    confirm.addEventListener("click", () => {
-      this.close();
-      this.onResolve(true);
-    });
-  }
-  onClose() {
-    this.contentEl.empty();
   }
 };
 function createEl(tag, className, text) {

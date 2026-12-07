@@ -18,3 +18,9 @@ test("focus page keeps accepted layout, task binding, and active-time accounting
   assert.match(styles, /\.daily-flow-focus-layout\s*{/);
   assert.match(styles, /\.daily-flow-focus-task-binding\s*{/);
 });
+
+test("desktop focus starts inside the plugin without pairing or launching an external app", () => {
+  assert.match(source, /new DesktopFocusDisplay/);
+  assert.match(source, /await this\.plugin\.focusTimer\.start\(/);
+  assert.doesNotMatch(source, /dailyflow-companion|FocusCompanionBridge|launchForFocus/);
+});
