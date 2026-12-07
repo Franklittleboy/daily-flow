@@ -10,8 +10,8 @@ test("focus page keeps accepted layout, task binding, and active-time accounting
   assert.match(source, /番茄专注/);
   assert.match(source, /daily-flow-focus-task-binding/);
   assert.match(source, /自由专注/);
-  assert.match(source, /activeFocusSeconds\(endedAt\)/);
-  assert.match(source, /pausedSeconds/);
+  assert.match(source, /this\.plugin\.focusTimer\.end\(completed\)/);
+  assert.match(source, /core\.createFocusSession\(this\.data, session\)/);
   assert.match(source, /new FocusTimerController/);
   assert.match(source, /this\.plugin\.focusTimer/);
   assert.doesNotMatch(source, /this\.focus\.intervalId/);

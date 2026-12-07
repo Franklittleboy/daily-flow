@@ -55,11 +55,15 @@ test("month view renders readable task buttons inside date cells", () => {
   assert.match(source, /daily-flow-lunar/);
   assert.match(source, /core\.formatLunarDay\(cell\.date\)/);
   assert.match(source, /createEl\("button", "daily-flow-calendar-task"/);
-  assert.match(source, /tasks\.slice\(0,\s*6\)/);
+  assert.match(source, /daily-flow-day-overflow-row/);
+  assert.match(source, /getVisibleMonthTaskCount\(/);
   assert.match(source, /this\.openTaskDetail\(task\)/);
   assert.match(source, /event\.stopPropagation\(\)/);
   assert.match(styles, /\.daily-flow-day-cell\s*{[^}]*gap:\s*2px/s);
-  assert.match(styles, /\.daily-flow-month-grid\s*{[^}]*grid-template-rows:\s*20px/s);
+  assert.match(styles, /\.daily-flow-month-weekdays\s*{[^}]*grid-template-columns:\s*repeat\(7,\s*minmax\(92px,\s*1fr\)\)/s);
+  assert.match(styles, /\.daily-flow-month-viewport\s*{[^}]*overflow-y:\s*auto/s);
+  assert.match(styles, /\.daily-flow-day-overflow-row\s*{[^}]*display:\s*grid/s);
+  assert.match(styles, /\.daily-flow-day-overflow-row\s*{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto/s);
   assert.match(styles, /\.daily-flow-weekday\s*{[^}]*min-height:\s*20px/s);
   assert.match(styles, /\.daily-flow-weekday\s*{[^}]*height:\s*20px/s);
   assert.match(styles, /\.daily-flow-weekday\s*{[^}]*padding:\s*3px 6px/s);
@@ -79,9 +83,9 @@ test("calendar layout gives more width and height to the calendar grid", () => {
   assert.match(styles, /\.daily-flow-main\s*{[^}]*display:\s*flex/s);
   assert.match(styles, /\.daily-flow-main\s*{[^}]*flex-direction:\s*column/s);
   assert.match(styles, /\.daily-flow-main\.is-calendar \.daily-flow-header\s*{[^}]*margin-bottom:\s*10px/s);
-  assert.match(styles, /\.daily-flow-month-grid\s*{[^}]*flex:\s*1 1 auto/s);
+  assert.match(styles, /\.daily-flow-month-shell\s*{[^}]*flex:\s*1 1 auto/s);
   assert.match(styles, /\.daily-flow-month-grid\s*{[^}]*min-height:\s*0/s);
-  assert.match(styles, /\.daily-flow-month-grid\s*{[^}]*grid-auto-rows:\s*minmax\(0,\s*1fr\)/s);
+  assert.match(styles, /\.daily-flow-month-grid\s*{[^}]*grid-auto-rows:\s*var\(--daily-flow-month-row-height/s);
 });
 
 test("calendar task detail popover supports completion and date picking", () => {
@@ -271,23 +275,52 @@ test("week view task rows stay compact for dense daily schedules", () => {
   const styles = readFileSync(path.resolve(__dirname, "../styles.css"), "utf8");
 
   assert.match(source, /daily-flow-week-head/);
+  assert.match(source, /daily-flow-week-track/);
+  assert.match(source, /daily-flow-week-panel/);
   assert.match(source, /daily-flow-week-all-day/);
   assert.match(source, /daily-flow-week-resizer/);
   assert.match(source, /daily-flow-week-time-scroll/);
   assert.match(source, /daily-flow-week-time-grid/);
+  assert.match(source, /getSlidingWeekPanels\(/);
+  assert.match(source, /core\.startOfWeek\(new Date\(\),\s*this\.plugin\.data\.settings\.weekStartsOn\)/);
+  assert.match(source, /getVisibleWeekDays\(anchorDate\)/);
   assert.match(source, /for \(let hour = 0; hour < 24; hour \+= 1\)/);
+  assert.doesNotMatch(source, /daily-flow-week-index/);
   assert.match(styles, /\.daily-flow-week-task\s*{[^}]*height:\s*18px/s);
   assert.match(styles, /\.daily-flow-week-task\s*{[^}]*min-height:\s*0/s);
   assert.match(styles, /\.daily-flow-week-task\s*{[^}]*padding:\s*0 6px/s);
   assert.match(styles, /\.daily-flow-week-task\s*{[^}]*line-height:\s*16px/s);
   assert.match(styles, /\.daily-flow-week-task\s*{[^}]*justify-content:\s*flex-start/s);
   assert.match(styles, /\.daily-flow-week-task\s*{[^}]*margin-bottom:\s*3px/s);
-  assert.match(styles, /\.daily-flow-week\s*{[^}]*grid-template-columns:\s*52px repeat\(7,\s*minmax\(110px,\s*1fr\)\)/s);
+  assert.match(styles, /\.daily-flow-week-viewport\s*{[^}]*overflow-x:\s*auto/s);
+  assert.match(styles, /\.daily-flow-week-track\s*{[^}]*display:\s*flex/s);
+  assert.match(styles, /\.daily-flow-week-track\s*{[^}]*height:\s*100%/s);
+  assert.match(styles, /\.daily-flow-week-panel\s*{[^}]*flex:\s*0 0 100%/s);
+  assert.match(styles, /\.daily-flow-week-panel\s*{[^}]*min-height:\s*100%/s);
+  assert.match(styles, /\.daily-flow-week-panel\s*{[^}]*height:\s*100%/s);
+  assert.match(styles, /\.daily-flow-week\s*{[^}]*height:\s*100%/s);
+  assert.match(styles, /\.daily-flow-week\s*{[^}]*grid-template-columns:\s*repeat\(7,\s*minmax\(0,\s*1fr\)\)/s);
+  assert.match(styles, /\.daily-flow-week-head\s*{[^}]*grid-template-columns:\s*repeat\(7,\s*minmax\(0,\s*1fr\)\)/s);
+  assert.match(styles, /\.daily-flow-week-all-day\s*{[^}]*grid-template-columns:\s*repeat\(7,\s*minmax\(0,\s*1fr\)\)/s);
   assert.match(styles, /\.daily-flow-week\s*{[^}]*grid-template-rows:\s*24px var\(--daily-flow-week-all-day-height,\s*minmax\(260px,\s*1fr\)\) 6px minmax\(300px,\s*1fr\)/s);
   assert.match(styles, /\.daily-flow-week\s*{[^}]*overflow:\s*hidden/s);
   assert.match(styles, /\.daily-flow-week-time-scroll\s*{[^}]*grid-column:\s*1 \/ -1/s);
+  assert.match(styles, /\.daily-flow-week-time-scroll\s*{[^}]*height:\s*100%/s);
   assert.match(styles, /\.daily-flow-week-time-scroll\s*{[^}]*overflow-y:\s*auto/s);
   assert.match(styles, /\.daily-flow-week-time-grid\s*{[^}]*grid-auto-rows:\s*64px/s);
+  assert.match(styles, /\.daily-flow-week-time-label\s*{[^}]*display:\s*flex/s);
+});
+
+test("month overflow popup stays anchored near the source day cell", () => {
+  const source = readFileSync(path.resolve(__dirname, "obsidian-plugin.js"), "utf8");
+  const styles = readFileSync(path.resolve(__dirname, "../styles.css"), "utf8");
+
+  assert.match(source, /day\.dataset\.date = cell\.date/);
+  assert.match(source, /positionMonthDayListCard\(/);
+  assert.match(source, /querySelector\(`\.daily-flow-day-cell\[data-date="\$\{this\.activeMonthDayListDate\}"\]`\)/);
+  assert.match(styles, /\.daily-flow-month-day-list-layer\s*{[^}]*position:\s*absolute/s);
+  assert.match(styles, /\.daily-flow-month-day-list-card\s*{[^}]*position:\s*absolute/s);
+  assert.match(styles, /\.daily-flow-month-day-list-card\s*{[^}]*width:\s*min\(360px,\s*calc\(100% - 24px\)\)/s);
 });
 
 test("task list rows use a single readable line with right-side date", () => {
@@ -341,9 +374,9 @@ test("focus view exposes task binding and saves only active focus time", () => {
   assert.match(source, /daily-flow-focus-task-binding/);
   assert.match(source, /自由专注/);
   assert.match(source, /taskPicker\.addEventListener\("change"[\s\S]*this\.render\(\)/);
-  assert.match(source, /pausedAt/);
-  assert.match(source, /pausedSeconds/);
-  assert.match(source, /activeFocusSeconds\(endedAt\)/);
+  assert.match(source, /this\.plugin\.focusTimer\.pause\(\)/);
+  assert.match(source, /this\.plugin\.focusTimer\.resume\(\)/);
+  assert.match(source, /this\.plugin\.focusTimer\.end\(completed\)/);
   assert.match(styles, /\.daily-flow-focus-task-binding\s*{/);
   assert.doesNotMatch(styles, /\.daily-flow-focus-select\s*{[^}]*pointer-events:\s*none/s);
 });
