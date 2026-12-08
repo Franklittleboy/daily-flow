@@ -8,6 +8,7 @@ const {
   FocusTimerController,
   formatSeconds
 } = require("./focus-timer-controller");
+const { askFocusCredit } = require("./focus-credit-dialog");
 const { DesktopFocusDisplay } = require("./desktop-focus-display");
 
 const { MacFocusMenu } = require("./mac-focus-menu");
@@ -1070,14 +1071,32 @@ class DailyFlowView extends ItemView {
     const none = createEl("option", "", "自由专注");
     none.value = "";
     taskPicker.appendChild(none);
+    if (focus.taskId && !this.plugin.data.tasks.some(task => task.id === focus.taskId && !task.completed)) {
+      const current = createEl("option", "", focus.taskTitle);
+      current.value = focus.taskId;
+      current.selected = true;
+      taskPicker.appendChild(current);
+    }
     for (const task of this.plugin.data.tasks.filter((item) => !item.completed)) {
       const option = createEl("option", "", task.title);
       option.value = task.id;
       option.selected = this.selectedFocusTaskId() === task.id;
       taskPicker.appendChild(option);
     }
-    taskPicker.disabled = Boolean(focus.activeFocus);
-    taskPicker.addEventListener("change", () => {
+    taskPicker.addEventListener("change", async () => {
+      if (focus.activeFocus) {
+        const task = this.plugin.data.tasks.find(item => item.id === taskPicker.value && !item.completed);
+        const id = taskPicker.value;
+        taskPicker.value = focus.taskId || "";
+        if (id && !task) return;
+        try {
+          await this.plugin.focusTimer.bindTask(task, focus.activeFocus, (title, duration) =>
+            askFocusCredit(taskPicker.ownerDocument, title, duration, listener => this.plugin.focusTimer.subscribe(listener)));
+        } catch (error) {
+          new Notice("切换任务未保存，请重试。");
+        }
+        return;
+      }
       this.focusTaskId = taskPicker.value || null;
       this.render();
     });
@@ -1205,7 +1224,18 @@ class DailyFlowView extends ItemView {
     const marker = createEl("span", "daily-flow-focus-record-marker", "◕");
     const body = createEl("div", "daily-flow-focus-record-body");
     body.appendChild(createEl("span", "", this.focusTimeRange(session)));
-    body.appendChild(createEl("strong", "", task ? task.title : "自由专注"));
+    if (session.allocations?.length) {
+      const totals = new Map();
+      for (const part of session.allocations) {
+        const previous = totals.get(part.taskId);
+        totals.set(part.taskId, { title: part.taskTitle, seconds: (previous?.seconds || 0) + part.seconds });
+      }
+      for (const { title, seconds } of totals.values()) {
+        body.appendChild(createEl("strong", "", `${title} · ${formatSeconds(seconds)}`));
+      }
+    } else {
+      body.appendChild(createEl("strong", "", task ? task.title : "自由专注"));
+    }
     row.appendChild(marker);
     row.appendChild(body);
     row.appendChild(createEl("span", "daily-flow-focus-record-duration", `${session.actualMinutes}m`));

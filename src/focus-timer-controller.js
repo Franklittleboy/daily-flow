@@ -1,5 +1,8 @@
 function cloneActiveFocus(activeFocus) {
-  return activeFocus ? { ...activeFocus } : null;
+  if (!activeFocus) return null;
+  const copy = { ...activeFocus };
+  if (copy.allocations) copy.allocations = copy.allocations.map(part => ({ ...part }));
+  return copy;
 }
 
 function normalizeNow(now) {
@@ -32,6 +35,11 @@ function activeSeconds(activeFocus, now = new Date()) {
     ? Date.parse(activeFocus.pausedAt)
     : normalizeNow(now).getTime();
   return Math.max(0, Math.round((endedAt - startedAt) / 1000) - activeFocus.pausedSeconds);
+}
+
+function remainingSegmentSeconds(focus, now) {
+  const allocated = (focus.allocations || []).reduce((total, part) => total + part.seconds, 0);
+  return Math.max(0, activeSeconds(focus, now) - allocated);
 }
 
 function displaySeconds(activeFocus, now = new Date()) {
@@ -161,11 +169,30 @@ class FocusTimerController {
     return this.saveTransition(next, resumedAt);
   }
 
-  async bindTask(task, expected, now = this.now()) {
+  async bindTask(task, expected, askCredit) {
     const current = this.requireActiveFocus();
     this.assertExpected(current, expected);
+    const taskId = task?.id || null;
+    if (current.taskId === taskId) return;
+    const selectedAt = this.now();
+    const allocations = [...(current.allocations || [])];
+    // Closed segments use active seconds, so a pause or reload never opens a new segment.
+    const seconds = remainingSegmentSeconds(current, selectedAt);
+    let credit = false;
+    if (!current.taskId && taskId) {
+      credit = await askCredit(task.title, formatSeconds(seconds));
+      if (typeof credit !== "boolean" || this.activeFocus !== current || this.destroyed) return;
+    }
+    if (!credit && seconds > 0) {
+      allocations.push({ taskId: current.taskId, taskTitle: current.taskTitle, seconds });
+    }
+    const now = this.now();
+    if (current.mode === "pomodoro" && current.status === "running" && isPomodoroComplete(current, now)) {
+      await this.tick(now);
+      return;
+    }
     return this.saveTransition({
-      ...current, taskId: task?.id || null, taskTitle: task?.title || "自由专注",
+      ...current, allocations, taskId, taskTitle: task?.title || "自由专注",
       revision: current.revision + 1, updatedAt: isoNow(now)
     }, now);
   }
@@ -197,6 +224,11 @@ class FocusTimerController {
       actualMinutes: Math.max(1, Math.round(activeSeconds(current, endedAt) / 60)),
       completed: Boolean(completed)
     };
+    if (current.allocations?.length) {
+      session.allocations = [...current.allocations];
+      const seconds = remainingSegmentSeconds(current, endedAt);
+      if (seconds > 0) session.allocations.push({ taskId: current.taskId, taskTitle: current.taskTitle, seconds });
+    }
     await this.saveTransition(null, endedAt, session);
     return session;
   }

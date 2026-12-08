@@ -280,6 +280,13 @@ function normalizeTask(task) {
   };
 }
 
+function focusAllocationFields(source) {
+  if (!Array.isArray(source.allocations)) return {};
+  const allocations = source.allocations.filter(part => part && Number.isSafeInteger(part.seconds) && part.seconds > 0)
+    .map(part => ({ taskId: part.taskId || null, taskTitle: part.taskTitle || "自由专注", seconds: part.seconds }));
+  return allocations.length ? { allocations } : {};
+}
+
 function normalizeFocusSession(session) {
   if (!session || typeof session !== "object") {
     return null;
@@ -290,6 +297,7 @@ function normalizeFocusSession(session) {
   return {
     id: typeof session.id === "string" && session.id ? session.id : createId("focus"),
     taskId: typeof session.taskId === "string" ? session.taskId : null,
+    ...focusAllocationFields(session),
     startedAt: session.startedAt,
     endedAt: session.endedAt,
     plannedMinutes: Number.isFinite(session.plannedMinutes) ? Math.max(1, Math.round(session.plannedMinutes)) : 25,
@@ -352,6 +360,7 @@ function normalizeActiveFocus(activeFocus) {
     taskTitle: typeof activeFocus.taskTitle === "string" && activeFocus.taskTitle.trim()
       ? activeFocus.taskTitle.trim()
       : "自由专注",
+    ...focusAllocationFields(activeFocus),
     startedAt: activeFocus.startedAt,
     pausedAt,
     pausedSeconds: activeFocus.pausedSeconds,
@@ -504,6 +513,7 @@ function createFocusSession(data, input) {
   next.focusSessions.push({
     id: createId("focus"),
     taskId: typeof input.taskId === "string" ? input.taskId : null,
+    ...focusAllocationFields(input),
     startedAt: input.startedAt,
     endedAt: input.endedAt,
     plannedMinutes: Math.max(1, Math.round(input.plannedMinutes)),

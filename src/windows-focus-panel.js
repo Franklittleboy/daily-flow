@@ -1,3 +1,4 @@
+const { askFocusCredit } = require("./focus-credit-dialog");
 const tomatoIcon = require("./focus-tomato");
 // This page runs in the sandboxed timer window. Task names enter the DOM as text.
 function mountWindowsPanel() {
@@ -51,13 +52,16 @@ function mountWindowsPanel() {
     const list = el("list");
     list.replaceChildren();
     const query = el("search").value.trim().toLocaleLowerCase();
-    const tasks = data.tasks.filter(t => t.dueDate && t.title.toLocaleLowerCase().includes(query))
-      .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+    const tasks = data.tasks.filter(t => t.title.toLocaleLowerCase().includes(query))
+      .sort((a, b) => (a.dueDate || "").localeCompare(b.dueDate || ""));
+    el("undated").hidden = !data.tasks.some(t => !t.dueDate);
+    if (tab === "undated" && el("undated").hidden) tab = "today";
     if (!query) list.append(taskRow({ id: "", title: "自由专注" }));
     const groups = tab === "today" ? [
-      ["已过期", tasks.filter(t => t.dueDate < data.today)],
+      ["已过期", tasks.filter(t => t.dueDate && t.dueDate < data.today)],
       ["今天", tasks.filter(t => t.dueDate === data.today)]
-    ] : [["未来", tasks.filter(t => t.dueDate > data.today)]];
+    ] : tab === "future" ? [["未来", tasks.filter(t => t.dueDate > data.today)]]
+      : [["无日期", tasks.filter(t => !t.dueDate)]];
     for (const [label, items] of groups) {
       if (!items.length) continue;
       const heading = document.createElement("h3");
@@ -69,12 +73,15 @@ function mountWindowsPanel() {
       empty.textContent = query ? "没有匹配的任务" : "暂无待办任务";
       list.append(empty);
     }
-    for (const id of ["today", "future"]) el(id).setAttribute("aria-pressed", String(id === tab));
+    for (const id of ["today", "future", "undated"]) el(id).setAttribute("aria-pressed", String(id === tab));
   }
 
   window.paintFocus = (next, tasks) => {
     const opened = next.expanded && !state?.expanded;
     const closed = !next.expanded && state?.expanded;
+    if (state?.revision !== next.revision || state?.sessionId !== next.sessionId) {
+      document.querySelector("dialog[open]")?.close();
+    }
     state = next;
     if (tasks) data = tasks;
     const active = ["running", "paused"].includes(next.phase);
@@ -115,7 +122,7 @@ function mountWindowsPanel() {
   el("skip").onclick = el("next").onclick = () => send("next");
   el("message").onclick = () => { el("message").hidden = true; };
   el("search").oninput = renderTasks;
-  for (const id of ["today", "future"]) el(id).onclick = () => { tab = id; renderTasks(); };
+  for (const id of ["today", "future", "undated"]) el(id).onclick = () => { tab = id; renderTasks(); };
   document.onkeydown = e => { if (e.key === "Escape" && state?.expanded) send("back"); };
 }
 
@@ -151,9 +158,9 @@ nav [aria-pressed=true]{background:color-mix(in srgb,var(--blue) 11%,Canvas);col
 <img id="tomato" src="${tomatoIcon}" alt="番茄完成" hidden><div class="info"><button id="binding"><span id="taskName">专注</span>${icon("chevron-right")}</button>
 <span id="label" hidden></span><output id="time"></output><small id="wait" aria-label="累计等待时间" hidden></small><button id="next" hidden>开始下一轮</button></div>
 <button id="message" role="status" hidden></button></div>
-<section id="picker" aria-label="选择专注任务" hidden><nav><button id="today">今天</button><button id="future">未来</button><button id="back" aria-label="收起">收起</button></nav>
+<section id="picker" aria-label="选择专注任务" hidden><nav><button id="today">今天</button><button id="future">未来</button><button id="undated" hidden>无日期</button><button id="back" aria-label="收起">收起</button></nav>
 <input type="search" id="search" placeholder="搜索任务" aria-label="搜索任务"><div id="list"></div></section>
-<script nonce="dailyflow-win">(${mountWindowsPanel.toString()})();</script></body></html>`;
+<script nonce="dailyflow-win">window.askFocusCredit = ${askFocusCredit.toString()}; (${mountWindowsPanel.toString()})();</script></body></html>`;
 }
 
 module.exports = { windowsPanelHtml };

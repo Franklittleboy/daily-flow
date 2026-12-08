@@ -181,3 +181,59 @@ test("controller keeps prior state when persistence rejects", async () => {
   assert.equal(snapshot.activeFocus.revision, 1);
   assert.equal(snapshot.displaySeconds, 1200);
 });
+
+test("task switches split a single round at selection time, preserve pause and survive reloading", async () => {
+  const core = require("./core");
+  const start = Date.UTC(2026, 11, 8, 9);
+  let seconds = 0;
+  let data = core.normalizeData({});
+  const options = {
+    now: () => new Date(start + seconds * 1000),
+    persistActiveFocus: async (activeFocus, session) => {
+      if (session) data = core.createFocusSession(data, session);
+      data = core.normalizeData(JSON.parse(JSON.stringify({ ...data, activeFocus })));
+    }
+  };
+  let timer = new FocusTimerController(options);
+  const a = { id: "a", title: "A" }, b = { id: "b", title: "B" };
+  const bind = (task, choose = assert.fail) => timer.bindTask(task, timer.snapshot().activeFocus, choose);
+  await timer.start({ mode: "pomodoro" });
+  seconds = 480;
+  await bind(a, async (title, duration) => {
+    assert.equal(title, "A");
+    assert.equal(duration, "08:00");
+    seconds += 5;
+    return false;
+  });
+  seconds = 600;
+  await bind(b);
+  seconds = 660;
+  await timer.pause();
+  seconds = 720;
+  await bind(null);
+  assert.equal(timer.snapshot().isPaused, true);
+  await timer.resume();
+  seconds = 780;
+  await bind(a, (title, duration) => { assert.equal(duration, "01:00"); return true; });
+  timer = new FocusTimerController({ ...options, activeFocus: data.activeFocus });
+  seconds = 1560;
+  await timer.tick();
+  assert.equal(data.focusSessions.length, 1);
+  const [record] = data.focusSessions;
+  assert.equal(record.actualMinutes, 25);
+  assert.deepEqual(record.allocations.map(p => [p.taskId, p.seconds]), [[null, 480], ["a", 120], ["b", 60], ["a", 840]]);
+});
+
+test("cancelling or answering after another entry switches leaves the current task intact", async () => {
+  const { controller } = createController();
+  const initial = (await controller.start({ mode: "stopwatch" })).activeFocus;
+  const task = { id: "a", title: "任务 A" };
+  await controller.bindTask(task, initial, () => null);
+  assert.deepEqual(controller.snapshot().activeFocus, initial);
+  let answer;
+  const delayed = controller.bindTask(task, initial, () => new Promise(resolve => { answer = resolve; }));
+  await controller.bindTask({ id: "b", title: "任务 B" }, initial, () => true);
+  answer(false);
+  await delayed;
+  assert.equal(controller.snapshot().taskId, "b");
+});

@@ -1,3 +1,4 @@
+const { askFocusCredit } = require("./focus-credit-dialog");
 // Runs inside the local sandboxed panel. Vault strings are only assigned as text or values.
 function mountFocusPanel() {
   const el = id => document.getElementById(id);
@@ -48,6 +49,7 @@ function mountFocusPanel() {
     row.onclick = () => {
       selectedId = task.id;
       el("picker").hidden = true;
+      if (state.activeFocus) send("bind");
       render();
       el("binding").focus();
     };
@@ -96,13 +98,12 @@ function mountFocusPanel() {
     if (active) {
       selectedId = state.taskId || "";
       el("mode").value = state.mode;
-      el("picker").hidden = true;
     } else if (!data.tasks.some(t => t.id === selectedId)) {
       selectedId = "";
     }
     const selected = data.tasks.find(t => t.id === selectedId);
-    el("binding").textContent = (active ? state.taskTitle : selected?.title || "专注") + (active ? "" : "　›");
-    el("mode").disabled = el("binding").disabled = Boolean(active);
+    el("binding").textContent = (active ? state.taskTitle : selected?.title || "专注") + "　›";
+    el("mode").disabled = Boolean(active);
     const stoppedWatch = !active && el("mode").value === "stopwatch";
     el("time").textContent = stoppedWatch ? "00:00" : state.formattedDisplay;
     el("status").textContent = state.isPaused ? "已暂停" : active ? "专注中" : "准备开始";
@@ -112,6 +113,11 @@ function mountFocusPanel() {
     el("end").hidden = !state.isPaused;
   }
   window.paintFocus = (snapshot, tasks) => {
+    if (state?.activeFocus?.sessionId !== snapshot.activeFocus?.sessionId ||
+        state?.activeFocus?.revision !== snapshot.activeFocus?.revision) {
+      document.querySelector("dialog[open]")?.close();
+      el("picker").hidden = true;
+    }
     state = snapshot;
     if (tasks) data = tasks;
     render();
@@ -175,6 +181,6 @@ h3 {font-size:12px;opacity:.65;margin:12px 8px 3px} #message {font-size:12px;tex
 <footer aria-label="导航"><span aria-disabled="true">任务</span><span aria-disabled="true">日历</span><strong>专注</strong><span aria-label="预留位置" aria-disabled="true">···</span></footer>
 <section id="picker" aria-label="选择专注任务" hidden><div class="tabs"><button id="recent">最近</button><button id="tasks">任务</button><button id="back" aria-label="返回">返回</button></div>
 <input id="search" type="search" placeholder="搜索任务" aria-label="搜索任务"><div id="list"></div></section>
-<script nonce="dailyflow-panel">(${mountFocusPanel.toString()})();</script></body></html>`;
+<script nonce="dailyflow-panel">window.askFocusCredit = ${askFocusCredit.toString()}; (${mountFocusPanel.toString()})();</script></body></html>`;
 
 module.exports = { panelHtml };

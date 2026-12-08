@@ -30471,6 +30471,11 @@ var require_core = __commonJS({
         updatedAt: typeof task.updatedAt === "string" ? task.updatedAt : now
       };
     }
+    function focusAllocationFields(source) {
+      if (!Array.isArray(source.allocations)) return {};
+      const allocations = source.allocations.filter((part) => part && Number.isSafeInteger(part.seconds) && part.seconds > 0).map((part) => ({ taskId: part.taskId || null, taskTitle: part.taskTitle || "\u81EA\u7531\u4E13\u6CE8", seconds: part.seconds }));
+      return allocations.length ? { allocations } : {};
+    }
     function normalizeFocusSession(session) {
       if (!session || typeof session !== "object") {
         return null;
@@ -30481,6 +30486,7 @@ var require_core = __commonJS({
       return {
         id: typeof session.id === "string" && session.id ? session.id : createId("focus"),
         taskId: typeof session.taskId === "string" ? session.taskId : null,
+        ...focusAllocationFields(session),
         startedAt: session.startedAt,
         endedAt: session.endedAt,
         plannedMinutes: Number.isFinite(session.plannedMinutes) ? Math.max(1, Math.round(session.plannedMinutes)) : 25,
@@ -30531,6 +30537,7 @@ var require_core = __commonJS({
         status,
         taskId: typeof activeFocus.taskId === "string" && activeFocus.taskId ? activeFocus.taskId : null,
         taskTitle: typeof activeFocus.taskTitle === "string" && activeFocus.taskTitle.trim() ? activeFocus.taskTitle.trim() : "\u81EA\u7531\u4E13\u6CE8",
+        ...focusAllocationFields(activeFocus),
         startedAt: activeFocus.startedAt,
         pausedAt,
         pausedSeconds: activeFocus.pausedSeconds,
@@ -30661,6 +30668,7 @@ var require_core = __commonJS({
       next.focusSessions.push({
         id: createId("focus"),
         taskId: typeof input.taskId === "string" ? input.taskId : null,
+        ...focusAllocationFields(input),
         startedAt: input.startedAt,
         endedAt: input.endedAt,
         plannedMinutes: Math.max(1, Math.round(input.plannedMinutes)),
@@ -30704,7 +30712,10 @@ var require_core = __commonJS({
 var require_focus_timer_controller = __commonJS({
   "src/focus-timer-controller.js"(exports2, module2) {
     function cloneActiveFocus(activeFocus) {
-      return activeFocus ? { ...activeFocus } : null;
+      if (!activeFocus) return null;
+      const copy = { ...activeFocus };
+      if (copy.allocations) copy.allocations = copy.allocations.map((part) => ({ ...part }));
+      return copy;
     }
     function normalizeNow(now) {
       if (now instanceof Date) {
@@ -30729,6 +30740,10 @@ var require_focus_timer_controller = __commonJS({
       }
       const endedAt = activeFocus.status === "paused" && activeFocus.pausedAt ? Date.parse(activeFocus.pausedAt) : normalizeNow(now).getTime();
       return Math.max(0, Math.round((endedAt - startedAt) / 1e3) - activeFocus.pausedSeconds);
+    }
+    function remainingSegmentSeconds(focus, now) {
+      const allocated = (focus.allocations || []).reduce((total, part) => total + part.seconds, 0);
+      return Math.max(0, activeSeconds(focus, now) - allocated);
     }
     function displaySeconds(activeFocus, now = /* @__PURE__ */ new Date()) {
       if (!activeFocus) {
@@ -30843,12 +30858,31 @@ var require_focus_timer_controller = __commonJS({
         };
         return this.saveTransition(next, resumedAt);
       }
-      async bindTask(task, expected, now = this.now()) {
+      async bindTask(task, expected, askCredit) {
         const current = this.requireActiveFocus();
         this.assertExpected(current, expected);
+        const taskId = task?.id || null;
+        if (current.taskId === taskId) return;
+        const selectedAt = this.now();
+        const allocations = [...current.allocations || []];
+        const seconds = remainingSegmentSeconds(current, selectedAt);
+        let credit = false;
+        if (!current.taskId && taskId) {
+          credit = await askCredit(task.title, formatSeconds2(seconds));
+          if (typeof credit !== "boolean" || this.activeFocus !== current || this.destroyed) return;
+        }
+        if (!credit && seconds > 0) {
+          allocations.push({ taskId: current.taskId, taskTitle: current.taskTitle, seconds });
+        }
+        const now = this.now();
+        if (current.mode === "pomodoro" && current.status === "running" && isPomodoroComplete(current, now)) {
+          await this.tick(now);
+          return;
+        }
         return this.saveTransition({
           ...current,
-          taskId: task?.id || null,
+          allocations,
+          taskId,
           taskTitle: task?.title || "\u81EA\u7531\u4E13\u6CE8",
           revision: current.revision + 1,
           updatedAt: isoNow(now)
@@ -30880,6 +30914,11 @@ var require_focus_timer_controller = __commonJS({
           actualMinutes: Math.max(1, Math.round(activeSeconds(current, endedAt) / 60)),
           completed: Boolean(completed)
         };
+        if (current.allocations?.length) {
+          session.allocations = [...current.allocations];
+          const seconds = remainingSegmentSeconds(current, endedAt);
+          if (seconds > 0) session.allocations.push({ taskId: current.taskId, taskTitle: current.taskTitle, seconds });
+        }
         await this.saveTransition(null, endedAt, session);
         return session;
       }
@@ -30943,6 +30982,43 @@ var require_focus_timer_controller = __commonJS({
   }
 });
 
+// src/focus-credit-dialog.js
+var require_focus_credit_dialog = __commonJS({
+  "src/focus-credit-dialog.js"(exports2, module2) {
+    function askFocusCredit2(doc, title, duration, subscribe) {
+      const dialog = doc.createElement("dialog");
+      dialog.setAttribute("aria-label", "\u81EA\u7531\u4E13\u6CE8\u65F6\u95F4\u5F52\u5C5E");
+      dialog.style.cssText = "max-width:min(340px,90vw);box-sizing:border-box;padding:16px;border:1px solid #8886;border-radius:10px;background:Canvas;color:CanvasText;font:inherit";
+      const question = doc.createElement("p");
+      question.textContent = `\u8FD9\u6BB5\u81EA\u7531\u4E13\u6CE8\u7684 ${duration} \u662F\u5426\u8BA1\u5165\u300C${title}\u300D\uFF1F`;
+      question.style.cssText = "margin:0 0 14px;overflow-wrap:anywhere";
+      dialog.appendChild(question);
+      return new Promise((resolve) => {
+        let choice = null;
+        for (const [label, value] of [["\u8BA1\u5165\u65B0\u4EFB\u52A1", true], ["\u4FDD\u7559\u4E3A\u81EA\u7531\u4E13\u6CE8", false], ["\u53D6\u6D88\u5207\u6362", null]]) {
+          const button = doc.createElement("button");
+          button.textContent = label;
+          button.style.cssText = "font:inherit;padding:5px 8px;margin:2px;border:1px solid #8886;border-radius:6px;cursor:pointer";
+          button.onclick = () => {
+            choice = value;
+            dialog.close();
+          };
+          dialog.appendChild(button);
+        }
+        const unsubscribe = subscribe?.(() => dialog.close());
+        dialog.addEventListener("close", () => {
+          unsubscribe?.();
+          dialog.remove();
+          resolve(choice);
+        }, { once: true });
+        doc.body.appendChild(dialog);
+        dialog.showModal();
+      });
+    }
+    module2.exports = { askFocusCredit: askFocusCredit2 };
+  }
+});
+
 // src/focus-tomato.js
 var require_focus_tomato = __commonJS({
   "src/focus-tomato.js"(exports2, module2) {
@@ -30953,6 +31029,7 @@ var require_focus_tomato = __commonJS({
 // src/windows-focus-panel.js
 var require_windows_focus_panel = __commonJS({
   "src/windows-focus-panel.js"(exports2, module2) {
+    var { askFocusCredit: askFocusCredit2 } = require_focus_credit_dialog();
     var tomatoIcon = require_focus_tomato();
     function mountWindowsPanel() {
       const el = (id) => document.getElementById(id);
@@ -31003,12 +31080,14 @@ var require_windows_focus_panel = __commonJS({
         const list = el("list");
         list.replaceChildren();
         const query = el("search").value.trim().toLocaleLowerCase();
-        const tasks = data.tasks.filter((t) => t.dueDate && t.title.toLocaleLowerCase().includes(query)).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+        const tasks = data.tasks.filter((t) => t.title.toLocaleLowerCase().includes(query)).sort((a, b) => (a.dueDate || "").localeCompare(b.dueDate || ""));
+        el("undated").hidden = !data.tasks.some((t) => !t.dueDate);
+        if (tab === "undated" && el("undated").hidden) tab = "today";
         if (!query) list.append(taskRow({ id: "", title: "\u81EA\u7531\u4E13\u6CE8" }));
         const groups = tab === "today" ? [
-          ["\u5DF2\u8FC7\u671F", tasks.filter((t) => t.dueDate < data.today)],
+          ["\u5DF2\u8FC7\u671F", tasks.filter((t) => t.dueDate && t.dueDate < data.today)],
           ["\u4ECA\u5929", tasks.filter((t) => t.dueDate === data.today)]
-        ] : [["\u672A\u6765", tasks.filter((t) => t.dueDate > data.today)]];
+        ] : tab === "future" ? [["\u672A\u6765", tasks.filter((t) => t.dueDate > data.today)]] : [["\u65E0\u65E5\u671F", tasks.filter((t) => !t.dueDate)]];
         for (const [label, items] of groups) {
           if (!items.length) continue;
           const heading = document.createElement("h3");
@@ -31020,11 +31099,14 @@ var require_windows_focus_panel = __commonJS({
           empty.textContent = query ? "\u6CA1\u6709\u5339\u914D\u7684\u4EFB\u52A1" : "\u6682\u65E0\u5F85\u529E\u4EFB\u52A1";
           list.append(empty);
         }
-        for (const id of ["today", "future"]) el(id).setAttribute("aria-pressed", String(id === tab));
+        for (const id of ["today", "future", "undated"]) el(id).setAttribute("aria-pressed", String(id === tab));
       }
       window.paintFocus = (next, tasks) => {
         const opened = next.expanded && !state?.expanded;
         const closed = !next.expanded && state?.expanded;
+        if (state?.revision !== next.revision || state?.sessionId !== next.sessionId) {
+          document.querySelector("dialog[open]")?.close();
+        }
         state = next;
         if (tasks) data = tasks;
         const active = ["running", "paused"].includes(next.phase);
@@ -31070,7 +31152,7 @@ var require_windows_focus_panel = __commonJS({
         el("message").hidden = true;
       };
       el("search").oninput = renderTasks;
-      for (const id of ["today", "future"]) el(id).onclick = () => {
+      for (const id of ["today", "future", "undated"]) el(id).onclick = () => {
         tab = id;
         renderTasks();
       };
@@ -31110,9 +31192,9 @@ nav [aria-pressed=true]{background:color-mix(in srgb,var(--blue) 11%,Canvas);col
 <img id="tomato" src="${tomatoIcon}" alt="\u756A\u8304\u5B8C\u6210" hidden><div class="info"><button id="binding"><span id="taskName">\u4E13\u6CE8</span>${icon("chevron-right")}</button>
 <span id="label" hidden></span><output id="time"></output><small id="wait" aria-label="\u7D2F\u8BA1\u7B49\u5F85\u65F6\u95F4" hidden></small><button id="next" hidden>\u5F00\u59CB\u4E0B\u4E00\u8F6E</button></div>
 <button id="message" role="status" hidden></button></div>
-<section id="picker" aria-label="\u9009\u62E9\u4E13\u6CE8\u4EFB\u52A1" hidden><nav><button id="today">\u4ECA\u5929</button><button id="future">\u672A\u6765</button><button id="back" aria-label="\u6536\u8D77">\u6536\u8D77</button></nav>
+<section id="picker" aria-label="\u9009\u62E9\u4E13\u6CE8\u4EFB\u52A1" hidden><nav><button id="today">\u4ECA\u5929</button><button id="future">\u672A\u6765</button><button id="undated" hidden>\u65E0\u65E5\u671F</button><button id="back" aria-label="\u6536\u8D77">\u6536\u8D77</button></nav>
 <input type="search" id="search" placeholder="\u641C\u7D22\u4EFB\u52A1" aria-label="\u641C\u7D22\u4EFB\u52A1"><div id="list"></div></section>
-<script nonce="dailyflow-win">(${mountWindowsPanel.toString()})();</script></body></html>`;
+<script nonce="dailyflow-win">window.askFocusCredit = ${askFocusCredit2.toString()}; (${mountWindowsPanel.toString()})();</script></body></html>`;
     }
     module2.exports = { windowsPanelHtml };
   }
@@ -31271,7 +31353,7 @@ var require_desktop_focus_display = __commonJS({
           if (action.kind === "resume") await this.timer.resume(void 0, action);
           if (action.kind === "bind") {
             const task = this.getData().tasks.find((t) => t.id === action.taskId && !t.completed);
-            if (task || !action.taskId) await this.timer.bindTask(task, action);
+            if (task || !action.taskId) await this.timer.bindTask(task, action, (title, duration) => this.win.webContents.executeJavaScript(`window.askFocusCredit(document,${JSON.stringify(title)},${JSON.stringify(duration)})`));
             if (this.win) this.resize(false);
           }
           return;
@@ -31312,6 +31394,7 @@ var require_desktop_focus_display = __commonJS({
 // src/mac-focus-panel.js
 var require_mac_focus_panel = __commonJS({
   "src/mac-focus-panel.js"(exports2, module2) {
+    var { askFocusCredit: askFocusCredit2 } = require_focus_credit_dialog();
     function mountFocusPanel() {
       const el = (id) => document.getElementById(id);
       let state;
@@ -31368,6 +31451,7 @@ var require_mac_focus_panel = __commonJS({
         row.onclick = () => {
           selectedId = task.id;
           el("picker").hidden = true;
+          if (state.activeFocus) send("bind");
           render();
           el("binding").focus();
         };
@@ -31414,13 +31498,12 @@ var require_mac_focus_panel = __commonJS({
         if (active) {
           selectedId = state.taskId || "";
           el("mode").value = state.mode;
-          el("picker").hidden = true;
         } else if (!data.tasks.some((t) => t.id === selectedId)) {
           selectedId = "";
         }
         const selected = data.tasks.find((t) => t.id === selectedId);
-        el("binding").textContent = (active ? state.taskTitle : selected?.title || "\u4E13\u6CE8") + (active ? "" : "\u3000\u203A");
-        el("mode").disabled = el("binding").disabled = Boolean(active);
+        el("binding").textContent = (active ? state.taskTitle : selected?.title || "\u4E13\u6CE8") + "\u3000\u203A";
+        el("mode").disabled = Boolean(active);
         const stoppedWatch = !active && el("mode").value === "stopwatch";
         el("time").textContent = stoppedWatch ? "00:00" : state.formattedDisplay;
         el("status").textContent = state.isPaused ? "\u5DF2\u6682\u505C" : active ? "\u4E13\u6CE8\u4E2D" : "\u51C6\u5907\u5F00\u59CB";
@@ -31430,6 +31513,10 @@ var require_mac_focus_panel = __commonJS({
         el("end").hidden = !state.isPaused;
       }
       window.paintFocus = (snapshot, tasks) => {
+        if (state?.activeFocus?.sessionId !== snapshot.activeFocus?.sessionId || state?.activeFocus?.revision !== snapshot.activeFocus?.revision) {
+          document.querySelector("dialog[open]")?.close();
+          el("picker").hidden = true;
+        }
         state = snapshot;
         if (tasks) data = tasks;
         render();
@@ -31500,7 +31587,7 @@ h3 {font-size:12px;opacity:.65;margin:12px 8px 3px} #message {font-size:12px;tex
 <footer aria-label="\u5BFC\u822A"><span aria-disabled="true">\u4EFB\u52A1</span><span aria-disabled="true">\u65E5\u5386</span><strong>\u4E13\u6CE8</strong><span aria-label="\u9884\u7559\u4F4D\u7F6E" aria-disabled="true">\xB7\xB7\xB7</span></footer>
 <section id="picker" aria-label="\u9009\u62E9\u4E13\u6CE8\u4EFB\u52A1" hidden><div class="tabs"><button id="recent">\u6700\u8FD1</button><button id="tasks">\u4EFB\u52A1</button><button id="back" aria-label="\u8FD4\u56DE">\u8FD4\u56DE</button></div>
 <input id="search" type="search" placeholder="\u641C\u7D22\u4EFB\u52A1" aria-label="\u641C\u7D22\u4EFB\u52A1"><div id="list"></div></section>
-<script nonce="dailyflow-panel">(${mountFocusPanel.toString()})();</script></body></html>`;
+<script nonce="dailyflow-panel">window.askFocusCredit = ${askFocusCredit2.toString()}; (${mountFocusPanel.toString()})();</script></body></html>`;
     module2.exports = { panelHtml };
   }
 });
@@ -31557,7 +31644,7 @@ var require_mac_focus_menu = __commonJS({
         let taskData;
         if (this.sentData !== data || this.today !== today) {
           const tasks = data.tasks.filter((task) => !task.completed).map(({ id, title, dueDate }) => ({ id, title, dueDate }));
-          const recent = [...new Set(data.focusSessions.slice().reverse().map((s) => s.taskId).filter(Boolean))];
+          const recent = [...new Set(data.focusSessions.slice().reverse().flatMap((s) => [s.taskId, ...(s.allocations || []).slice().reverse().map((part) => part.taskId)]).filter(Boolean))];
           taskData = { tasks, recent, today };
           this.sentData = data;
           this.today = today;
@@ -31637,6 +31724,10 @@ var require_mac_focus_menu = __commonJS({
                 await this.timer.start({ mode: action.mode, taskId: task?.id, taskTitle: task?.title });
               }
             } else if (current.activeFocus && current.activeFocus.sessionId === action.sessionId && current.activeFocus.revision === action.revision) {
+              if (action.kind === "bind") {
+                const task = this.getData().tasks.find((t) => t.id === action.taskId && !t.completed);
+                if (task || !action.taskId) await this.timer.bindTask(task, action, (title, duration) => win.webContents.executeJavaScript(`window.askFocusCredit(document,${JSON.stringify(title)},${JSON.stringify(duration)})`));
+              }
               if (action.kind === "pause" && current.isRunning) await this.timer.pause();
               if (action.kind === "resume" && current.isPaused) await this.timer.resume();
               if (action.kind === "end" && current.isPaused) await this.timer.end(false);
@@ -31678,6 +31769,7 @@ var {
   FocusTimerController,
   formatSeconds
 } = require_focus_timer_controller();
+var { askFocusCredit } = require_focus_credit_dialog();
 var { DesktopFocusDisplay } = require_desktop_focus_display();
 var { MacFocusMenu } = require_mac_focus_menu();
 var VIEW_TYPE_DAILY_FLOW = "daily-flow-view";
@@ -32618,14 +32710,31 @@ var DailyFlowView = class extends ItemView {
     const none = createEl("option", "", "\u81EA\u7531\u4E13\u6CE8");
     none.value = "";
     taskPicker.appendChild(none);
+    if (focus.taskId && !this.plugin.data.tasks.some((task) => task.id === focus.taskId && !task.completed)) {
+      const current = createEl("option", "", focus.taskTitle);
+      current.value = focus.taskId;
+      current.selected = true;
+      taskPicker.appendChild(current);
+    }
     for (const task of this.plugin.data.tasks.filter((item) => !item.completed)) {
       const option = createEl("option", "", task.title);
       option.value = task.id;
       option.selected = this.selectedFocusTaskId() === task.id;
       taskPicker.appendChild(option);
     }
-    taskPicker.disabled = Boolean(focus.activeFocus);
-    taskPicker.addEventListener("change", () => {
+    taskPicker.addEventListener("change", async () => {
+      if (focus.activeFocus) {
+        const task = this.plugin.data.tasks.find((item) => item.id === taskPicker.value && !item.completed);
+        const id = taskPicker.value;
+        taskPicker.value = focus.taskId || "";
+        if (id && !task) return;
+        try {
+          await this.plugin.focusTimer.bindTask(task, focus.activeFocus, (title, duration) => askFocusCredit(taskPicker.ownerDocument, title, duration, (listener) => this.plugin.focusTimer.subscribe(listener)));
+        } catch (error) {
+          new Notice("\u5207\u6362\u4EFB\u52A1\u672A\u4FDD\u5B58\uFF0C\u8BF7\u91CD\u8BD5\u3002");
+        }
+        return;
+      }
       this.focusTaskId = taskPicker.value || null;
       this.render();
     });
@@ -32740,7 +32849,18 @@ var DailyFlowView = class extends ItemView {
     const marker = createEl("span", "daily-flow-focus-record-marker", "\u25D5");
     const body = createEl("div", "daily-flow-focus-record-body");
     body.appendChild(createEl("span", "", this.focusTimeRange(session)));
-    body.appendChild(createEl("strong", "", task ? task.title : "\u81EA\u7531\u4E13\u6CE8"));
+    if (session.allocations?.length) {
+      const totals = /* @__PURE__ */ new Map();
+      for (const part of session.allocations) {
+        const previous = totals.get(part.taskId);
+        totals.set(part.taskId, { title: part.taskTitle, seconds: (previous?.seconds || 0) + part.seconds });
+      }
+      for (const { title, seconds } of totals.values()) {
+        body.appendChild(createEl("strong", "", `${title} \xB7 ${formatSeconds(seconds)}`));
+      }
+    } else {
+      body.appendChild(createEl("strong", "", task ? task.title : "\u81EA\u7531\u4E13\u6CE8"));
+    }
     row.appendChild(marker);
     row.appendChild(body);
     row.appendChild(createEl("span", "daily-flow-focus-record-duration", `${session.actualMinutes}m`));

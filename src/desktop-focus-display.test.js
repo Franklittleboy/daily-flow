@@ -118,7 +118,7 @@ test("completed Windows rounds count waiting time, skip immediately, and wait fo
   });
   display.openWindow = () => {
     display.win = { isDestroyed: () => false, destroy() {}, webContents: {
-      executeJavaScript: async script => runInNewContext(script, { window: { paintFocus: next => { state = next; } } })
+      executeJavaScript: async script => runInNewContext(script, { document: {}, window: { askFocusCredit: () => true, paintFocus: next => { state = next; } } })
     } };
     display.ready = true;
   };

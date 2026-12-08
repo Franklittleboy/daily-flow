@@ -49,7 +49,7 @@ class MacFocusMenu {
     if (this.sentData !== data || this.today !== today) {
       const tasks = data.tasks.filter(task => !task.completed)
         .map(({ id, title, dueDate }) => ({ id, title, dueDate }));
-      const recent = [...new Set(data.focusSessions.slice().reverse().map(s => s.taskId).filter(Boolean))];
+      const recent = [...new Set(data.focusSessions.slice().reverse().flatMap(s => [s.taskId, ...(s.allocations || []).slice().reverse().map(part => part.taskId)]).filter(Boolean))];
       taskData = { tasks, recent, today };
       this.sentData = data;
       this.today = today;
@@ -118,6 +118,11 @@ class MacFocusMenu {
           }
         } else if (current.activeFocus && current.activeFocus.sessionId === action.sessionId &&
             current.activeFocus.revision === action.revision) {
+          if (action.kind === "bind") {
+            const task = this.getData().tasks.find(t => t.id === action.taskId && !t.completed);
+            if (task || !action.taskId) await this.timer.bindTask(task, action, (title, duration) =>
+              win.webContents.executeJavaScript(`window.askFocusCredit(document,${JSON.stringify(title)},${JSON.stringify(duration)})`));
+          }
           if (action.kind === "pause" && current.isRunning) await this.timer.pause();
           if (action.kind === "resume" && current.isPaused) await this.timer.resume();
           if (action.kind === "end" && current.isPaused) await this.timer.end(false);

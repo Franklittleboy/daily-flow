@@ -145,7 +145,8 @@ class DesktopFocusDisplay {
       if (action.kind === "resume") await this.timer.resume(undefined, action);
       if (action.kind === "bind") {
         const task = this.getData().tasks.find(t => t.id === action.taskId && !t.completed);
-        if (task || !action.taskId) await this.timer.bindTask(task, action);
+        if (task || !action.taskId) await this.timer.bindTask(task, action, (title, duration) =>
+          this.win.webContents.executeJavaScript(`window.askFocusCredit(document,${JSON.stringify(title)},${JSON.stringify(duration)})`));
         if (this.win) this.resize(false);
       }
       return;
