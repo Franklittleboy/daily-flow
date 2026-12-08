@@ -119,10 +119,7 @@ class FocusTimerController {
       revision: 1,
       updatedAt: startedAt.toISOString()
     };
-    await this.persistActiveFocus(next);
-    this.activeFocus = next;
-    this.notify(startedAt);
-    return this.snapshot(startedAt);
+    return this.saveTransition(next, startedAt);
   }
 
   async pause(now = this.now(), expected) {
@@ -139,10 +136,7 @@ class FocusTimerController {
       revision: current.revision + 1,
       updatedAt: pausedAt.toISOString()
     };
-    await this.persistActiveFocus(next);
-    this.activeFocus = next;
-    this.notify(pausedAt);
-    return this.snapshot(pausedAt);
+    return this.saveTransition(next, pausedAt);
   }
 
   async resume(now = this.now(), expected) {
@@ -164,10 +158,31 @@ class FocusTimerController {
       revision: current.revision + 1,
       updatedAt: resumedAt.toISOString()
     };
-    await this.persistActiveFocus(next);
-    this.activeFocus = next;
-    this.notify(resumedAt);
-    return this.snapshot(resumedAt);
+    return this.saveTransition(next, resumedAt);
+  }
+
+  async bindTask(task, expected, now = this.now()) {
+    const current = this.requireActiveFocus();
+    this.assertExpected(current, expected);
+    return this.saveTransition({
+      ...current, taskId: task?.id || null, taskTitle: task?.title || "自由专注",
+      revision: current.revision + 1, updatedAt: isoNow(now)
+    }, now);
+  }
+
+  async saveTransition(next, now, session = null) {
+    if (this.saving) throw new Error("Focus timer is updating");
+    this.saving = true;
+    try {
+      const previous = this.activeFocus;
+      if (session) await this.recordSession(session);
+      await this.persistActiveFocus(next, session);
+      this.activeFocus = next;
+      this.notify(now, session?.completed ? previous : null);
+      return this.snapshot(now);
+    } finally {
+      this.saving = false;
+    }
   }
 
   async end(completed, now = this.now(), expected) {
@@ -182,10 +197,7 @@ class FocusTimerController {
       actualMinutes: Math.max(1, Math.round(activeSeconds(current, endedAt) / 60)),
       completed: Boolean(completed)
     };
-    await this.recordSession(session);
-    await this.persistActiveFocus(null);
-    this.activeFocus = null;
-    this.notify(endedAt);
+    await this.saveTransition(null, endedAt, session);
     return session;
   }
 
@@ -197,7 +209,9 @@ class FocusTimerController {
       return this.snapshot(now);
     }
     if (!this.inFlightEnd) {
-      this.inFlightEnd = this.end(true, now, {
+      const due = Date.parse(this.activeFocus.startedAt) +
+        (this.activeFocus.plannedSeconds + this.activeFocus.pausedSeconds) * 1000;
+      this.inFlightEnd = this.end(true, new Date(due), {
         sessionId: this.activeFocus.sessionId,
         revision: this.activeFocus.revision
       }).finally(() => {
@@ -232,13 +246,13 @@ class FocusTimerController {
     }
   }
 
-  notify(now = this.now()) {
+  notify(now = this.now(), completedFocus = null) {
     if (this.destroyed) {
       return;
     }
     const snapshot = this.snapshot(now);
     for (const listener of this.listeners) {
-      listener(snapshot);
+      listener(snapshot, completedFocus);
     }
   }
 }

@@ -1,32 +1,47 @@
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
 const test = require("node:test");
+const { runInNewContext } = require("node:vm");
 const { DesktopFocusDisplay } = require("./desktop-focus-display");
 
+const { MacFocusMenu } = require("./mac-focus-menu");
+
 function reading(text, sessionId = "session-1") {
-  return { activeFocus: { sessionId }, formattedDisplay: text, taskTitle: "自由专注" };
+  return { activeFocus: { sessionId, status: "running", mode: "pomodoro", plannedSeconds: 1500 },
+    displaySeconds: 2, formattedDisplay: text, taskTitle: "自由专注" };
 }
 
-test("menu bar follows the session, skips unchanged readings and is removed on idle or unload", () => {
+test("menu bar follows the session, skips unchanged readings and remains available after completion until explicitly exited", () => {
   const titles = [];
   let destroyed = 0;
-  class Tray {
+  class Tray extends EventEmitter {
     setTitle(text) { titles.push(text); }
     isDestroyed() { return false; }
     destroy() { destroyed++; }
   }
-  const display = new DesktopFocusDisplay({
-    isMac: true,
-    getElectron: () => ({ remote: { Tray }, nativeImage: { createEmpty: () => ({}) } }),
+  const nativeImage = {
+    createFromDataURL(url) {
+      assert.match(url, /^data:image\/png;base64,/);
+      return { resize: ({ height }) => { assert.equal(height, 18); return {}; } };
+    }
+  };
+  const display = new MacFocusMenu({
+    getElectron: () => ({ remote: { Tray, nativeImage } }),
     onError: assert.fail
   });
+  display.update({ activeFocus: null });
+  assert.equal(display.tray, null);
   display.update(reading("24:59"));
   display.update(reading("24:59"));
   display.update(reading("24:58"));
   display.update({ activeFocus: null });
   display.update(reading("00:01", "stopwatch"));
   display.close();
-  assert.deepEqual(titles, ["🍅 24:59", "🍅 24:58", "🍅 00:01"]);
+  display.update(reading("00:02", "stopwatch"));
+  assert.equal(display.tray, null);
+  display.update(reading("25:00", "next"));
+  display.close();
+  assert.deepEqual(titles, ["24:59", "24:58", "", "00:01", "25:00"]);
   assert.equal(destroyed, 2);
 });
 
@@ -37,7 +52,11 @@ test("only the current window appears, and dismissing it lasts until the next se
       super();
       this.options = options;
       this.writes = [];
-      this.webContents = { executeJavaScript: async (script) => this.writes.push(script) };
+      this.webContents = { executeJavaScript: (script) => {
+        if (script === "window.nextFocusAction()") return new Promise(() => {});
+        this.writes.push(script);
+        return Promise.resolve();
+      } };
       windows.push(this);
     }
     removeMenu() {}
@@ -48,7 +67,7 @@ test("only the current window appears, and dismissing it lasts until the next se
     destroy() { this.closed = true; this.emit("closed"); }
   }
   const display = new DesktopFocusDisplay({
-    isMac: false, getElectron: () => ({ remote: { BrowserWindow } }), onError: assert.fail
+    getElectron: () => ({ remote: { BrowserWindow } }), getIcon: () => null, onError: assert.fail
   });
   display.update(reading("25:00", "old"));
   display.update(reading("00:00"));
@@ -61,7 +80,7 @@ test("only the current window appears, and dismissing it lasts until the next se
   assert.equal(old.visible, undefined);
   assert.equal(current.visible, true);
   assert.equal(current.options.alwaysOnTop, true);
-  assert.match(current.writes[0], /"00:02"$/);
+  assert.match(current.writes[0], /"time":"00:02"/);
   current.destroy();
   display.update(reading("00:03"));
   assert.equal(windows.length, 2);
@@ -73,8 +92,8 @@ test("only the current window appears, and dismissing it lasts until the next se
 
 test("unavailable host reports once per session without failing the clock", () => {
   const errors = [];
-  const display = new DesktopFocusDisplay({
-    isMac: true, getElectron: () => ({}), onError: (error) => errors.push(error)
+  const display = new MacFocusMenu({
+    getElectron: () => ({}), onError: (error) => errors.push(error)
   });
   display.update(reading("25:00"));
   display.update(reading("24:59"));
@@ -82,4 +101,61 @@ test("unavailable host reports once per session without failing the clock", () =
   display.update({ activeFocus: null });
   display.update(reading("00:01", "next"));
   assert.equal(errors.length, 2);
+});
+
+test("completed Windows rounds count waiting time, skip immediately, and wait for a click after a ten-minute break", async () => {
+  const { FocusTimerController } = require("./focus-timer-controller");
+  const start = Date.UTC(2026, 11, 8, 10);
+  let now = start, id = 0, state;
+  const records = [];
+  const timer = new FocusTimerController({
+    now: () => new Date(now), createId: () => String(++id),
+    recordSession: async session => records.push(session)
+  });
+  const task = { id: "future", title: "下一次访谈" };
+  const display = new DesktopFocusDisplay({
+    now: () => now, timer, getData: () => ({ tasks: [task] }), onError: assert.fail
+  });
+  display.openWindow = () => {
+    display.win = { isDestroyed: () => false, destroy() {}, webContents: {
+      executeJavaScript: async script => runInNewContext(script, { window: { paintFocus: next => { state = next; } } })
+    } };
+    display.ready = true;
+  };
+  timer.subscribe((snapshot, done) => {
+    if (done) display.pomodoroFinished(done);
+    display.update(snapshot);
+  });
+  const click = (kind, fields) => display.handleAction({ kind, sessionId: state.sessionId, phase: state.phase, revision: state.revision, ...fields });
+  await timer.start({ mode: "pomodoro" });
+  await click("bind", { taskId: task.id });
+  assert.equal(timer.snapshot().activeFocus.startedAt, new Date(start).toISOString());
+  now += 1530000;
+  await timer.tick();
+  assert.equal(state.phase, "finished");
+  assert.equal(state.wait, "+00:30");
+  assert.equal(records[0].actualMinutes, 25);
+  assert.equal(records[0].taskId, task.id);
+  await click("next");
+  assert.equal(state.phase, "running");
+  assert.equal(state.time, "25:00");
+  assert.equal(timer.snapshot().taskId, task.id);
+  now += 1500000;
+  await timer.tick();
+  await click("rest");
+  display.update(timer.snapshot());
+  assert.equal(state.time, "10:00");
+  now += 599000;
+  display.update(timer.snapshot());
+  assert.equal(state.time, "00:01");
+  now += 8000;
+  display.update(timer.snapshot());
+  assert.equal(state.phase, "ready");
+  assert.equal(timer.snapshot().activeFocus, null);
+  assert.equal(records.length, 2);
+  await click("next");
+  assert.equal(state.phase, "running");
+  assert.equal(records.length, 2);
+  await timer.end(false);
+  assert.equal(display.win, null);
 });

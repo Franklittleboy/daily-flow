@@ -30712,6 +30712,9 @@ var require_focus_timer_controller = __commonJS({
       }
       return /* @__PURE__ */ new Date();
     }
+    function isoNow(now) {
+      return normalizeNow(now).toISOString();
+    }
     function activeSeconds(activeFocus, now = /* @__PURE__ */ new Date()) {
       if (!activeFocus) {
         return 0;
@@ -30803,10 +30806,7 @@ var require_focus_timer_controller = __commonJS({
           revision: 1,
           updatedAt: startedAt.toISOString()
         };
-        await this.persistActiveFocus(next);
-        this.activeFocus = next;
-        this.notify(startedAt);
-        return this.snapshot(startedAt);
+        return this.saveTransition(next, startedAt);
       }
       async pause(now = this.now(), expected) {
         const current = this.requireActiveFocus();
@@ -30822,10 +30822,7 @@ var require_focus_timer_controller = __commonJS({
           revision: current.revision + 1,
           updatedAt: pausedAt.toISOString()
         };
-        await this.persistActiveFocus(next);
-        this.activeFocus = next;
-        this.notify(pausedAt);
-        return this.snapshot(pausedAt);
+        return this.saveTransition(next, pausedAt);
       }
       async resume(now = this.now(), expected) {
         const current = this.requireActiveFocus();
@@ -30844,10 +30841,32 @@ var require_focus_timer_controller = __commonJS({
           revision: current.revision + 1,
           updatedAt: resumedAt.toISOString()
         };
-        await this.persistActiveFocus(next);
-        this.activeFocus = next;
-        this.notify(resumedAt);
-        return this.snapshot(resumedAt);
+        return this.saveTransition(next, resumedAt);
+      }
+      async bindTask(task, expected, now = this.now()) {
+        const current = this.requireActiveFocus();
+        this.assertExpected(current, expected);
+        return this.saveTransition({
+          ...current,
+          taskId: task?.id || null,
+          taskTitle: task?.title || "\u81EA\u7531\u4E13\u6CE8",
+          revision: current.revision + 1,
+          updatedAt: isoNow(now)
+        }, now);
+      }
+      async saveTransition(next, now, session = null) {
+        if (this.saving) throw new Error("Focus timer is updating");
+        this.saving = true;
+        try {
+          const previous = this.activeFocus;
+          if (session) await this.recordSession(session);
+          await this.persistActiveFocus(next, session);
+          this.activeFocus = next;
+          this.notify(now, session?.completed ? previous : null);
+          return this.snapshot(now);
+        } finally {
+          this.saving = false;
+        }
       }
       async end(completed, now = this.now(), expected) {
         const current = this.requireActiveFocus();
@@ -30861,10 +30880,7 @@ var require_focus_timer_controller = __commonJS({
           actualMinutes: Math.max(1, Math.round(activeSeconds(current, endedAt) / 60)),
           completed: Boolean(completed)
         };
-        await this.recordSession(session);
-        await this.persistActiveFocus(null);
-        this.activeFocus = null;
-        this.notify(endedAt);
+        await this.saveTransition(null, endedAt, session);
         return session;
       }
       async tick(now = this.now()) {
@@ -30875,7 +30891,8 @@ var require_focus_timer_controller = __commonJS({
           return this.snapshot(now);
         }
         if (!this.inFlightEnd) {
-          this.inFlightEnd = this.end(true, now, {
+          const due = Date.parse(this.activeFocus.startedAt) + (this.activeFocus.plannedSeconds + this.activeFocus.pausedSeconds) * 1e3;
+          this.inFlightEnd = this.end(true, new Date(due), {
             sessionId: this.activeFocus.sessionId,
             revision: this.activeFocus.revision
           }).finally(() => {
@@ -30906,13 +30923,13 @@ var require_focus_timer_controller = __commonJS({
           throw new Error("Stale focus revision");
         }
       }
-      notify(now = this.now()) {
+      notify(now = this.now(), completedFocus = null) {
         if (this.destroyed) {
           return;
         }
         const snapshot = this.snapshot(now);
         for (const listener of this.listeners) {
-          listener(snapshot);
+          listener(snapshot, completedFocus);
         }
       }
     };
@@ -30926,59 +30943,236 @@ var require_focus_timer_controller = __commonJS({
   }
 });
 
+// src/focus-tomato.js
+var require_focus_tomato = __commonJS({
+  "src/focus-tomato.js"(exports2, module2) {
+    module2.exports = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAADnklEQVR42sWXS4hcRRSGv1P30Q9njOKoC81CEQK6mcBsXAQjARFBByWI4AMMUSQyYSYyYxtjXIhmEjEtSkjUEBBUVEhQRJxNXEQ0BhJ14yZmIRpFgopj+n371nHRt3tu3+6Z7mkzk4JDVf11quqvc2/9VQWXOcn/6Tz2zWd5YJwsY6dH7/17kDHMwJN//cndCJOB2pso6bEVj8D4qePX4up2VEdARjwjmwPVuMtXoOcQ8xfC8U/Xb5rrZ1y3XwI3H3wsc+Xj+3ddrFxEq2WwNhFLswEvvcHNDFMv/fsnMHdJIqAfv/ymxWyR8ny2bC0n/Sw/eilAO3wzqtxXLnAdFrJXhYoeNZgJeTB3YdkE9P0X77fIh1It+nH8rJvirOO3dW5SSWG5s1rCjZPz0ljjb3MffuFg3wTskdxriOzAhh1tP7seZQxDGnKNDXGAeTH8YxxChFvCGp5q8vOgKkedLXs29yRgD8/MYtxnu00eX2035iHgLBFrVfnI2Tr70KIE9PDObYo9sMLas9dsnc11EKi9M32Dk15znkpxZaf3fMIguMN/4pUTbULk4r1LpRRxkhg/6YH16x+VgwAHOdIWAX1756h1/e+pB6tzABiD2Nom8+TeLw1AqM5dBPXGH6aASg9L+tEDT/QNFVXvkZYSqvJAe6iWq1/SA++Kjbdq9UO7y0C6fbsJgrbyhS24UG/6NdB232RbfMxmcije5uqh3evqSLr7npe2PIn345vE4mVLZp0bqDNiuuj66iT3atdTv1KndpluQ1pzoXpeMYhGf0QrjypNjHhdaHRIaHS8rZtmJ+YIMb8LQO3AS3+AXL/KAQj9p3e5DSVUnUMj1qq0yk3WrTY6fdrqSYxF/ADlu5gUm2OIE8XHRBYJRwuLS6xJYGYRTBbxEyzmvYUrmbrfSiaLlgqrE3wvhQkqX7Qi4E/kLoTF0lPgoNpgqCqomljd9G1x/+bq47itVd/yJ57/qUMrq2/s+xzsPSu8/jOp7bmxru8CUXZodriPw2hA89OIytSSp0Xt9T1r7dCaX6RQ6HKI6DIOKm3rIuk0VKrr/cnpH5Z8GfmTz/1qCoVbwcypOCgmMomVlzJZ8FWDNnbXqXqltjE5ec93QSn/6rTJZPdRLg+gs4L4PlIt7/enZp4Z+GEyn8+vzRDeHsKjIBuBoR4foCToSQsf1HFODE9Nnbukr+NiPj9qCW8UnCyE0d3dcRyoWoLfrpiaOb2c8f4DeiHMNlMvDa8AAAAASUVORK5CYII=";
+  }
+});
+
+// src/windows-focus-panel.js
+var require_windows_focus_panel = __commonJS({
+  "src/windows-focus-panel.js"(exports2, module2) {
+    var tomatoIcon = require_focus_tomato();
+    function mountWindowsPanel() {
+      const el = (id) => document.getElementById(id);
+      let state, data, pending, receive;
+      let tab = "today";
+      let busy = false;
+      function send(kind, taskId) {
+        if (busy || !state) return;
+        busy = true;
+        const action = { kind, taskId, phase: state.phase, sessionId: state.sessionId, revision: state.revision };
+        if (receive) {
+          receive(action);
+          receive = null;
+        } else pending = action;
+      }
+      window.nextFocusAction = () => {
+        if (pending) {
+          const action = pending;
+          pending = null;
+          return action;
+        }
+        busy = false;
+        return new Promise((resolve) => {
+          receive = resolve;
+        });
+      };
+      window.focusActionError = () => {
+        el("message").textContent = "\u64CD\u4F5C\u672A\u4FDD\u5B58\uFF0C\u8BF7\u91CD\u8BD5";
+        el("message").hidden = false;
+      };
+      function taskRow(task) {
+        const row = document.createElement("button");
+        row.className = "task";
+        const title = document.createElement("span");
+        title.textContent = task.title;
+        row.append(title);
+        if (task.dueDate) {
+          const date = document.createElement("small");
+          const [year, month, day] = task.dueDate.split("-");
+          date.textContent = year === data.today.slice(0, 4) ? Number(month) + "\u6708" + Number(day) + "\u65E5" : year + "/" + Number(month) + "/" + Number(day);
+          if (task.dueDate < data.today) date.className = "late";
+          row.append(date);
+        }
+        row.onclick = () => send("bind", task.id);
+        return row;
+      }
+      function renderTasks() {
+        const list = el("list");
+        list.replaceChildren();
+        const query = el("search").value.trim().toLocaleLowerCase();
+        const tasks = data.tasks.filter((t) => t.dueDate && t.title.toLocaleLowerCase().includes(query)).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+        if (!query) list.append(taskRow({ id: "", title: "\u81EA\u7531\u4E13\u6CE8" }));
+        const groups = tab === "today" ? [
+          ["\u5DF2\u8FC7\u671F", tasks.filter((t) => t.dueDate < data.today)],
+          ["\u4ECA\u5929", tasks.filter((t) => t.dueDate === data.today)]
+        ] : [["\u672A\u6765", tasks.filter((t) => t.dueDate > data.today)]];
+        for (const [label, items] of groups) {
+          if (!items.length) continue;
+          const heading = document.createElement("h3");
+          heading.textContent = label;
+          list.append(heading, ...items.map(taskRow));
+        }
+        if (groups.every(([, items]) => !items.length)) {
+          const empty = document.createElement("p");
+          empty.textContent = query ? "\u6CA1\u6709\u5339\u914D\u7684\u4EFB\u52A1" : "\u6682\u65E0\u5F85\u529E\u4EFB\u52A1";
+          list.append(empty);
+        }
+        for (const id of ["today", "future"]) el(id).setAttribute("aria-pressed", String(id === tab));
+      }
+      window.paintFocus = (next, tasks) => {
+        const opened = next.expanded && !state?.expanded;
+        const closed = !next.expanded && state?.expanded;
+        state = next;
+        if (tasks) data = tasks;
+        const active = ["running", "paused"].includes(next.phase);
+        const finished = next.phase === "finished";
+        const resting = next.phase === "break";
+        const ready = next.phase === "ready";
+        el("toggle").hidden = !active;
+        el("pauseIcon").hidden = next.phase !== "running";
+        el("playIcon").hidden = next.phase !== "paused";
+        el("toggle").title = next.phase === "paused" ? "\u7EE7\u7EED" : "\u6682\u505C";
+        el("toggle").setAttribute("aria-label", el("toggle").title);
+        el("rest").hidden = el("skip").hidden = !finished;
+        el("tomato").hidden = !finished;
+        el("ring").hidden = resting || ready;
+        el("ring").style.setProperty("--progress", Math.min(1, Math.max(0, next.progress)) + "turn");
+        el("binding").hidden = !active;
+        el("taskName").textContent = next.binding;
+        el("taskName").title = next.binding;
+        el("label").hidden = !(resting || ready);
+        el("label").textContent = ready ? "\u4F11\u606F\u7ED3\u675F" : "\u4F11\u606F\u4E2D";
+        el("next").hidden = !ready;
+        el("time").hidden = ready;
+        el("time").textContent = next.time;
+        el("wait").hidden = !finished;
+        el("wait").textContent = next.wait || "";
+        el("card").classList.toggle("complete", finished);
+        el("picker").hidden = !next.expanded;
+        if (opened) {
+          tab = "today";
+          el("search").value = "";
+          el("search").focus();
+        }
+        if (next.expanded && (opened || tasks)) renderTasks();
+        if (closed && active) el("binding").focus();
+      };
+      el("toggle").onclick = () => send(state.phase === "paused" ? "resume" : "pause");
+      el("binding").onclick = () => send(state.expanded ? "back" : "picker");
+      el("back").onclick = () => send("back");
+      el("close").onclick = () => send("close");
+      el("rest").onclick = () => send("rest");
+      el("skip").onclick = el("next").onclick = () => send("next");
+      el("message").onclick = () => {
+        el("message").hidden = true;
+      };
+      el("search").oninput = renderTasks;
+      for (const id of ["today", "future"]) el(id).onclick = () => {
+        tab = id;
+        renderTasks();
+      };
+      document.onkeydown = (e) => {
+        if (e.key === "Escape" && state?.expanded) send("back");
+      };
+    }
+    function windowsPanelHtml(getIcon2) {
+      const icon = (name) => getIcon2(name)?.outerHTML || "";
+      return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'nonce-dailyflow-win'">
+<style>
+:root{color-scheme:light dark;font:13px "Segoe UI","Microsoft YaHei UI",sans-serif;--blue:#5074ff;--muted:#82838a;--line:color-mix(in srgb,CanvasText 12%,Canvas)}
+*{box-sizing:border-box} [hidden]{display:none!important} body{margin:0;color:CanvasText;background:Canvas} button,input{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:transparent;padding:0} button,input,#list{-webkit-app-region:no-drag} button:focus-visible,input:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+#card{position:relative;height:74px;padding:8px 16px;display:flex;align-items:center;gap:11px;-webkit-app-region:drag;user-select:none}
+#close{position:absolute;right:5px;top:2px;color:var(--muted);width:18px;height:18px;opacity:.65} #close svg{width:10px;height:10px}
+#ring{height:48px;width:48px;border-radius:50%;padding:3px;flex:none;background:conic-gradient(var(--blue) var(--progress,0turn),var(--line) 0)}
+.face{background:Canvas;border-radius:50%;height:100%;display:flex;align-items:center;justify-content:center}
+.face button{display:grid;place-items:center;height:32px;color:var(--blue)} #toggle{width:100%}.face span{display:flex}
+.face svg{width:15px;height:15px;fill:currentColor;stroke-width:1.5px} #rest,#skip{width:20px} #rest{color:#12bc8e} #skip{color:#777} #rest svg,#skip svg{width:12px}
+.info{display:flex;align-items:flex-start;flex-direction:column;min-width:0;gap:2px} #binding,#label{color:var(--muted);font-size:11px} #binding{max-width:100%;display:flex;align-items:center}
+#binding svg{flex:none;width:11px;height:11px} #taskName{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+#time{font-size:20px;font-variant-numeric:tabular-nums} .complete #time{font-size:16px} #wait{font-size:11px;color:var(--muted);border:1px dashed var(--muted);border-radius:10px;padding:0 5px;font-variant-numeric:tabular-nums}
+#tomato{width:32px;height:32px;flex:none} #next{color:var(--blue);font-weight:600;padding:4px 0} #message{position:absolute;bottom:0;left:0;background:Canvas;color:#b34242;font-size:11px}
+#picker{height:calc(100vh - 74px);display:flex;flex-direction:column;padding:8px 12px;border-top:1px solid var(--line);gap:7px}
+nav{display:flex;justify-content:center;gap:4px;position:relative} nav button{padding:4px 12px;border-radius:14px;color:var(--muted)}
+nav [aria-pressed=true]{background:color-mix(in srgb,var(--blue) 11%,Canvas);color:var(--blue)} #back{position:absolute;right:0;padding:4px}
+#search{border:0;border-radius:5px;background:var(--line);padding:7px 9px}#list{overflow:auto}h3,p{font-size:12px;margin:8px 4px}
+.task{width:100%;display:flex;align-items:center;gap:7px;text-align:left;padding:6px 4px;border-radius:4px}
+.task:before{content:"";width:10px;height:10px;border-radius:50%;border:1px solid var(--muted);flex:none}.task:hover{background:var(--line)}
+.task span{flex:1;overflow-wrap:anywhere}.task small{color:var(--muted);white-space:nowrap}.task .late{color:#da4848}
+</style></head><body>
+<div id="card"><button id="close" title="\u5173\u95ED\u5C0F\u7A97" aria-label="\u5173\u95ED\u5C0F\u7A97">${icon("x")}</button>
+<div id="ring"><div class="face"><button id="toggle" aria-label="\u6682\u505C"><span id="pauseIcon">${icon("pause")}</span><span id="playIcon" hidden>${icon("play")}</span></button>
+<button id="rest" title="\u5F00\u59CB\u4F11\u606F" aria-label="\u5F00\u59CB\u4F11\u606F" hidden>${icon("play")}</button><button id="skip" title="\u8DF3\u8FC7\u4F11\u606F" aria-label="\u8DF3\u8FC7\u4F11\u606F" hidden>${icon("square")}</button></div></div>
+<img id="tomato" src="${tomatoIcon}" alt="\u756A\u8304\u5B8C\u6210" hidden><div class="info"><button id="binding"><span id="taskName">\u4E13\u6CE8</span>${icon("chevron-right")}</button>
+<span id="label" hidden></span><output id="time"></output><small id="wait" aria-label="\u7D2F\u8BA1\u7B49\u5F85\u65F6\u95F4" hidden></small><button id="next" hidden>\u5F00\u59CB\u4E0B\u4E00\u8F6E</button></div>
+<button id="message" role="status" hidden></button></div>
+<section id="picker" aria-label="\u9009\u62E9\u4E13\u6CE8\u4EFB\u52A1" hidden><nav><button id="today">\u4ECA\u5929</button><button id="future">\u672A\u6765</button><button id="back" aria-label="\u6536\u8D77">\u6536\u8D77</button></nav>
+<input type="search" id="search" placeholder="\u641C\u7D22\u4EFB\u52A1" aria-label="\u641C\u7D22\u4EFB\u52A1"><div id="list"></div></section>
+<script nonce="dailyflow-win">(${mountWindowsPanel.toString()})();</script></body></html>`;
+    }
+    module2.exports = { windowsPanelHtml };
+  }
+});
+
 // src/desktop-focus-display.js
 var require_desktop_focus_display = __commonJS({
   "src/desktop-focus-display.js"(exports2, module2) {
-    var WINDOW_HTML = `<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
-<style>
-  :root { color-scheme: light dark; }
-  body { margin: 0; height: 100vh; display: grid; place-items: center; font: 600 32px "Segoe UI", sans-serif; }
-  output { font-variant-numeric: tabular-nums; }
-</style></head><body><output aria-label="\u4E13\u6CE8\u65F6\u95F4"></output></body></html>`;
-    var WINDOW_URL = "data:text/html;charset=utf-8," + encodeURIComponent(WINDOW_HTML);
+    var { formatLocalDate } = require_core();
+    var { formatSeconds: formatSeconds2 } = require_focus_timer_controller();
+    var { windowsPanelHtml } = require_windows_focus_panel();
+    var COMPACT = { width: 200, height: 74 };
+    var PICKER = { width: 312, height: 360 };
+    var BREAK_MS = 10 * 60 * 1e3;
     var DesktopFocusDisplay2 = class {
-      constructor({ isMac, getElectron, onError }) {
-        this.isMac = isMac;
-        this.getElectron = getElectron;
-        this.onError = onError;
+      constructor({ getElectron, getIcon: getIcon2, getData, timer, onError, now = Date.now }) {
+        Object.assign(this, { getElectron, getIcon: getIcon2, getData, timer, onError, now });
         this.sessionId = null;
-        this.tray = null;
         this.win = null;
-        this.windowReady = false;
-        this.text = "";
+        this.round = null;
+        this.expanded = false;
+        this.ready = false;
+        this.lastState = "";
+      }
+      pomodoroFinished(focus) {
+        if (focus.mode !== "pomodoro" || !this.win || focus.sessionId !== this.sessionId) return;
+        this.round = {
+          focus,
+          phase: "finished",
+          finishedAt: Date.parse(focus.startedAt) + (focus.plannedSeconds + focus.pausedSeconds) * 1e3
+        };
       }
       update(snapshot) {
-        const sessionId = snapshot.activeFocus?.sessionId || null;
-        const newSession = sessionId !== this.sessionId;
-        if (newSession) this.close();
-        if (!sessionId) return;
-        this.sessionId = sessionId;
-        const text = snapshot.formattedDisplay;
-        if (!newSession && text === this.text) return;
-        this.text = text;
+        const id = snapshot.activeFocus?.sessionId;
         try {
-          if (newSession) {
-            const electron = this.getElectron();
-            if (this.isMac) {
-              this.tray = new electron.remote.Tray(electron.nativeImage.createEmpty());
-            } else {
-              this.openWindow(electron.remote, snapshot.taskTitle);
-            }
+          if (id && id !== this.sessionId) {
+            this.close();
+            this.sessionId = id;
+            this.openWindow();
+          } else if (!id && !this.round) {
+            this.close();
+            return;
           }
-          if (this.tray) this.tray.setTitle("\u{1F345} " + text, { fontType: "monospacedDigit" });
-          if (this.windowReady) this.writeWindowTime();
+          this.snapshot = snapshot;
+          if (this.round && this.expanded) this.resize(false);
+          if (this.ready) {
+            const win = this.win;
+            this.paint().catch((error) => this.fail(error, win));
+          }
         } catch (error) {
-          this.fail(error);
+          this.fail(error, this.win);
         }
       }
-      openWindow(remote, taskTitle) {
-        const win = new remote.BrowserWindow({
-          title: taskTitle,
-          width: 220,
-          height: 68,
+      openWindow() {
+        this.remote = this.getElectron().remote;
+        const win = new this.remote.BrowserWindow({
+          ...COMPACT,
+          title: "DailyFlow \u4E13\u6CE8",
           useContentSize: true,
+          frame: false,
           alwaysOnTop: true,
           show: false,
           skipTaskbar: true,
@@ -30990,52 +31184,491 @@ var require_desktop_focus_display = __commonJS({
         this.win = win;
         win.removeMenu();
         win.once("closed", () => {
+          if (this.win === win) this.disposeSurface();
+        });
+        const html = windowsPanelHtml(this.getIcon);
+        win.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html)).then(async () => {
           if (this.win !== win) return;
-          this.win = null;
-          this.windowReady = false;
-        });
-        win.loadURL(WINDOW_URL).then(async () => {
+          this.ready = true;
+          await this.paint();
           if (this.win !== win) return;
-          win.setTitle(taskTitle);
-          this.windowReady = true;
-          await this.writeWindowTime();
-          if (this.win === win) win.showInactive();
-        }).catch((error) => {
-          if (this.win === win) this.fail(error);
-        });
+          win.showInactive();
+          await this.listen(win);
+        }).catch((error) => this.fail(error, win));
       }
-      writeWindowTime() {
-        const win = this.win;
-        return win.webContents.executeJavaScript(
-          'document.querySelector("output").textContent = ' + JSON.stringify(this.text)
-        ).catch((error) => {
-          if (this.win === win) this.fail(error);
-        });
+      resize(expand) {
+        if (expand === this.expanded) return;
+        const bounds = this.win.getBounds();
+        const area = this.remote.screen.getDisplayMatching(bounds).workArea;
+        const anchor = expand ? bounds : this.compactBounds;
+        if (expand) this.compactBounds = bounds;
+        const size = expand ? PICKER : COMPACT;
+        const width = Math.min(size.width, area.width);
+        const height = Math.min(size.height, area.height);
+        const x = Math.max(area.x, Math.min(anchor.x, area.x + area.width - width));
+        const y = Math.max(area.y, Math.min(anchor.y, area.y + area.height - height));
+        this.win.setBounds({ x, y, width, height });
+        this.expanded = expand;
       }
-      fail(error) {
+      async paint() {
+        const { activeFocus, displaySeconds, formattedDisplay } = this.snapshot;
+        const round = this.round;
+        const now = this.now();
+        if (round?.phase === "break" && now >= round.breakEnd) round.phase = "ready";
+        const state = {
+          phase: round?.phase || activeFocus.status,
+          sessionId: this.sessionId,
+          revision: activeFocus?.revision,
+          time: formattedDisplay,
+          binding: activeFocus?.taskId ? activeFocus.taskTitle : "\u4E13\u6CE8",
+          progress: activeFocus?.mode === "pomodoro" ? 1 - displaySeconds / activeFocus.plannedSeconds : 0,
+          expanded: this.expanded
+        };
+        if (round) {
+          state.time = round.phase === "break" ? formatSeconds2(Math.ceil((round.breakEnd - now) / 1e3)) : formatSeconds2(round.focus.plannedSeconds);
+          if (round.phase === "finished") state.wait = "+" + formatSeconds2(Math.floor((now - round.finishedAt) / 1e3));
+        }
+        let taskData;
+        if (this.expanded) {
+          const data = this.getData();
+          const today = formatLocalDate(new Date(now));
+          if (this.sentTasks !== data.tasks || this.today !== today) {
+            taskData = { today, tasks: data.tasks.filter((t) => !t.completed).map(({ id, title, dueDate }) => ({ id, title, dueDate })) };
+            this.sentTasks = data.tasks;
+            this.today = today;
+          }
+        }
+        const json = JSON.stringify(state);
+        if (this.lastState === json && !taskData) return;
+        this.lastState = json;
+        await this.win.webContents.executeJavaScript("window.paintFocus(" + json + "," + (JSON.stringify(taskData) || "null") + ")");
+      }
+      async listen(win) {
+        while (this.win === win) {
+          const action = await win.webContents.executeJavaScript("window.nextFocusAction()");
+          if (this.win !== win) return;
+          try {
+            await this.handleAction(action);
+          } catch (error) {
+            console.warn("DailyFlow Windows focus action", error);
+            if (this.win === win) await win.webContents.executeJavaScript("window.focusActionError()");
+          }
+          if (this.win === win) this.update(this.timer.snapshot());
+        }
+      }
+      async handleAction(action) {
+        if (action.sessionId !== this.sessionId) return;
+        if (action.kind === "close") {
+          this.disposeSurface();
+          return;
+        }
+        const current = this.timer.snapshot().activeFocus;
+        if (current) {
+          if (current.sessionId !== action.sessionId || current.revision !== action.revision) return;
+          if (action.kind === "picker") this.resize(true);
+          if (action.kind === "back") this.resize(false);
+          if (action.kind === "pause") await this.timer.pause(void 0, action);
+          if (action.kind === "resume") await this.timer.resume(void 0, action);
+          if (action.kind === "bind") {
+            const task = this.getData().tasks.find((t) => t.id === action.taskId && !t.completed);
+            if (task || !action.taskId) await this.timer.bindTask(task, action);
+            if (this.win) this.resize(false);
+          }
+          return;
+        }
+        const round = this.round;
+        if (!round || round.phase !== action.phase) return;
+        if (action.kind === "rest" && round.phase === "finished") {
+          round.phase = "break";
+          round.breakEnd = this.now() + BREAK_MS;
+        }
+        if (action.kind === "next" && ["finished", "ready"].includes(round.phase)) {
+          const task = this.getData().tasks.find((t) => t.id === round.focus.taskId && !t.completed);
+          await this.timer.start({ mode: "pomodoro", taskId: task?.id, taskTitle: task?.title });
+        }
+      }
+      fail(error, win) {
+        if (this.win !== win) return;
         this.disposeSurface();
         this.onError(error);
       }
       disposeSurface() {
         const win = this.win;
         this.win = null;
-        this.windowReady = false;
+        this.ready = this.expanded = false;
+        this.round = this.sentTasks = null;
+        this.lastState = "";
         if (win && !win.isDestroyed()) win.destroy();
-        if (this.tray && !this.tray.isDestroyed()) this.tray.destroy();
-        this.tray = null;
       }
       close() {
         this.disposeSurface();
         this.sessionId = null;
-        this.text = "";
       }
     };
     module2.exports = { DesktopFocusDisplay: DesktopFocusDisplay2 };
   }
 });
 
+// src/mac-focus-panel.js
+var require_mac_focus_panel = __commonJS({
+  "src/mac-focus-panel.js"(exports2, module2) {
+    function mountFocusPanel() {
+      const el = (id) => document.getElementById(id);
+      let state;
+      let data = { tasks: [], recent: [], today: "" };
+      let selectedId = "";
+      let tab = "tasks";
+      let receive;
+      let pending;
+      let busy = false;
+      const send = (kind) => {
+        if (busy) return;
+        busy = true;
+        const action = {
+          kind,
+          taskId: selectedId,
+          mode: el("mode").value,
+          sessionId: state.activeFocus?.sessionId,
+          revision: state.activeFocus?.revision
+        };
+        if (receive) {
+          const resolve = receive;
+          receive = null;
+          resolve(action);
+        } else {
+          pending = action;
+        }
+      };
+      window.nextFocusAction = () => {
+        if (pending) {
+          const action = pending;
+          pending = null;
+          return action;
+        }
+        busy = false;
+        return new Promise((resolve) => {
+          receive = resolve;
+        });
+      };
+      window.focusActionError = () => {
+        el("message").textContent = "\u64CD\u4F5C\u672A\u4FDD\u5B58\uFF0C\u8BF7\u91CD\u8BD5";
+      };
+      function taskButton(task) {
+        const row = document.createElement("button");
+        row.className = "task";
+        const title = document.createElement("span");
+        title.textContent = task.title;
+        row.append(title);
+        if (task.dueDate) {
+          const date = document.createElement("small");
+          date.textContent = task.dueDate;
+          if (task.dueDate < data.today) date.className = "late";
+          row.append(date);
+        }
+        row.onclick = () => {
+          selectedId = task.id;
+          el("picker").hidden = true;
+          render();
+          el("binding").focus();
+        };
+        return row;
+      }
+      function renderTasks() {
+        const list = el("list");
+        list.replaceChildren();
+        const query = el("search").value.trim().toLocaleLowerCase();
+        let tasks = data.tasks.filter((t) => t.title.toLocaleLowerCase().includes(query));
+        if (tab === "recent") {
+          const byId = new Map(tasks.map((t) => [t.id, t]));
+          tasks = data.recent.map((id) => byId.get(id)).filter(Boolean);
+        }
+        const groups = /* @__PURE__ */ new Map();
+        for (const task of tasks) {
+          let name = "\u6700\u8FD1\u4E13\u6CE8";
+          if (tab === "tasks") {
+            if (!task.dueDate) name = "\u65E0\u65E5\u671F";
+            else if (task.dueDate < data.today) name = "\u5DF2\u8FC7\u671F";
+            else name = task.dueDate === data.today ? "\u4ECA\u5929" : "\u4EE5\u540E";
+          }
+          if (!groups.has(name)) groups.set(name, []);
+          groups.get(name).push(task);
+        }
+        if (!query) list.append(taskButton({ id: "", title: "\u81EA\u7531\u4E13\u6CE8" }));
+        for (const name of ["\u6700\u8FD1\u4E13\u6CE8", "\u5DF2\u8FC7\u671F", "\u4ECA\u5929", "\u4EE5\u540E", "\u65E0\u65E5\u671F"]) {
+          if (!groups.has(name)) continue;
+          const heading = document.createElement("h3");
+          heading.textContent = name;
+          list.append(heading);
+          for (const task of groups.get(name)) list.append(taskButton(task));
+        }
+        if (!tasks.length) {
+          const empty = document.createElement("p");
+          empty.textContent = query ? "\u6CA1\u6709\u5339\u914D\u7684\u4EFB\u52A1" : tab === "recent" ? "\u8FD8\u6CA1\u6709\u6700\u8FD1\u4E13\u6CE8\u7684\u4EFB\u52A1" : "\u6682\u65E0\u5F85\u529E\u4EFB\u52A1";
+          list.append(empty);
+        }
+        el("recent").setAttribute("aria-pressed", String(tab === "recent"));
+        el("tasks").setAttribute("aria-pressed", String(tab === "tasks"));
+      }
+      function render() {
+        const active = state.activeFocus;
+        if (active) {
+          selectedId = state.taskId || "";
+          el("mode").value = state.mode;
+          el("picker").hidden = true;
+        } else if (!data.tasks.some((t) => t.id === selectedId)) {
+          selectedId = "";
+        }
+        const selected = data.tasks.find((t) => t.id === selectedId);
+        el("binding").textContent = (active ? state.taskTitle : selected?.title || "\u4E13\u6CE8") + (active ? "" : "\u3000\u203A");
+        el("mode").disabled = el("binding").disabled = Boolean(active);
+        const stoppedWatch = !active && el("mode").value === "stopwatch";
+        el("time").textContent = stoppedWatch ? "00:00" : state.formattedDisplay;
+        el("status").textContent = state.isPaused ? "\u5DF2\u6682\u505C" : active ? "\u4E13\u6CE8\u4E2D" : "\u51C6\u5907\u5F00\u59CB";
+        const progress = active && state.mode === "pomodoro" ? 1 - state.displaySeconds / active.plannedSeconds : 0;
+        el("ring").style.setProperty("--progress", Math.max(0, Math.min(1, progress)) + "turn");
+        el("primary").textContent = state.isRunning ? "\u6682\u505C" : state.isPaused ? "\u7EE7\u7EED" : "\u5F00\u59CB";
+        el("end").hidden = !state.isPaused;
+      }
+      window.paintFocus = (snapshot, tasks) => {
+        state = snapshot;
+        if (tasks) data = tasks;
+        render();
+        if (tasks && !el("picker").hidden) renderTasks();
+      };
+      el("binding").onclick = () => {
+        el("menu").hidden = true;
+        el("search").value = "";
+        el("picker").hidden = false;
+        renderTasks();
+        el("search").focus();
+      };
+      el("back").onclick = () => {
+        el("picker").hidden = true;
+        el("binding").focus();
+      };
+      el("search").oninput = renderTasks;
+      for (const id of ["recent", "tasks"]) el(id).onclick = () => {
+        tab = id;
+        renderTasks();
+      };
+      el("mode").onchange = render;
+      el("more").onclick = () => {
+        el("menu").hidden = !el("menu").hidden;
+      };
+      el("exit").onclick = () => send("exit");
+      el("primary").onclick = () => send(state.isRunning ? "pause" : state.isPaused ? "resume" : "start");
+      el("end").onclick = () => send("end");
+      document.onkeydown = (e) => {
+        if (e.key !== "Escape") return;
+        if (!el("picker").hidden) el("back").click();
+        else if (!el("menu").hidden) el("menu").hidden = true;
+        else send("dismiss");
+      };
+    }
+    var panelHtml = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-dailyflow-panel'; style-src 'unsafe-inline'">
+<style>
+:root { color-scheme:light dark; font:14px -apple-system,BlinkMacSystemFont,sans-serif; --accent:#476cd0; --line:color-mix(in srgb, CanvasText 13%, transparent); }
+* { box-sizing:border-box } [hidden] { display:none!important }
+body { margin:0; background:Canvas; color:CanvasText; height:100vh; display:flex; flex-direction:column }
+header,footer,.tabs,.actions { display:flex; align-items:center; gap:8px }
+header,footer { padding:12px 16px; justify-content:space-between; border-bottom:1px solid var(--line) }
+select,button,input { font:inherit; color:inherit }
+button,select { border:0; cursor:pointer; background:transparent; padding:7px 10px; border-radius:7px }
+button:hover:enabled { background:var(--line) } button:disabled {cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible {outline:2px solid var(--accent)}
+select { font-weight:650 } #more {font-size:20px} #menu {position:absolute;right:12px;top:48px;z-index:3;background:Canvas;padding:5px;border:1px solid var(--line);border-radius:9px;box-shadow:0 4px 14px #0002}
+main {flex:1;min-height:0;display:flex;align-items:center;justify-content:space-evenly;flex-direction:column}
+#binding {max-width:88%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#ring {width:min(176px,40vh);aspect-ratio:1;display:grid;place-items:center;border-radius:50%;background:conic-gradient(var(--accent) var(--progress,0turn),var(--line) 0)}
+.face {width:calc(100% - 9px);height:calc(100% - 9px);border-radius:50%;background:Canvas;display:grid;align-content:center;justify-items:center;gap:4px}
+#time {font-size:40px;font-weight:550;font-variant-numeric:tabular-nums} small,#status,p {opacity:.72}
+.actions button {min-width:84px;border:1px solid var(--line)} #primary {background:var(--accent);color:white;border-color:transparent} #primary:hover {filter:brightness(1.08)}
+footer {border-top:1px solid var(--line);border-bottom:0;justify-content:space-around;font-size:12px}
+footer span {opacity:.38} footer strong {color:var(--accent)}
+#picker {position:absolute;inset:55px 8px 45px;background:Canvas;border:1px solid var(--line);border-radius:12px;box-shadow:0 5px 18px #0002;padding:12px;display:flex;flex-direction:column;gap:8px}
+.tabs button[aria-pressed=true] {color:var(--accent);background:var(--line)} #back {margin-left:auto}
+input {background:Canvas;border:1px solid var(--line);border-radius:7px;padding:8px} #list {overflow:auto}
+.task {width:100%;display:flex;justify-content:space-between;align-items:center;text-align:left;gap:6px}
+.task span {overflow-wrap:anywhere} .task small {white-space:nowrap} .late {color:#bf5555}
+h3 {font-size:12px;opacity:.65;margin:12px 8px 3px} #message {font-size:12px;text-align:center;color:#bf5555}
+</style></head><body>
+<header><select id="mode" aria-label="\u8BA1\u65F6\u6A21\u5F0F"><option value="pomodoro">\u756A\u8304\u8BA1\u65F6</option><option value="stopwatch">\u6B63\u8BA1\u65F6</option></select><button id="more" aria-label="\u66F4\u591A">\xB7\xB7\xB7</button></header>
+<div id="menu" hidden><button id="exit">\u9000\u51FA\u9876\u90E8\u663E\u793A</button></div>
+<main><button id="binding">\u4E13\u6CE8\u3000\u203A</button><div id="ring"><div class="face"><output id="time"></output><small id="status"></small></div></div>
+<div class="actions"><button id="primary">\u5F00\u59CB</button><button id="end" hidden>\u7ED3\u675F</button></div></main><div id="message" role="status"></div>
+<footer aria-label="\u5BFC\u822A"><span aria-disabled="true">\u4EFB\u52A1</span><span aria-disabled="true">\u65E5\u5386</span><strong>\u4E13\u6CE8</strong><span aria-label="\u9884\u7559\u4F4D\u7F6E" aria-disabled="true">\xB7\xB7\xB7</span></footer>
+<section id="picker" aria-label="\u9009\u62E9\u4E13\u6CE8\u4EFB\u52A1" hidden><div class="tabs"><button id="recent">\u6700\u8FD1</button><button id="tasks">\u4EFB\u52A1</button><button id="back" aria-label="\u8FD4\u56DE">\u8FD4\u56DE</button></div>
+<input id="search" type="search" placeholder="\u641C\u7D22\u4EFB\u52A1" aria-label="\u641C\u7D22\u4EFB\u52A1"><div id="list"></div></section>
+<script nonce="dailyflow-panel">(${mountFocusPanel.toString()})();</script></body></html>`;
+    module2.exports = { panelHtml };
+  }
+});
+
+// src/mac-focus-menu.js
+var require_mac_focus_menu = __commonJS({
+  "src/mac-focus-menu.js"(exports2, module2) {
+    var tomatoIcon = require_focus_tomato();
+    var { formatLocalDate } = require_core();
+    var { panelHtml } = require_mac_focus_panel();
+    var MacFocusMenu2 = class {
+      constructor({ timer, getElectron, getData, onError }) {
+        Object.assign(this, { timer, getElectron, getData, onError });
+        this.sessionId = null;
+        this.tray = null;
+        this.panel = null;
+        this.ready = false;
+        this.lastTitle = "";
+        this.lastState = "";
+        this.sentData = null;
+      }
+      update(snapshot) {
+        const id = snapshot.activeFocus?.sessionId || null;
+        const started = id && id !== this.sessionId;
+        this.sessionId = id;
+        try {
+          if (started && !this.tray) {
+            const electron = this.getElectron();
+            this.remote = electron.remote;
+            const icon = this.remote.nativeImage.createFromDataURL(tomatoIcon).resize({ height: 18 });
+            this.tray = new this.remote.Tray(icon);
+            this.tray.on("click", () => this.togglePanel().catch((error) => this.onError(error)));
+          }
+          if (!this.tray) return;
+          const title = id ? snapshot.formattedDisplay : "";
+          if (title !== this.lastTitle) {
+            this.tray.setTitle(title, { fontType: "monospacedDigit" });
+            this.lastTitle = title;
+          }
+          if (this.ready && this.panel.isVisible()) {
+            this.paint(snapshot).catch((error) => {
+              if (this.panel) this.onError(error);
+            });
+          }
+        } catch (error) {
+          this.close();
+          this.onError(error);
+        }
+      }
+      async paint(snapshot) {
+        const view = this.panel.webContents;
+        const data = this.getData();
+        const today = formatLocalDate(/* @__PURE__ */ new Date());
+        let taskData;
+        if (this.sentData !== data || this.today !== today) {
+          const tasks = data.tasks.filter((task) => !task.completed).map(({ id, title, dueDate }) => ({ id, title, dueDate }));
+          const recent = [...new Set(data.focusSessions.slice().reverse().map((s) => s.taskId).filter(Boolean))];
+          taskData = { tasks, recent, today };
+          this.sentData = data;
+          this.today = today;
+        }
+        const state = JSON.stringify(snapshot);
+        if (!taskData && this.lastState === state) return;
+        this.lastState = state;
+        await view.executeJavaScript("window.paintFocus(" + state + "," + (JSON.stringify(taskData) || "null") + ")");
+      }
+      async togglePanel() {
+        if (!this.tray) return;
+        if (this.panel && (!this.ready || this.panel.isVisible())) {
+          this.destroyPanel();
+          return;
+        }
+        const anchor = this.tray.getBounds();
+        const area = this.remote.screen.getDisplayMatching(anchor).workArea;
+        const width = Math.min(324, area.width);
+        const y = Math.max(area.y, anchor.y + anchor.height);
+        const win = new this.remote.BrowserWindow({
+          x: Math.round(Math.max(area.x, Math.min(anchor.x + (anchor.width - width) / 2, area.x + area.width - width))),
+          y,
+          width,
+          height: Math.min(486, area.y + area.height - y),
+          frame: false,
+          resizable: false,
+          show: false,
+          alwaysOnTop: true,
+          skipTaskbar: true,
+          title: "DailyFlow \u4E13\u6CE8",
+          webPreferences: { sandbox: true, nodeIntegration: false, contextIsolation: true }
+        });
+        this.panel = win;
+        win.on("blur", () => {
+          if (this.panel !== win || !this.tray) return;
+          const point = this.remote.screen.getCursorScreenPoint();
+          const b = this.tray.getBounds();
+          if (point.x >= b.x && point.x < b.x + b.width && point.y >= b.y && point.y < b.y + b.height) return;
+          this.destroyPanel();
+        });
+        win.once("closed", () => {
+          if (this.panel === win) this.destroyPanel();
+        });
+        try {
+          await win.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(panelHtml));
+          if (this.panel !== win) return;
+          await this.paint(this.timer.snapshot());
+          if (this.panel !== win) return;
+          this.ready = true;
+          win.show();
+          this.update(this.timer.snapshot());
+          await this.listen(win);
+        } catch (error) {
+          if (this.panel === win) {
+            this.destroyPanel();
+            this.onError(error);
+          }
+        }
+      }
+      async listen(win) {
+        while (this.panel === win) {
+          const action = await win.webContents.executeJavaScript("window.nextFocusAction()");
+          if (this.panel !== win) return;
+          if (action.kind === "exit") {
+            this.close();
+            return;
+          }
+          if (action.kind === "dismiss") {
+            this.destroyPanel();
+            return;
+          }
+          const current = this.timer.snapshot();
+          try {
+            if (action.kind === "start" && !current.activeFocus) {
+              const task = this.getData().tasks.find((t) => t.id === action.taskId && !t.completed);
+              if (!action.taskId || task) {
+                await this.timer.start({ mode: action.mode, taskId: task?.id, taskTitle: task?.title });
+              }
+            } else if (current.activeFocus && current.activeFocus.sessionId === action.sessionId && current.activeFocus.revision === action.revision) {
+              if (action.kind === "pause" && current.isRunning) await this.timer.pause();
+              if (action.kind === "resume" && current.isPaused) await this.timer.resume();
+              if (action.kind === "end" && current.isPaused) await this.timer.end(false);
+            }
+          } catch (error) {
+            console.warn("DailyFlow menu action", error);
+            if (this.panel === win) await win.webContents.executeJavaScript("window.focusActionError()");
+          }
+          if (this.panel === win) await this.paint(this.timer.snapshot());
+        }
+      }
+      destroyPanel() {
+        const win = this.panel;
+        this.panel = null;
+        this.ready = false;
+        this.sentData = null;
+        this.lastState = "";
+        if (win && !win.isDestroyed()) win.destroy();
+      }
+      close() {
+        this.destroyPanel();
+        if (this.tray && !this.tray.isDestroyed()) this.tray.destroy();
+        this.tray = null;
+        this.lastTitle = "";
+      }
+    };
+    module2.exports = { MacFocusMenu: MacFocusMenu2 };
+  }
+});
+
 // src/obsidian-plugin.js
-var { ItemView, Modal, Notice, Platform, Plugin, PluginSettingTab, Setting } = require("obsidian");
+var { getIcon, ItemView, Modal, Notice, Platform, Plugin, PluginSettingTab, Setting } = require("obsidian");
 var { history, historyKeymap, defaultKeymap, indentWithTab } = require_dist8();
 var { markdown } = require_dist18();
 var { EditorState, RangeSetBuilder, StateEffect, StateField } = require_dist2();
@@ -31046,6 +31679,7 @@ var {
   formatSeconds
 } = require_focus_timer_controller();
 var { DesktopFocusDisplay } = require_desktop_focus_display();
+var { MacFocusMenu } = require_mac_focus_menu();
 var VIEW_TYPE_DAILY_FLOW = "daily-flow-view";
 var IMAGE_ATTACHMENT_EXTENSIONS = /* @__PURE__ */ new Set(["avif", "bmp", "gif", "heic", "heif", "jpeg", "jpg", "png", "webp"]);
 var TASK_NAV_PANE_MIN_WIDTH = 240;
@@ -31058,27 +31692,36 @@ var DailyFlowPlugin = class extends Plugin {
     this.focusTimer = new FocusTimerController({
       activeFocus: this.data.activeFocus,
       defaultFocusMinutes: this.data.settings.defaultFocusMinutes,
-      persistActiveFocus: async (activeFocus) => {
-        this.data = core.normalizeData({ ...this.data, activeFocus });
-        this.focusTimer.defaultFocusMinutes = this.data.settings.defaultFocusMinutes;
-        await this.saveData(this.data);
-      },
-      recordSession: async (session) => {
-        await this.setDailyData(core.createFocusSession(this.data, session));
+      persistActiveFocus: async (activeFocus, session) => {
+        const data = session ? core.createFocusSession(this.data, session) : this.data;
+        const next = core.normalizeData({ ...data, activeFocus });
+        const previous = this.data;
+        this.data = next;
+        try {
+          await this.saveData(next);
+        } catch (error) {
+          if (this.data === next) this.data = previous;
+          throw error;
+        }
       }
     });
     if (Platform.isDesktopApp && (Platform.isMacOS || Platform.isWin)) {
-      this.desktopFocus = new DesktopFocusDisplay({
-        isMac: Platform.isMacOS,
+      const options = {
+        timer: this.focusTimer,
+        getData: () => this.data,
         getElectron: () => window.electron || window.require("electron"),
         onError: (error) => {
           console.warn("DailyFlow desktop focus display", error);
           new Notice("\u684C\u9762\u8BA1\u65F6\u663E\u793A\u672A\u80FD\u6253\u5F00\uFF0C\u4E13\u6CE8\u4ECD\u5728\u7EE7\u7EED\u3002\u8BF7\u68C0\u67E5 Obsidian \u684C\u9762\u7248\u672C\u3002");
         }
-      });
+      };
+      this.desktopFocus = Platform.isMacOS ? new MacFocusMenu(options) : new DesktopFocusDisplay({ ...options, getIcon });
       this.registerDomEvent(window, "unload", () => this.desktopFocus?.close());
     }
-    this.focusTimer.subscribe(() => this.refreshFocusViews());
+    this.focusTimer.subscribe((_snapshot, completedFocus) => {
+      if (completedFocus) this.desktopFocus?.pomodoroFinished?.(completedFocus);
+      this.refreshFocusViews();
+    });
     const timers = this.desktopFocus && typeof window.require === "function" ? window.require("timers") : window;
     const interval = timers.setInterval(() => {
       this.focusTimer.tick(/* @__PURE__ */ new Date()).catch(() => {

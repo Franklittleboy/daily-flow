@@ -1,4 +1,4 @@
-const { ItemView, Modal, Notice, Platform, Plugin, PluginSettingTab, Setting } = require("obsidian");
+const { getIcon, ItemView, Modal, Notice, Platform, Plugin, PluginSettingTab, Setting } = require("obsidian");
 const { history, historyKeymap, defaultKeymap, indentWithTab } = require("@codemirror/commands");
 const { markdown } = require("@codemirror/lang-markdown");
 const { EditorState, RangeSetBuilder, StateEffect, StateField } = require("@codemirror/state");
@@ -9,6 +9,8 @@ const {
   formatSeconds
 } = require("./focus-timer-controller");
 const { DesktopFocusDisplay } = require("./desktop-focus-display");
+
+const { MacFocusMenu } = require("./mac-focus-menu");
 
 const VIEW_TYPE_DAILY_FLOW = "daily-flow-view";
 const IMAGE_ATTACHMENT_EXTENSIONS = new Set(["avif", "bmp", "gif", "heic", "heif", "jpeg", "jpg", "png", "webp"]);
@@ -23,27 +25,37 @@ class DailyFlowPlugin extends Plugin {
     this.focusTimer = new FocusTimerController({
       activeFocus: this.data.activeFocus,
       defaultFocusMinutes: this.data.settings.defaultFocusMinutes,
-      persistActiveFocus: async (activeFocus) => {
-        this.data = core.normalizeData({ ...this.data, activeFocus });
-        this.focusTimer.defaultFocusMinutes = this.data.settings.defaultFocusMinutes;
-        await this.saveData(this.data);
-      },
-      recordSession: async (session) => {
-        await this.setDailyData(core.createFocusSession(this.data, session));
+      persistActiveFocus: async (activeFocus, session) => {
+        const data = session ? core.createFocusSession(this.data, session) : this.data;
+        const next = core.normalizeData({ ...data, activeFocus });
+        const previous = this.data;
+        this.data = next;
+        try {
+          await this.saveData(next);
+        } catch (error) {
+          if (this.data === next) this.data = previous;
+          throw error;
+        }
       }
     });
     if (Platform.isDesktopApp && (Platform.isMacOS || Platform.isWin)) {
-      this.desktopFocus = new DesktopFocusDisplay({
-        isMac: Platform.isMacOS,
+      const options = {
+        timer: this.focusTimer, getData: () => this.data,
         getElectron: () => window.electron || window.require("electron"),
         onError: (error) => {
           console.warn("DailyFlow desktop focus display", error);
           new Notice("桌面计时显示未能打开，专注仍在继续。请检查 Obsidian 桌面版本。");
         }
-      });
+      };
+      this.desktopFocus = Platform.isMacOS
+        ? new MacFocusMenu(options)
+        : new DesktopFocusDisplay({ ...options, getIcon });
       this.registerDomEvent(window, "unload", () => this.desktopFocus?.close());
     }
-    this.focusTimer.subscribe(() => this.refreshFocusViews());
+    this.focusTimer.subscribe((_snapshot, completedFocus) => {
+      if (completedFocus) this.desktopFocus?.pomodoroFinished?.(completedFocus);
+      this.refreshFocusViews();
+    });
     // Desktop Node timers keep the readout ticking when Chromium throttles hidden pages.
     const timers = this.desktopFocus && typeof window.require === "function" ? window.require("timers") : window;
     const interval = timers.setInterval(() => {
