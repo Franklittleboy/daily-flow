@@ -221,9 +221,9 @@ class DailyFlowView extends ItemView {
     middle.appendChild(title);
 
     const navItems = [
-      ["tasks", "Tasks", "check-square"],
-      ["calendar", "Calendar", "calendar-days"],
-      ["focus", "Focus", "target"]
+      ["tasks", "任务", "check-square"],
+      ["calendar", "日历", "calendar-days"],
+      ["focus", "专注", "target"]
     ];
 
     for (const [section, label, icon] of navItems) {
@@ -253,10 +253,10 @@ class DailyFlowView extends ItemView {
 
   renderTasks(main) {
     const label = this.taskFilter === "today"
-      ? "Today"
+      ? "今天"
       : this.taskFilter === "next7"
-        ? "Next 7 Days"
-        : "Inbox";
+        ? "最近7天"
+        : "收集箱";
 
     const board = createEl("div", "daily-flow-task-board");
     board.style.setProperty("--daily-flow-task-nav-width", `${this.getTaskNavPaneWidth()}px`);
@@ -313,9 +313,9 @@ class DailyFlowView extends ItemView {
     const weekCount = core.getNextDaysTasks(this.plugin.data.tasks, 7).length;
     const inboxCount = this.plugin.data.tasks.filter((task) => !task.completed).length;
     const items = [
-      ["today", "calendar-day", "Today", todayCount],
-      ["next7", "calendar-week", "Next 7 Days", weekCount],
-      ["inbox", "inbox", "Inbox", inboxCount]
+      ["today", "calendar-day", "今天", todayCount],
+      ["next7", "calendar-week", "最近7天", weekCount],
+      ["inbox", "inbox", "收集箱", inboxCount]
     ];
     for (const [filter, icon, label, count] of items) {
       const item = createEl("button", "daily-flow-task-sidebar-item");
@@ -335,17 +335,17 @@ class DailyFlowView extends ItemView {
     }
 
     sidebar.appendChild(createEl("div", "daily-flow-task-sidebar-divider"));
-    sidebar.appendChild(createEl("div", "daily-flow-task-sidebar-heading", "Lists"));
-    sidebar.appendChild(createEl("p", "daily-flow-task-sidebar-hint", "Use lists to organize your tasks and notes."));
-    sidebar.appendChild(createEl("div", "daily-flow-task-sidebar-heading", "Filters"));
-    sidebar.appendChild(createEl("p", "daily-flow-task-sidebar-hint", "Filter tasks by list, date, priority, and tags."));
-    sidebar.appendChild(createEl("div", "daily-flow-task-sidebar-heading", "Tags"));
-    sidebar.appendChild(createEl("p", "daily-flow-task-sidebar-hint", "Type # while adding a task to quickly choose tags."));
+    sidebar.appendChild(createEl("div", "daily-flow-task-sidebar-heading", "清单"));
+    sidebar.appendChild(createEl("p", "daily-flow-task-sidebar-hint", "用清单整理任务和笔记。"));
+    sidebar.appendChild(createEl("div", "daily-flow-task-sidebar-heading", "过滤器"));
+    sidebar.appendChild(createEl("p", "daily-flow-task-sidebar-hint", "按清单、日期、优先级或标签筛选任务。"));
+    sidebar.appendChild(createEl("div", "daily-flow-task-sidebar-heading", "标签"));
+    sidebar.appendChild(createEl("p", "daily-flow-task-sidebar-hint", "添加任务时输入 # 可选择标签。"));
     sidebar.appendChild(createEl("div", "daily-flow-task-sidebar-spacer"));
 
     const completed = createEl("button", "daily-flow-task-sidebar-item");
     completed.appendChild(createTickTickIcon("check-circle"));
-    completed.appendChild(createEl("span", "daily-flow-task-sidebar-label", "Completed"));
+    completed.appendChild(createEl("span", "daily-flow-task-sidebar-label", "已完成"));
     completed.addEventListener("click", async () => {
       await this.plugin.setDailyData(core.updateSettings(this.plugin.data, {
         showCompletedTasks: !this.plugin.data.settings.showCompletedTasks
@@ -356,7 +356,7 @@ class DailyFlowView extends ItemView {
 
     const trash = createEl("button", "daily-flow-task-sidebar-item");
     trash.appendChild(createTickTickIcon("trash"));
-    trash.appendChild(createEl("span", "daily-flow-task-sidebar-label", "Trash"));
+    trash.appendChild(createEl("span", "daily-flow-task-sidebar-label", "垃圾桶"));
     trash.disabled = true;
     sidebar.appendChild(trash);
     return sidebar;
@@ -373,7 +373,7 @@ class DailyFlowView extends ItemView {
   bindTaskNavResizer(board, resizer) {
     resizer.setAttribute("role", "separator");
     resizer.setAttribute("aria-orientation", "vertical");
-    resizer.setAttribute("title", "Resize list sidebar");
+    resizer.setAttribute("title", "调整清单栏宽度");
     resizer.addEventListener("mousedown", (event) => {
       event.preventDefault();
       const startX = event.clientX;
@@ -399,7 +399,7 @@ class DailyFlowView extends ItemView {
   bindTaskListResizer(board, resizer) {
     resizer.setAttribute("role", "separator");
     resizer.setAttribute("aria-orientation", "vertical");
-    resizer.setAttribute("title", "Resize task list");
+    resizer.setAttribute("title", "调整任务列表宽度");
     resizer.addEventListener("mousedown", (event) => {
       event.preventDefault();
       const startX = event.clientX;
@@ -439,14 +439,14 @@ class DailyFlowView extends ItemView {
     header.appendChild(createEl("h2", "", title));
 
     const actions = createEl("div", "daily-flow-header-actions");
-    const add = createButton("+", "Add task", false);
+    const add = createButton("+", "添加任务", false);
     add.addEventListener("click", onAdd);
     actions.appendChild(add);
 
     if (this.section === "calendar") {
       const mode = createEl("select", "daily-flow-select");
       for (const value of ["month", "week"]) {
-        const option = createEl("option", "", value === "month" ? "Month" : "Week");
+        const option = createEl("option", "", value === "month" ? "月" : "周");
         option.value = value;
         option.selected = this.calendarMode === value;
         mode.appendChild(option);
@@ -460,14 +460,14 @@ class DailyFlowView extends ItemView {
         this.render();
       });
 
-      const previous = createButton("‹", "Previous", false);
+      const previous = createButton("‹", "上一个", false);
       previous.addEventListener("click", () => this.moveCalendar(-1));
-      const today = createEl("button", "daily-flow-text-button", "Today");
+      const today = createEl("button", "daily-flow-text-button", "今天");
       today.addEventListener("click", () => {
         this.resetCalendarViewport(this.calendarMode);
         this.render();
       });
-      const next = createButton("›", "Next", false);
+      const next = createButton("›", "下一个", false);
       next.addEventListener("click", () => this.moveCalendar(1));
 
       actions.appendChild(mode);
@@ -481,7 +481,7 @@ class DailyFlowView extends ItemView {
   }
 
   renderTaskGroup(container, key, title, tasks) {
-    if (tasks.length === 0 && title !== "Inbox") {
+    if (tasks.length === 0 && title !== "收集箱") {
       return;
     }
 
@@ -508,7 +508,7 @@ class DailyFlowView extends ItemView {
     section.appendChild(toggle);
 
     if (!isCollapsed && tasks.length === 0) {
-      section.appendChild(createEl("p", "daily-flow-empty", "No tasks yet."));
+      section.appendChild(createEl("p", "daily-flow-empty", "暂无任务"));
     }
 
     if (!isCollapsed) {
@@ -568,7 +568,7 @@ class DailyFlowView extends ItemView {
     }
     date.addEventListener("click", () => this.openTaskDetail(task));
 
-    const timer = createButton("◎", "Focus on task", false);
+    const timer = createButton("◎", "专注此任务", false);
     timer.addEventListener("click", () => {
       this.section = "focus";
       if (!this.plugin.focusTimer.snapshot().activeFocus) {

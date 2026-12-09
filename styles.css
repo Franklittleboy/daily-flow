@@ -786,6 +786,36 @@
   color: var(--daily-flow-accent);
 }
 
+/* macOS Obsidian paints ordinary buttons even when they sit inside a task row. */
+.mod-macos .daily-flow-root .is-tasks :is(
+  .daily-flow-task-group-toggle,
+  .daily-flow-task-body,
+  .daily-flow-task-date,
+  .daily-flow-task-content-check,
+  .daily-flow-icon-button,
+  .daily-flow-task-sidebar-hint
+),
+.mod-macos .daily-flow-root .daily-flow-task-sidebar-item:not(.is-active):not(:hover),
+.mod-macos .daily-flow-root .daily-flow-task-sidebar-item:disabled,
+.mod-macos .daily-flow-root .daily-flow-nav-item:not(.is-active):not(:hover) {
+  background: transparent;
+  box-shadow: none;
+}
+
+.mod-macos .daily-flow-root .is-tasks .daily-flow-icon-button:hover {
+  color: var(--daily-flow-accent);
+}
+
+.mod-macos .daily-flow-root .daily-flow-task-sidebar-item:is(.is-active, :hover):enabled {
+  background: var(--daily-flow-soft);
+}
+
+.mod-macos .daily-flow-root .is-tasks button:focus-visible,
+.mod-macos .daily-flow-root .daily-flow-nav-item:focus-visible {
+  outline: 2px solid var(--daily-flow-accent);
+  outline-offset: -2px;
+}
+
 .daily-flow-empty {
   color: var(--text-faint);
 }

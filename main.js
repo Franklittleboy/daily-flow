@@ -31956,9 +31956,9 @@ var DailyFlowView = class extends ItemView {
     const title = createEl("div", "daily-flow-middle-title", "DailyFlow");
     middle.appendChild(title);
     const navItems = [
-      ["tasks", "Tasks", "check-square"],
-      ["calendar", "Calendar", "calendar-days"],
-      ["focus", "Focus", "target"]
+      ["tasks", "\u4EFB\u52A1", "check-square"],
+      ["calendar", "\u65E5\u5386", "calendar-days"],
+      ["focus", "\u4E13\u6CE8", "target"]
     ];
     for (const [section, label, icon] of navItems) {
       const item = createEl("button", "daily-flow-nav-item");
@@ -31984,7 +31984,7 @@ var DailyFlowView = class extends ItemView {
     return middle;
   }
   renderTasks(main) {
-    const label = this.taskFilter === "today" ? "Today" : this.taskFilter === "next7" ? "Next 7 Days" : "Inbox";
+    const label = this.taskFilter === "today" ? "\u4ECA\u5929" : this.taskFilter === "next7" ? "\u6700\u8FD17\u5929" : "\u6536\u96C6\u7BB1";
     const board = createEl("div", "daily-flow-task-board");
     board.style.setProperty("--daily-flow-task-nav-width", `${this.getTaskNavPaneWidth()}px`);
     board.style.setProperty("--daily-flow-task-list-width", `${this.getTaskListPaneWidth()}px`);
@@ -32035,9 +32035,9 @@ var DailyFlowView = class extends ItemView {
     const weekCount = core.getNextDaysTasks(this.plugin.data.tasks, 7).length;
     const inboxCount = this.plugin.data.tasks.filter((task) => !task.completed).length;
     const items = [
-      ["today", "calendar-day", "Today", todayCount],
-      ["next7", "calendar-week", "Next 7 Days", weekCount],
-      ["inbox", "inbox", "Inbox", inboxCount]
+      ["today", "calendar-day", "\u4ECA\u5929", todayCount],
+      ["next7", "calendar-week", "\u6700\u8FD17\u5929", weekCount],
+      ["inbox", "inbox", "\u6536\u96C6\u7BB1", inboxCount]
     ];
     for (const [filter, icon, label, count] of items) {
       const item = createEl("button", "daily-flow-task-sidebar-item");
@@ -32056,16 +32056,16 @@ var DailyFlowView = class extends ItemView {
       sidebar.appendChild(item);
     }
     sidebar.appendChild(createEl("div", "daily-flow-task-sidebar-divider"));
-    sidebar.appendChild(createEl("div", "daily-flow-task-sidebar-heading", "Lists"));
-    sidebar.appendChild(createEl("p", "daily-flow-task-sidebar-hint", "Use lists to organize your tasks and notes."));
-    sidebar.appendChild(createEl("div", "daily-flow-task-sidebar-heading", "Filters"));
-    sidebar.appendChild(createEl("p", "daily-flow-task-sidebar-hint", "Filter tasks by list, date, priority, and tags."));
-    sidebar.appendChild(createEl("div", "daily-flow-task-sidebar-heading", "Tags"));
-    sidebar.appendChild(createEl("p", "daily-flow-task-sidebar-hint", "Type # while adding a task to quickly choose tags."));
+    sidebar.appendChild(createEl("div", "daily-flow-task-sidebar-heading", "\u6E05\u5355"));
+    sidebar.appendChild(createEl("p", "daily-flow-task-sidebar-hint", "\u7528\u6E05\u5355\u6574\u7406\u4EFB\u52A1\u548C\u7B14\u8BB0\u3002"));
+    sidebar.appendChild(createEl("div", "daily-flow-task-sidebar-heading", "\u8FC7\u6EE4\u5668"));
+    sidebar.appendChild(createEl("p", "daily-flow-task-sidebar-hint", "\u6309\u6E05\u5355\u3001\u65E5\u671F\u3001\u4F18\u5148\u7EA7\u6216\u6807\u7B7E\u7B5B\u9009\u4EFB\u52A1\u3002"));
+    sidebar.appendChild(createEl("div", "daily-flow-task-sidebar-heading", "\u6807\u7B7E"));
+    sidebar.appendChild(createEl("p", "daily-flow-task-sidebar-hint", "\u6DFB\u52A0\u4EFB\u52A1\u65F6\u8F93\u5165 # \u53EF\u9009\u62E9\u6807\u7B7E\u3002"));
     sidebar.appendChild(createEl("div", "daily-flow-task-sidebar-spacer"));
     const completed = createEl("button", "daily-flow-task-sidebar-item");
     completed.appendChild(createTickTickIcon("check-circle"));
-    completed.appendChild(createEl("span", "daily-flow-task-sidebar-label", "Completed"));
+    completed.appendChild(createEl("span", "daily-flow-task-sidebar-label", "\u5DF2\u5B8C\u6210"));
     completed.addEventListener("click", async () => {
       await this.plugin.setDailyData(core.updateSettings(this.plugin.data, {
         showCompletedTasks: !this.plugin.data.settings.showCompletedTasks
@@ -32075,7 +32075,7 @@ var DailyFlowView = class extends ItemView {
     sidebar.appendChild(completed);
     const trash = createEl("button", "daily-flow-task-sidebar-item");
     trash.appendChild(createTickTickIcon("trash"));
-    trash.appendChild(createEl("span", "daily-flow-task-sidebar-label", "Trash"));
+    trash.appendChild(createEl("span", "daily-flow-task-sidebar-label", "\u5783\u573E\u6876"));
     trash.disabled = true;
     sidebar.appendChild(trash);
     return sidebar;
@@ -32089,7 +32089,7 @@ var DailyFlowView = class extends ItemView {
   bindTaskNavResizer(board, resizer) {
     resizer.setAttribute("role", "separator");
     resizer.setAttribute("aria-orientation", "vertical");
-    resizer.setAttribute("title", "Resize list sidebar");
+    resizer.setAttribute("title", "\u8C03\u6574\u6E05\u5355\u680F\u5BBD\u5EA6");
     resizer.addEventListener("mousedown", (event) => {
       event.preventDefault();
       const startX = event.clientX;
@@ -32113,7 +32113,7 @@ var DailyFlowView = class extends ItemView {
   bindTaskListResizer(board, resizer) {
     resizer.setAttribute("role", "separator");
     resizer.setAttribute("aria-orientation", "vertical");
-    resizer.setAttribute("title", "Resize task list");
+    resizer.setAttribute("title", "\u8C03\u6574\u4EFB\u52A1\u5217\u8868\u5BBD\u5EA6");
     resizer.addEventListener("mousedown", (event) => {
       event.preventDefault();
       const startX = event.clientX;
@@ -32148,13 +32148,13 @@ var DailyFlowView = class extends ItemView {
     const header = createEl("header", "daily-flow-header");
     header.appendChild(createEl("h2", "", title));
     const actions = createEl("div", "daily-flow-header-actions");
-    const add = createButton("+", "Add task", false);
+    const add = createButton("+", "\u6DFB\u52A0\u4EFB\u52A1", false);
     add.addEventListener("click", onAdd);
     actions.appendChild(add);
     if (this.section === "calendar") {
       const mode = createEl("select", "daily-flow-select");
       for (const value of ["month", "week"]) {
-        const option = createEl("option", "", value === "month" ? "Month" : "Week");
+        const option = createEl("option", "", value === "month" ? "\u6708" : "\u5468");
         option.value = value;
         option.selected = this.calendarMode === value;
         mode.appendChild(option);
@@ -32167,14 +32167,14 @@ var DailyFlowView = class extends ItemView {
         this.closeMonthDayList();
         this.render();
       });
-      const previous = createButton("\u2039", "Previous", false);
+      const previous = createButton("\u2039", "\u4E0A\u4E00\u4E2A", false);
       previous.addEventListener("click", () => this.moveCalendar(-1));
-      const today = createEl("button", "daily-flow-text-button", "Today");
+      const today = createEl("button", "daily-flow-text-button", "\u4ECA\u5929");
       today.addEventListener("click", () => {
         this.resetCalendarViewport(this.calendarMode);
         this.render();
       });
-      const next = createButton("\u203A", "Next", false);
+      const next = createButton("\u203A", "\u4E0B\u4E00\u4E2A", false);
       next.addEventListener("click", () => this.moveCalendar(1));
       actions.appendChild(mode);
       actions.appendChild(previous);
@@ -32185,7 +32185,7 @@ var DailyFlowView = class extends ItemView {
     return header;
   }
   renderTaskGroup(container, key, title, tasks) {
-    if (tasks.length === 0 && title !== "Inbox") {
+    if (tasks.length === 0 && title !== "\u6536\u96C6\u7BB1") {
       return;
     }
     const section = createEl("section", "daily-flow-task-group");
@@ -32210,7 +32210,7 @@ var DailyFlowView = class extends ItemView {
     });
     section.appendChild(toggle);
     if (!isCollapsed && tasks.length === 0) {
-      section.appendChild(createEl("p", "daily-flow-empty", "No tasks yet."));
+      section.appendChild(createEl("p", "daily-flow-empty", "\u6682\u65E0\u4EFB\u52A1"));
     }
     if (!isCollapsed) {
       for (const task of tasks) {
@@ -32264,7 +32264,7 @@ var DailyFlowView = class extends ItemView {
       date.addClass("is-today");
     }
     date.addEventListener("click", () => this.openTaskDetail(task));
-    const timer = createButton("\u25CE", "Focus on task", false);
+    const timer = createButton("\u25CE", "\u4E13\u6CE8\u6B64\u4EFB\u52A1", false);
     timer.addEventListener("click", () => {
       this.section = "focus";
       if (!this.plugin.focusTimer.snapshot().activeFocus) {

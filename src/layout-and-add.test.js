@@ -12,7 +12,7 @@ test("DailyFlow keeps navigation on the right and main content first", () => {
   assert.match(styles, /\.daily-flow-main\s*{[^}]*grid-column:\s*1/s);
   assert.doesNotMatch(styles, /\.daily-flow-rail\s*{/);
   assert.match(styles, /\.daily-flow-middle\s*{[^}]*grid-column:\s*2/s);
-  assert.match(source, /const navItems = \[\s*\["tasks", "Tasks", "check-square"\],\s*\["calendar", "Calendar", "calendar-days"\],\s*\["focus", "Focus", "target"\]\s*\]/s);
+  assert.match(source, /const navItems = \[\s*\["tasks", "任务", "check-square"\],\s*\["calendar", "日历", "calendar-days"\],\s*\["focus", "专注", "target"\]\s*\]/s);
   assert.match(source, /createTickTickIcon\(icon\)/);
   assert.match(source, /item\.setAttribute\("title", label\)/);
   assert.match(styles, /\.daily-flow-middle-title\s*{[^}]*display:\s*none/s);
