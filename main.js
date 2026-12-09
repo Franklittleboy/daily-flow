@@ -30985,13 +30985,22 @@ var require_focus_timer_controller = __commonJS({
 // src/focus-credit-dialog.js
 var require_focus_credit_dialog = __commonJS({
   "src/focus-credit-dialog.js"(exports2, module2) {
-    function askFocusCredit2(doc, title, duration, subscribe) {
+    function askFocusCredit2(doc, title, duration, subscribe, showClose = false) {
       const dialog = doc.createElement("dialog");
       dialog.setAttribute("aria-label", "\u81EA\u7531\u4E13\u6CE8\u65F6\u95F4\u5F52\u5C5E");
       dialog.style.cssText = "max-width:min(340px,90vw);box-sizing:border-box;padding:16px;border:1px solid #8886;border-radius:10px;background:Canvas;color:CanvasText;font:inherit";
       const question = doc.createElement("p");
       question.textContent = `\u8FD9\u6BB5\u81EA\u7531\u4E13\u6CE8\u7684 ${duration} \u662F\u5426\u8BA1\u5165\u300C${title}\u300D\uFF1F`;
       question.style.cssText = "margin:0 0 14px;overflow-wrap:anywhere";
+      if (showClose) {
+        const close = doc.createElement("button");
+        close.textContent = "\xD7";
+        close.setAttribute("aria-label", "\u5173\u95ED");
+        close.style.cssText = "position:absolute;top:2px;right:3px;width:22px;height:22px";
+        close.onclick = () => dialog.close();
+        question.style.paddingRight = "12px";
+        dialog.appendChild(close);
+      }
       dialog.appendChild(question);
       return new Promise((resolve) => {
         let choice = null;
@@ -31118,21 +31127,20 @@ var require_windows_focus_panel = __commonJS({
         el("playIcon").hidden = next.phase !== "paused";
         el("toggle").title = next.phase === "paused" ? "\u7EE7\u7EED" : "\u6682\u505C";
         el("toggle").setAttribute("aria-label", el("toggle").title);
-        el("rest").hidden = el("skip").hidden = !finished;
+        el("rest").hidden = !finished;
+        el("skip").hidden = !(resting || finished);
         el("tomato").hidden = !finished;
-        el("ring").hidden = resting || ready;
         el("ring").style.setProperty("--progress", Math.min(1, Math.max(0, next.progress)) + "turn");
-        el("binding").hidden = !active;
+        el("binding").hidden = !(active || ready);
         el("taskName").textContent = next.binding;
         el("taskName").title = next.binding;
-        el("label").hidden = !(resting || ready);
-        el("label").textContent = ready ? "\u4F11\u606F\u7ED3\u675F" : "\u4F11\u606F\u4E2D";
+        el("label").hidden = !resting;
         el("next").hidden = !ready;
-        el("time").hidden = ready;
         el("time").textContent = next.time;
         el("wait").hidden = !finished;
         el("wait").textContent = next.wait || "";
         el("card").classList.toggle("complete", finished);
+        el("card").classList.toggle("resting", resting);
         el("picker").hidden = !next.expanded;
         if (opened) {
           tab = "today";
@@ -31140,14 +31148,15 @@ var require_windows_focus_panel = __commonJS({
           el("search").focus();
         }
         if (next.expanded && (opened || tasks)) renderTasks();
-        if (closed && active) el("binding").focus();
+        if (closed && (active || ready)) el("binding").focus();
       };
       el("toggle").onclick = () => send(state.phase === "paused" ? "resume" : "pause");
       el("binding").onclick = () => send(state.expanded ? "back" : "picker");
       el("back").onclick = () => send("back");
       el("close").onclick = () => send("close");
       el("rest").onclick = () => send("rest");
-      el("skip").onclick = el("next").onclick = () => send("next");
+      el("skip").onclick = () => send("skip");
+      el("next").onclick = () => send("next");
       el("message").onclick = () => {
         el("message").hidden = true;
       };
@@ -31166,18 +31175,18 @@ var require_windows_focus_panel = __commonJS({
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'nonce-dailyflow-win'">
 <style>
 :root{color-scheme:light dark;font:13px "Segoe UI","Microsoft YaHei UI",sans-serif;--blue:#5074ff;--muted:#82838a;--line:color-mix(in srgb,CanvasText 12%,Canvas)}
-*{box-sizing:border-box} [hidden]{display:none!important} body{margin:0;color:CanvasText;background:Canvas} button,input{font:inherit;color:inherit}
+*{box-sizing:border-box} [hidden]{display:none!important} html{background:transparent} body{margin:0;height:100vh;overflow:hidden;border-radius:9px;box-shadow:inset 0 0 0 1px var(--line);color:CanvasText;background:color-mix(in srgb,Canvas 96%,transparent)} button,input{font:inherit;color:inherit}
 button{cursor:pointer;border:0;background:transparent;padding:0} button,input,#list{-webkit-app-region:no-drag} button:focus-visible,input:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
-#card{position:relative;height:74px;padding:8px 16px;display:flex;align-items:center;gap:11px;-webkit-app-region:drag;user-select:none}
-#close{position:absolute;right:5px;top:2px;color:var(--muted);width:18px;height:18px;opacity:.65} #close svg{width:10px;height:10px}
+#card{position:relative;height:74px;padding:8px 24px 8px 12px;display:flex;align-items:center;gap:11px;-webkit-app-region:drag;user-select:none}
+#close{position:absolute;right:5px;top:2px;color:var(--muted);width:20px;height:20px;display:grid;place-items:center;border-radius:4px;z-index:1} #close svg{width:12px;height:12px} #close:hover{background:var(--line);color:CanvasText}
 #ring{height:48px;width:48px;border-radius:50%;padding:3px;flex:none;background:conic-gradient(var(--blue) var(--progress,0turn),var(--line) 0)}
 .face{background:Canvas;border-radius:50%;height:100%;display:flex;align-items:center;justify-content:center}
-.face button{display:grid;place-items:center;height:32px;color:var(--blue)} #toggle{width:100%}.face span{display:flex}
+.face button{display:grid;place-items:center;height:32px;color:var(--blue)} #toggle,#next,.resting #skip{width:100%}.face span{display:flex}
 .face svg{width:15px;height:15px;fill:currentColor;stroke-width:1.5px} #rest,#skip{width:20px} #rest{color:#12bc8e} #skip{color:#777} #rest svg,#skip svg{width:12px}
 .info{display:flex;align-items:flex-start;flex-direction:column;min-width:0;gap:2px} #binding,#label{color:var(--muted);font-size:11px} #binding{max-width:100%;display:flex;align-items:center}
 #binding svg{flex:none;width:11px;height:11px} #taskName{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 #time{font-size:20px;font-variant-numeric:tabular-nums} .complete #time{font-size:16px} #wait{font-size:11px;color:var(--muted);border:1px dashed var(--muted);border-radius:10px;padding:0 5px;font-variant-numeric:tabular-nums}
-#tomato{width:32px;height:32px;flex:none} #next{color:var(--blue);font-weight:600;padding:4px 0} #message{position:absolute;bottom:0;left:0;background:Canvas;color:#b34242;font-size:11px}
+#tomato{width:32px;height:32px;flex:none} .resting{--rest:#00b68d} .resting #ring{--blue:var(--rest)} .resting #time,.resting #label{color:var(--rest)} #message{position:absolute;bottom:0;left:0;background:Canvas;color:#b34242;font-size:11px}
 #picker{height:calc(100vh - 74px);display:flex;flex-direction:column;padding:8px 12px;border-top:1px solid var(--line);gap:7px}
 nav{display:flex;justify-content:center;gap:4px;position:relative} nav button{padding:4px 12px;border-radius:14px;color:var(--muted)}
 nav [aria-pressed=true]{background:color-mix(in srgb,var(--blue) 11%,Canvas);color:var(--blue)} #back{position:absolute;right:0;padding:4px}
@@ -31188,9 +31197,9 @@ nav [aria-pressed=true]{background:color-mix(in srgb,var(--blue) 11%,Canvas);col
 </style></head><body>
 <div id="card"><button id="close" title="\u5173\u95ED\u5C0F\u7A97" aria-label="\u5173\u95ED\u5C0F\u7A97">${icon("x")}</button>
 <div id="ring"><div class="face"><button id="toggle" aria-label="\u6682\u505C"><span id="pauseIcon">${icon("pause")}</span><span id="playIcon" hidden>${icon("play")}</span></button>
-<button id="rest" title="\u5F00\u59CB\u4F11\u606F" aria-label="\u5F00\u59CB\u4F11\u606F" hidden>${icon("play")}</button><button id="skip" title="\u8DF3\u8FC7\u4F11\u606F" aria-label="\u8DF3\u8FC7\u4F11\u606F" hidden>${icon("square")}</button></div></div>
+<button id="rest" title="\u5F00\u59CB\u4F11\u606F" aria-label="\u5F00\u59CB\u4F11\u606F" hidden>${icon("play")}</button><button id="skip" title="\u8DF3\u8FC7\u4F11\u606F" aria-label="\u8DF3\u8FC7\u4F11\u606F" hidden>${icon("square")}</button><button id="next" title="\u5F00\u59CB\u4E13\u6CE8" aria-label="\u5F00\u59CB\u4E13\u6CE8" hidden>${icon("play")}</button></div></div>
 <img id="tomato" src="${tomatoIcon}" alt="\u756A\u8304\u5B8C\u6210" hidden><div class="info"><button id="binding"><span id="taskName">\u4E13\u6CE8</span>${icon("chevron-right")}</button>
-<span id="label" hidden></span><output id="time"></output><small id="wait" aria-label="\u7D2F\u8BA1\u7B49\u5F85\u65F6\u95F4" hidden></small><button id="next" hidden>\u5F00\u59CB\u4E0B\u4E00\u8F6E</button></div>
+<span id="label" hidden>\u4F11\u606F\u4E2D</span><output id="time"></output><small id="wait" aria-label="\u7D2F\u8BA1\u7B49\u5F85\u65F6\u95F4" hidden></small></div>
 <button id="message" role="status" hidden></button></div>
 <section id="picker" aria-label="\u9009\u62E9\u4E13\u6CE8\u4EFB\u52A1" hidden><nav><button id="today">\u4ECA\u5929</button><button id="future">\u672A\u6765</button><button id="undated" hidden>\u65E0\u65E5\u671F</button><button id="back" aria-label="\u6536\u8D77">\u6536\u8D77</button></nav>
 <input type="search" id="search" placeholder="\u641C\u7D22\u4EFB\u52A1" aria-label="\u641C\u7D22\u4EFB\u52A1"><div id="list"></div></section>
@@ -31220,9 +31229,10 @@ var require_desktop_focus_display = __commonJS({
         this.lastState = "";
       }
       pomodoroFinished(focus) {
-        if (focus.mode !== "pomodoro" || !this.win || focus.sessionId !== this.sessionId) return;
+        if (focus.mode !== "pomodoro" || focus.sessionId !== this.sessionId) return;
         this.round = {
           focus,
+          taskId: focus.taskId,
           phase: "finished",
           finishedAt: Date.parse(focus.startedAt) + (focus.plannedSeconds + focus.pausedSeconds) * 1e3
         };
@@ -31239,11 +31249,20 @@ var require_desktop_focus_display = __commonJS({
             return;
           }
           this.snapshot = snapshot;
-          if (this.round && this.expanded) this.resize(false);
+          if (this.round && this.round.phase !== "ready" && this.expanded) this.resize(false);
           if (this.ready) {
             const win = this.win;
             this.paint().catch((error) => this.fail(error, win));
           }
+        } catch (error) {
+          this.fail(error, this.win);
+        }
+      }
+      reopen() {
+        if (this.win || !this.sessionId || !this.round && !this.timer.snapshot().activeFocus) return;
+        try {
+          this.snapshot = this.timer.snapshot();
+          this.openWindow();
         } catch (error) {
           this.fail(error, this.win);
         }
@@ -31258,6 +31277,7 @@ var require_desktop_focus_display = __commonJS({
           alwaysOnTop: true,
           show: false,
           skipTaskbar: true,
+          transparent: true,
           resizable: false,
           maximizable: false,
           minimizable: false,
@@ -31307,8 +31327,16 @@ var require_desktop_focus_display = __commonJS({
           expanded: this.expanded
         };
         if (round) {
-          state.time = round.phase === "break" ? formatSeconds2(Math.ceil((round.breakEnd - now) / 1e3)) : formatSeconds2(round.focus.plannedSeconds);
-          if (round.phase === "finished") state.wait = "+" + formatSeconds2(Math.floor((now - round.finishedAt) / 1e3));
+          if (round.phase === "break") {
+            const remaining = round.breakEnd - now;
+            state.time = formatSeconds2(Math.ceil(remaining / 1e3));
+            state.progress = 1 - remaining / BREAK_MS;
+          } else if (round.phase === "finished") {
+            state.time = formatSeconds2(round.focus.plannedSeconds);
+            state.wait = "+" + formatSeconds2(Math.floor((now - round.finishedAt) / 1e3));
+          } else {
+            state.binding = this.nextTask()?.title || "\u4E13\u6CE8";
+          }
         }
         let taskData;
         if (this.expanded) {
@@ -31338,6 +31366,9 @@ var require_desktop_focus_display = __commonJS({
           if (this.win === win) this.update(this.timer.snapshot());
         }
       }
+      nextTask() {
+        return this.getData().tasks.find((task) => task.id === this.round.taskId && !task.completed);
+      }
       async handleAction(action) {
         if (action.sessionId !== this.sessionId) return;
         if (action.kind === "close") {
@@ -31353,7 +31384,7 @@ var require_desktop_focus_display = __commonJS({
           if (action.kind === "resume") await this.timer.resume(void 0, action);
           if (action.kind === "bind") {
             const task = this.getData().tasks.find((t) => t.id === action.taskId && !t.completed);
-            if (task || !action.taskId) await this.timer.bindTask(task, action, (title, duration) => this.win.webContents.executeJavaScript(`window.askFocusCredit(document,${JSON.stringify(title)},${JSON.stringify(duration)})`));
+            if (task || !action.taskId) await this.timer.bindTask(task, action, (title, duration) => this.win.webContents.executeJavaScript(`window.askFocusCredit(document,${JSON.stringify(title)},${JSON.stringify(duration)},undefined,true)`));
             if (this.win) this.resize(false);
           }
           return;
@@ -31364,8 +31395,20 @@ var require_desktop_focus_display = __commonJS({
           round.phase = "break";
           round.breakEnd = this.now() + BREAK_MS;
         }
-        if (action.kind === "next" && ["finished", "ready"].includes(round.phase)) {
-          const task = this.getData().tasks.find((t) => t.id === round.focus.taskId && !t.completed);
+        if (action.kind === "skip" && ["finished", "break"].includes(round.phase)) {
+          round.phase = "ready";
+          return;
+        }
+        if (round.phase !== "ready") return;
+        if (action.kind === "picker") this.resize(true);
+        if (action.kind === "back") this.resize(false);
+        if (action.kind === "bind") {
+          if (action.taskId && !this.getData().tasks.some((task) => task.id === action.taskId && !task.completed)) return;
+          round.taskId = action.taskId || null;
+          this.resize(false);
+        }
+        if (action.kind === "next") {
+          const task = this.nextTask();
           await this.timer.start({ mode: "pomodoro", taskId: task?.id, taskTitle: task?.title });
         }
       }
@@ -31378,11 +31421,12 @@ var require_desktop_focus_display = __commonJS({
         const win = this.win;
         this.win = null;
         this.ready = this.expanded = false;
-        this.round = this.sentTasks = null;
+        this.sentTasks = null;
         this.lastState = "";
         if (win && !win.isDestroyed()) win.destroy();
       }
       close() {
+        this.round = null;
         this.disposeSurface();
         this.sessionId = null;
       }
@@ -31827,6 +31871,18 @@ var DailyFlowPlugin = class extends Plugin {
         }
       };
       this.desktopFocus = Platform.isMacOS ? new MacFocusMenu(options) : new DesktopFocusDisplay({ ...options, getIcon });
+      if (Platform.isWin) {
+        this.addCommand({
+          id: "reopen-focus-window",
+          name: "\u91CD\u65B0\u6253\u5F00\u4E13\u6CE8\u5C0F\u7A97",
+          checkCallback: (checking) => {
+            const display = this.desktopFocus;
+            if (!display?.sessionId || display.win) return false;
+            if (!checking) display.reopen();
+            return true;
+          }
+        });
+      }
       this.registerDomEvent(window, "unload", () => this.desktopFocus?.close());
     }
     this.focusTimer.subscribe((_snapshot, completedFocus) => {

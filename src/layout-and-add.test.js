@@ -3,15 +3,15 @@ const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 
-test("DailyFlow uses a compact left navigation rail beside the main content", () => {
+test("DailyFlow uses a compact right navigation rail beside the main content", () => {
   const source = readFileSync(path.resolve(__dirname, "obsidian-plugin.js"), "utf8");
   const styles = readFileSync(path.resolve(__dirname, "../styles.css"), "utf8");
 
   assert.doesNotMatch(source, /renderRail\(\)/);
-  assert.match(styles, /grid-template-columns:\s*56px\s+minmax\(0,\s*1fr\)/);
-  assert.match(styles, /\.daily-flow-main\s*{[^}]*grid-column:\s*2/s);
+  assert.match(styles, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+56px/);
+  assert.match(styles, /\.daily-flow-main\s*{[^}]*grid-column:\s*1/s);
   assert.doesNotMatch(styles, /\.daily-flow-rail\s*{/);
-  assert.match(styles, /\.daily-flow-middle\s*{[^}]*grid-column:\s*1/s);
+  assert.match(styles, /\.daily-flow-middle\s*{[^}]*grid-column:\s*2/s);
   assert.match(source, /const navItems = \[\s*\["tasks", "任务", "check-square"\],\s*\["calendar", "日历", "calendar-days"\],\s*\["focus", "专注", "target"\]\s*\]/s);
   assert.match(source, /createTickTickIcon\(icon\)/);
   assert.match(source, /item\.setAttribute\("title", label\)/);
@@ -347,7 +347,7 @@ test("visual chrome stays light and TickTick-like", () => {
   assert.match(styles, /--daily-flow-line:\s*rgba\(142,\s*149,\s*166,\s*0\.16\)/);
   assert.match(styles, /\.daily-flow-root button\s*{[^}]*box-shadow:\s*none/s);
   assert.match(styles, /\.daily-flow-root button\s*{[^}]*appearance:\s*none/s);
-  assert.match(styles, /\.daily-flow-middle\s*{[^}]*border-right:\s*1px solid var\(--daily-flow-line\)/s);
+  assert.match(styles, /\.daily-flow-middle\s*{[^}]*border-left:\s*1px solid var\(--daily-flow-line\)/s);
   assert.match(styles, /\.daily-flow-task-row\s*{[^}]*border-bottom:\s*1px solid var\(--daily-flow-line\)/s);
   assert.match(styles, /\.daily-flow-week-column\s*{[^}]*border:\s*0/s);
 });

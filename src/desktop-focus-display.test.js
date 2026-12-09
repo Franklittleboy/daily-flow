@@ -103,7 +103,7 @@ test("unavailable host reports once per session without failing the clock", () =
   assert.equal(errors.length, 2);
 });
 
-test("completed Windows rounds count waiting time, skip immediately, and wait for a click after a ten-minute break", async () => {
+test("completed Windows rounds count waiting time, wait for an explicit start after skipping or finishing a ten-minute break", async () => {
   const { FocusTimerController } = require("./focus-timer-controller");
   const start = Date.UTC(2026, 11, 8, 10);
   let now = start, id = 0, state;
@@ -136,6 +136,13 @@ test("completed Windows rounds count waiting time, skip immediately, and wait fo
   assert.equal(state.wait, "+00:30");
   assert.equal(records[0].actualMinutes, 25);
   assert.equal(records[0].taskId, task.id);
+  await click("next"); // A stale start cannot bypass the completed-round controls.
+  assert.equal(timer.snapshot().activeFocus, null);
+  await click("skip");
+  display.update(timer.snapshot());
+  assert.equal(state.phase, "ready");
+  assert.equal(state.binding, task.title);
+  assert.equal(timer.snapshot().activeFocus, null);
   await click("next");
   assert.equal(state.phase, "running");
   assert.equal(state.time, "25:00");
@@ -145,6 +152,29 @@ test("completed Windows rounds count waiting time, skip immediately, and wait fo
   await click("rest");
   display.update(timer.snapshot());
   assert.equal(state.time, "10:00");
+  now += 300000;
+  await click("close");
+  display.update(timer.snapshot());
+  assert.equal(display.win, null);
+  display.reopen();
+  display.update(timer.snapshot());
+  assert.equal(state.time, "05:00");
+  assert.equal(state.progress, 0.5);
+  await click("skip");
+  display.update(timer.snapshot());
+  assert.equal(state.phase, "ready");
+  await click("bind", { taskId: "" });
+  now += 10000;
+  display.update(timer.snapshot());
+  assert.equal(state.binding, "专注");
+  assert.equal(state.time, "25:00");
+  assert.equal(timer.snapshot().activeFocus, null);
+  assert.equal(records.length, 2);
+  await click("next");
+  assert.equal(timer.snapshot().taskId, null);
+  now += 1500000;
+  await timer.tick();
+  await click("rest");
   now += 599000;
   display.update(timer.snapshot());
   assert.equal(state.time, "00:01");
@@ -152,10 +182,10 @@ test("completed Windows rounds count waiting time, skip immediately, and wait fo
   display.update(timer.snapshot());
   assert.equal(state.phase, "ready");
   assert.equal(timer.snapshot().activeFocus, null);
-  assert.equal(records.length, 2);
+  assert.equal(records.length, 3);
   await click("next");
   assert.equal(state.phase, "running");
-  assert.equal(records.length, 2);
+  assert.equal(records.length, 3);
   await timer.end(false);
   assert.equal(display.win, null);
 });

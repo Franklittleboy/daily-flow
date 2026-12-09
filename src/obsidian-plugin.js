@@ -51,6 +51,17 @@ class DailyFlowPlugin extends Plugin {
       this.desktopFocus = Platform.isMacOS
         ? new MacFocusMenu(options)
         : new DesktopFocusDisplay({ ...options, getIcon });
+      if (Platform.isWin) {
+        this.addCommand({
+          id: "reopen-focus-window", name: "重新打开专注小窗",
+          checkCallback: checking => {
+            const display = this.desktopFocus;
+            if (!display?.sessionId || display.win) return false;
+            if (!checking) display.reopen();
+            return true;
+          }
+        });
+      }
       this.registerDomEvent(window, "unload", () => this.desktopFocus?.close());
     }
     this.focusTimer.subscribe((_snapshot, completedFocus) => {

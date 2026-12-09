@@ -18,9 +18,9 @@ class DesktopFocusDisplay {
   }
 
   pomodoroFinished(focus) {
-    if (focus.mode !== "pomodoro" || !this.win || focus.sessionId !== this.sessionId) return;
+    if (focus.mode !== "pomodoro" || focus.sessionId !== this.sessionId) return;
     this.round = {
-      focus, phase: "finished",
+      focus, taskId: focus.taskId, phase: "finished",
       finishedAt: Date.parse(focus.startedAt) + (focus.plannedSeconds + focus.pausedSeconds) * 1000
     };
   }
@@ -37,7 +37,7 @@ class DesktopFocusDisplay {
         return;
       }
       this.snapshot = snapshot;
-      if (this.round && this.expanded) this.resize(false);
+      if (this.round && this.round.phase !== "ready" && this.expanded) this.resize(false);
       if (this.ready) {
         const win = this.win;
         this.paint().catch(error => this.fail(error, win));
@@ -47,11 +47,21 @@ class DesktopFocusDisplay {
     }
   }
 
+  reopen() {
+    if (this.win || !this.sessionId || (!this.round && !this.timer.snapshot().activeFocus)) return;
+    try {
+      this.snapshot = this.timer.snapshot();
+      this.openWindow();
+    } catch (error) {
+      this.fail(error, this.win);
+    }
+  }
+
   openWindow() {
     this.remote = this.getElectron().remote;
     const win = new this.remote.BrowserWindow({
       ...COMPACT, title: "DailyFlow 专注", useContentSize: true, frame: false,
-      alwaysOnTop: true, show: false, skipTaskbar: true,
+      alwaysOnTop: true, show: false, skipTaskbar: true, transparent: true,
       resizable: false, maximizable: false, minimizable: false,
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false }
     });
@@ -99,9 +109,16 @@ class DesktopFocusDisplay {
       expanded: this.expanded
     };
     if (round) {
-      state.time = round.phase === "break" ? formatSeconds(Math.ceil((round.breakEnd - now) / 1000))
-        : formatSeconds(round.focus.plannedSeconds);
-      if (round.phase === "finished") state.wait = "+" + formatSeconds(Math.floor((now - round.finishedAt) / 1000));
+      if (round.phase === "break") {
+        const remaining = round.breakEnd - now;
+        state.time = formatSeconds(Math.ceil(remaining / 1000));
+        state.progress = 1 - remaining / BREAK_MS;
+      } else if (round.phase === "finished") {
+        state.time = formatSeconds(round.focus.plannedSeconds);
+        state.wait = "+" + formatSeconds(Math.floor((now - round.finishedAt) / 1000));
+      } else {
+        state.binding = this.nextTask()?.title || "专注";
+      }
     }
     let taskData;
     if (this.expanded) {
@@ -133,6 +150,10 @@ class DesktopFocusDisplay {
     }
   }
 
+  nextTask() {
+    return this.getData().tasks.find(task => task.id === this.round.taskId && !task.completed);
+  }
+
   async handleAction(action) {
     if (action.sessionId !== this.sessionId) return;
     if (action.kind === "close") { this.disposeSurface(); return; }
@@ -146,7 +167,7 @@ class DesktopFocusDisplay {
       if (action.kind === "bind") {
         const task = this.getData().tasks.find(t => t.id === action.taskId && !t.completed);
         if (task || !action.taskId) await this.timer.bindTask(task, action, (title, duration) =>
-          this.win.webContents.executeJavaScript(`window.askFocusCredit(document,${JSON.stringify(title)},${JSON.stringify(duration)})`));
+          this.win.webContents.executeJavaScript(`window.askFocusCredit(document,${JSON.stringify(title)},${JSON.stringify(duration)},undefined,true)`));
         if (this.win) this.resize(false);
       }
       return;
@@ -157,8 +178,20 @@ class DesktopFocusDisplay {
       round.phase = "break";
       round.breakEnd = this.now() + BREAK_MS;
     }
-    if (action.kind === "next" && ["finished", "ready"].includes(round.phase)) {
-      const task = this.getData().tasks.find(t => t.id === round.focus.taskId && !t.completed);
+    if (action.kind === "skip" && ["finished", "break"].includes(round.phase)) {
+      round.phase = "ready";
+      return;
+    }
+    if (round.phase !== "ready") return;
+    if (action.kind === "picker") this.resize(true);
+    if (action.kind === "back") this.resize(false);
+    if (action.kind === "bind") {
+      if (action.taskId && !this.getData().tasks.some(task => task.id === action.taskId && !task.completed)) return;
+      round.taskId = action.taskId || null;
+      this.resize(false);
+    }
+    if (action.kind === "next") {
+      const task = this.nextTask();
       await this.timer.start({ mode: "pomodoro", taskId: task?.id, taskTitle: task?.title });
     }
   }
@@ -173,12 +206,13 @@ class DesktopFocusDisplay {
     const win = this.win;
     this.win = null;
     this.ready = this.expanded = false;
-    this.round = this.sentTasks = null;
+    this.sentTasks = null;
     this.lastState = "";
     if (win && !win.isDestroyed()) win.destroy();
   }
 
   close() {
+    this.round = null;
     this.disposeSurface();
     this.sessionId = null;
   }
