@@ -159,3 +159,17 @@ test("completed Windows rounds count waiting time, skip immediately, and wait fo
   await timer.end(false);
   assert.equal(display.win, null);
 });
+
+test("Mac panel fits under the tray on offset and short displays, including a newly mounted tray", () => {
+  const area = { x: -1024, y: 24, width: 1024, height: 800 };
+  const menu = new MacFocusMenu({});
+  menu.remote = { screen: {
+    getDisplayNearestPoint: () => ({ workArea: area }),
+    getCursorScreenPoint: () => ({ x: -50, y: 600 })
+  } };
+  assert.deepEqual(menu.panelBounds({ x: -955, y: 0, width: 50, height: 24 }),
+    { x: -1024, y: 24, width: 312, height: 554 });
+  area.height = 480;
+  assert.deepEqual(menu.panelBounds({ x: 0, y: 0, width: 0, height: 0 }),
+    { x: -312, y: 24, width: 312, height: 480 });
+});

@@ -3,15 +3,15 @@ const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 
-test("DailyFlow keeps navigation on the right and main content first", () => {
+test("DailyFlow uses a compact left navigation rail beside the main content", () => {
   const source = readFileSync(path.resolve(__dirname, "obsidian-plugin.js"), "utf8");
   const styles = readFileSync(path.resolve(__dirname, "../styles.css"), "utf8");
 
   assert.doesNotMatch(source, /renderRail\(\)/);
-  assert.match(styles, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+64px/);
-  assert.match(styles, /\.daily-flow-main\s*{[^}]*grid-column:\s*1/s);
+  assert.match(styles, /grid-template-columns:\s*56px\s+minmax\(0,\s*1fr\)/);
+  assert.match(styles, /\.daily-flow-main\s*{[^}]*grid-column:\s*2/s);
   assert.doesNotMatch(styles, /\.daily-flow-rail\s*{/);
-  assert.match(styles, /\.daily-flow-middle\s*{[^}]*grid-column:\s*2/s);
+  assert.match(styles, /\.daily-flow-middle\s*{[^}]*grid-column:\s*1/s);
   assert.match(source, /const navItems = \[\s*\["tasks", "任务", "check-square"\],\s*\["calendar", "日历", "calendar-days"\],\s*\["focus", "专注", "target"\]\s*\]/s);
   assert.match(source, /createTickTickIcon\(icon\)/);
   assert.match(source, /item\.setAttribute\("title", label\)/);
@@ -30,17 +30,17 @@ test("task pages add a TickTick-like list column with a persisted draggable spli
   assert.match(source, /taskNavPaneWidth/);
   assert.match(source, /const navResizer = createEl\("div", "daily-flow-task-nav-resizer"\)/);
   assert.match(source, /this\.taskFilter = filter/);
-  assert.match(styles, /\.daily-flow-task-board\s*{[^}]*grid-template-columns:\s*var\(--daily-flow-task-nav-width,\s*320px\)\s+6px\s+var\(--daily-flow-task-list-width,\s*540px\)\s+6px\s+minmax\(0,\s*1fr\)/s);
+  assert.match(styles, /\.daily-flow-task-board\s*{[^}]*grid-template-columns:\s*clamp\(128px,[^;]*var\(--daily-flow-task-nav-width\)[^;]*35%\)\s+6px\s+clamp\(190px,[^;]*var\(--daily-flow-task-list-width\)[^;]*52%\)\s+6px\s+minmax\(0,\s*1fr\)/s);
   assert.match(styles, /\.daily-flow-task-sidebar\s*{[^}]*padding:\s*22px 14px/s);
   assert.match(styles, /\.daily-flow-task-nav-resizer\s*{[^}]*cursor:\s*col-resize/s);
-  assert.match(styles, /\.daily-flow-main\.is-focus\s*{[^}]*padding:\s*22px 30px/s);
+  assert.match(styles, /\.daily-flow-main\.is-focus\s*{[^}]*padding:\s*0/s);
   assert.doesNotMatch(source, /renderCalendar\(main\)[\s\S]{0,200}renderTaskSidebar/);
 });
 
-test("DailyFlow keeps task add affordances out of the task list body", () => {
+test("task lists offer inline quick entry alongside the detailed composer", () => {
   const source = readFileSync(path.resolve(__dirname, "obsidian-plugin.js"), "utf8");
 
-  assert.doesNotMatch(source, /daily-flow-add-task-row/);
+  assert.match(source, /daily-flow-quick-add/);
   assert.match(source, /renderHeader\(label,\s*\(\) => this\.openTaskModal/);
   assert.match(source, /daily-flow-day-add/);
   assert.match(source, /daily-flow-week-time-cell/);
@@ -133,8 +133,8 @@ test("task popovers expose TickTick-like attachments, focus, and free markdown n
   assert.match(source, /Slash commands/);
   assert.match(styles, /\.daily-flow-detail-layer\s*{[^}]*align-items:\s*flex-end/s);
   assert.match(styles, /\.daily-flow-detail-layer\s*{[^}]*justify-content:\s*flex-start/s);
-  assert.match(styles, /\.daily-flow-modal-card\s*{[^}]*width:\s*min\(520px,\s*calc\(100% - 48px\)\)/s);
-  assert.match(styles, /\.daily-flow-modal-card\s*{[^}]*min-height:\s*360px/s);
+  assert.match(styles, /\.daily-flow-modal-card\s*{[^}]*width:\s*min\(400px,\s*calc\(100% - 16px\)\)/s);
+  assert.match(styles, /\.daily-flow-modal-card\s*{[^}]*height:\s*min\(300px, 100%\)/s);
   assert.match(styles, /\.daily-flow-detail-card\s*{[^}]*width:\s*min\(520px,\s*calc\(100% - 48px\)\)/s);
   assert.match(styles, /\.daily-flow-detail-card\s*{[^}]*min-height:\s*360px/s);
   assert.match(styles, /\.daily-flow-root \.daily-flow-detail-title\s*{[^}]*font-size:\s*22px !important/s);
@@ -205,7 +205,7 @@ test("task detail content matches TickTick-like side panel and calendar popover 
   assert.match(source, /if \(this\.detailDatePickerOpen\) \{\s*card\.appendChild\(this\.renderDetailDatePicker\(task\)\);\s*\}\s*const titleRow = createEl\("div", "daily-flow-detail-title-row"\)/s);
   assert.match(source, /card\.appendChild\(titleRow\);\s*const content = createEl\("div", "daily-flow-detail-content"\)/s);
   assert.match(source, /date\.addClass\("is-overdue"\)/);
-  assert.match(styles, /\.daily-flow-task-board\s*{[^}]*grid-template-columns:\s*var\(--daily-flow-task-nav-width,\s*320px\)\s+6px\s+var\(--daily-flow-task-list-width,\s*540px\)\s+6px\s+minmax\(0,\s*1fr\)/s);
+  assert.match(styles, /\.daily-flow-task-board\s*{[^}]*grid-template-columns:\s*clamp\(128px,[^;]*var\(--daily-flow-task-nav-width\)[^;]*35%\)\s+6px\s+clamp\(190px,[^;]*var\(--daily-flow-task-list-width\)[^;]*52%\)\s+6px\s+minmax\(0,\s*1fr\)/s);
   assert.match(styles, /\.daily-flow-task-resizer\s*{[^}]*cursor:\s*col-resize/s);
   assert.match(styles, /\.daily-flow-task-list-pane\s*{[^}]*overflow:\s*hidden/s);
   assert.match(styles, /\.daily-flow-task-list-scroll\s*{[^}]*overflow-x:\s*hidden/s);
@@ -216,8 +216,8 @@ test("task detail content matches TickTick-like side panel and calendar popover 
   assert.match(styles, /\.daily-flow-detail-card\s*{[^}]*position:\s*relative/s);
   assert.match(styles, /\.daily-flow-detail-card\s*{[^}]*display:\s*flex/s);
   assert.match(styles, /\.daily-flow-detail-header\s*{[^}]*grid-template-columns:\s*22px\s+minmax\(0,\s*1fr\)\s+28px/s);
-  assert.match(styles, /\.daily-flow-detail-title-row\s*{[^}]*padding:\s*28px 40px 22px/s);
-  assert.match(styles, /\.daily-flow-detail-content\s*{[^}]*padding:\s*0 40px 20px/s);
+  assert.match(styles, /\.daily-flow-detail-title-row\s*{[^}]*padding:\s*14px 20px 8px/s);
+  assert.match(styles, /\.daily-flow-detail-content\s*{[^}]*padding:\s*0 20px 16px/s);
   assert.match(styles, /\.daily-flow-detail-title-row\s*{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/s);
   assert.match(styles, /\.daily-flow-detail-title\s*{[^}]*border:\s*0 !important/s);
   assert.match(styles, /\.daily-flow-root \.daily-flow-detail-title\s*{[^}]*font-size:\s*22px !important/s);
@@ -228,7 +228,7 @@ test("task detail content matches TickTick-like side panel and calendar popover 
   assert.match(styles, /\.daily-flow-detail-date\s*{[^}]*background:\s*transparent/s);
   assert.match(styles, /\.daily-flow-detail-date-picker\s*{[^}]*position:\s*absolute/s);
   assert.match(styles, /\.daily-flow-detail-date-picker\s*{[^}]*top:\s*58px/s);
-  assert.match(styles, /\.daily-flow-detail-date-picker\s*{[^}]*left:\s*72px/s);
+  assert.match(styles, /\.daily-flow-detail-date-picker\s*{[^}]*left:\s*min\(20px, 4%\)/s);
   assert.match(styles, /\.daily-flow-detail-footer\s*{[^}]*margin-top:\s*auto/s);
   assert.match(styles, /\.daily-flow-detail-footer\s*{[^}]*border-top:\s*0/s);
   assert.match(styles, /\.daily-flow-detail-date\.is-overdue\s*{[^}]*color:\s*#ef4444/s);
@@ -330,12 +330,12 @@ test("task list rows use a single readable line with right-side date", () => {
   assert.match(source, /daily-flow-task-date/);
   assert.doesNotMatch(source, /daily-flow-task-meta/);
   assert.doesNotMatch(source, /renderAddTaskRow\(this\.defaultDueDateForFilter\(\)\)/);
-  assert.doesNotMatch(source, /daily-flow-add-task-row/);
+  assert.match(source, /daily-flow-quick-add/);
   assert.match(styles, /grid-template-columns:\s*24px\s+minmax\(0,\s*1fr\)\s+minmax\(74px,\s*auto\)\s+28px/);
   assert.match(styles, /\.daily-flow-check\s*{[^}]*justify-self:\s*center/s);
   assert.match(styles, /\.daily-flow-check\s*{[^}]*align-self:\s*center/s);
   assert.match(styles, /\.daily-flow-task-body\s*{[^}]*display:\s*flex/s);
-  assert.match(styles, /\.daily-flow-task-body\s*{[^}]*align-items:\s*center/s);
+  assert.match(styles, /\.daily-flow-task-body\s*{[^}]*align-items:\s*flex-start/s);
   assert.match(styles, /\.daily-flow-task-body\s*{[^}]*padding:\s*0/s);
   assert.match(styles, /\.daily-flow-task-title\s*{[^}]*white-space:\s*normal/s);
   assert.match(styles, /\.daily-flow-task-date\s*{[^}]*justify-self:\s*end/s);
@@ -347,7 +347,7 @@ test("visual chrome stays light and TickTick-like", () => {
   assert.match(styles, /--daily-flow-line:\s*rgba\(142,\s*149,\s*166,\s*0\.16\)/);
   assert.match(styles, /\.daily-flow-root button\s*{[^}]*box-shadow:\s*none/s);
   assert.match(styles, /\.daily-flow-root button\s*{[^}]*appearance:\s*none/s);
-  assert.match(styles, /\.daily-flow-middle\s*{[^}]*border-left:\s*1px solid var\(--daily-flow-line\)/s);
+  assert.match(styles, /\.daily-flow-middle\s*{[^}]*border-right:\s*1px solid var\(--daily-flow-line\)/s);
   assert.match(styles, /\.daily-flow-task-row\s*{[^}]*border-bottom:\s*1px solid var\(--daily-flow-line\)/s);
   assert.match(styles, /\.daily-flow-week-column\s*{[^}]*border:\s*0/s);
 });
@@ -362,8 +362,8 @@ test("focus view follows TickTick-like pomodoro layout", () => {
   assert.match(source, /正计时/);
   assert.match(source, /daily-flow-focus-overview/);
   assert.match(source, /专注记录/);
-  assert.match(styles, /\.daily-flow-focus-layout\s*{[^}]*grid-template-columns:\s*minmax\(420px,\s*1fr\)\s+minmax\(360px,\s*0\.92fr\)/s);
-  assert.match(styles, /\.daily-flow-focus-ring\s*{[^}]*width:\s*min\(44vw,\s*440px\)/s);
+  assert.match(styles, /\.daily-flow-focus-layout\s*{[^}]*grid-template-columns:\s*minmax\(0,\s*0\.97fr\)\s+minmax\(0,\s*1\.03fr\)/s);
+  assert.match(styles, /\.daily-flow-focus-ring\s*{[^}]*width:\s*min\(250px,\s*90%\)/s);
   assert.match(styles, /\.daily-flow-focus-start\s*{[^}]*background:\s*var\(--daily-flow-accent\)/s);
 });
 

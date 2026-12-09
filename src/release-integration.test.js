@@ -26,14 +26,15 @@ test("focus ticks update the counter without rerendering the calendar or task ed
     } : loadDependency(name)
   });
   const Plugin = pluginModule.exports;
-  const time = { textContent: "25:00" };
+  const ring = new Map();
+  const time = { textContent: "25:00", parentElement: { style: { setProperty: (k, v) => ring.set(k, v) } } };
   const rendered = [];
   const leaves = ["calendar", "tasks", "focus"].map((section) => {
     const view = Object.create(Plugin.View.prototype);
     Object.assign(view, {
       section,
       containerEl: { querySelector: () => time },
-      currentFocusDisplay: () => "24:59",
+      currentFocusSnapshot: () => ({ displaySeconds: 1499, activeFocus: { mode: "pomodoro", plannedSeconds: 1500 } }),
       render: () => rendered.push(section)
     });
     return { view };
@@ -43,6 +44,7 @@ test("focus ticks update the counter without rerendering the calendar or task ed
 
   plugin.refreshFocusViews({ timerOnly: true });
   assert.equal(time.textContent, "24:59");
+  assert.ok(parseFloat(ring.get("--progress")) > 0);
   assert.deepEqual(rendered, []);
 
   plugin.refreshFocusViews();

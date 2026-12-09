@@ -102,11 +102,11 @@ function mountFocusPanel() {
       selectedId = "";
     }
     const selected = data.tasks.find(t => t.id === selectedId);
-    el("binding").textContent = (active ? state.taskTitle : selected?.title || "专注") + "　›";
+    el("binding").textContent = (active && state.taskId ? state.taskTitle : selected?.title || "专注") + "　›";
     el("mode").disabled = Boolean(active);
     const stoppedWatch = !active && el("mode").value === "stopwatch";
     el("time").textContent = stoppedWatch ? "00:00" : state.formattedDisplay;
-    el("status").textContent = state.isPaused ? "已暂停" : active ? "专注中" : "准备开始";
+    el("status").textContent = state.isPaused ? "已暂停" : active ? "专注中" : "";
     const progress = active && state.mode === "pomodoro" ? 1 - state.displaySeconds / active.plannedSeconds : 0;
     el("ring").style.setProperty("--progress", Math.max(0, Math.min(1, progress)) + "turn");
     el("primary").textContent = state.isRunning ? "暂停" : state.isPaused ? "继续" : "开始";
@@ -119,7 +119,10 @@ function mountFocusPanel() {
       el("picker").hidden = true;
     }
     state = snapshot;
-    if (tasks) data = tasks;
+    if (tasks) {
+      data = tasks;
+      el("summary").textContent = `今日专注：${data.todayCount} 次 · ${data.todayMinutes} 分钟`;
+    }
     render();
     if (tasks && !el("picker").hidden) renderTasks();
   };
@@ -149,24 +152,24 @@ function mountFocusPanel() {
 const panelHtml = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-dailyflow-panel'; style-src 'unsafe-inline'">
 <style>
-:root { color-scheme:light dark; font:14px -apple-system,BlinkMacSystemFont,sans-serif; --accent:#476cd0; --line:color-mix(in srgb, CanvasText 13%, transparent); }
+:root { color-scheme:light dark; font:14px -apple-system,BlinkMacSystemFont,sans-serif; --accent:#4c70ff; --line:color-mix(in srgb, CanvasText 7%, transparent); }
 * { box-sizing:border-box } [hidden] { display:none!important }
 body { margin:0; background:Canvas; color:CanvasText; height:100vh; display:flex; flex-direction:column }
 header,footer,.tabs,.actions { display:flex; align-items:center; gap:8px }
-header,footer { padding:12px 16px; justify-content:space-between; border-bottom:1px solid var(--line) }
+header,footer { padding:12px 16px; justify-content:space-between; border:0 }
 select,button,input { font:inherit; color:inherit }
 button,select { border:0; cursor:pointer; background:transparent; padding:7px 10px; border-radius:7px }
 button:hover:enabled { background:var(--line) } button:disabled {cursor:default}
 button:focus-visible,select:focus-visible,input:focus-visible {outline:2px solid var(--accent)}
-select { font-weight:650 } #more {font-size:20px} #menu {position:absolute;right:12px;top:48px;z-index:3;background:Canvas;padding:5px;border:1px solid var(--line);border-radius:9px;box-shadow:0 4px 14px #0002}
+select { font-size:18px; font-weight:650; padding-left:0 } #more {font-size:20px} #menu {position:absolute;right:12px;top:48px;z-index:3;background:Canvas;padding:5px;border:1px solid var(--line);border-radius:9px;box-shadow:0 4px 14px #0002}
 main {flex:1;min-height:0;display:flex;align-items:center;justify-content:space-evenly;flex-direction:column}
 #binding {max-width:88%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#ring {width:min(176px,40vh);aspect-ratio:1;display:grid;place-items:center;border-radius:50%;background:conic-gradient(var(--accent) var(--progress,0turn),var(--line) 0)}
-.face {width:calc(100% - 9px);height:calc(100% - 9px);border-radius:50%;background:Canvas;display:grid;align-content:center;justify-items:center;gap:4px}
-#time {font-size:40px;font-weight:550;font-variant-numeric:tabular-nums} small,#status,p {opacity:.72}
-.actions button {min-width:84px;border:1px solid var(--line)} #primary {background:var(--accent);color:white;border-color:transparent} #primary:hover {filter:brightness(1.08)}
-footer {border-top:1px solid var(--line);border-bottom:0;justify-content:space-around;font-size:12px}
-footer span {opacity:.38} footer strong {color:var(--accent)}
+#ring {width:min(200px,40vh);aspect-ratio:1;display:grid;place-items:center;border-radius:50%;background:conic-gradient(var(--accent) var(--progress,0turn),var(--line) 0)}
+.face {width:calc(100% - 7px);height:calc(100% - 7px);border-radius:50%;background:Canvas;display:grid;align-content:center;justify-items:center;gap:4px}
+#time {font-size:40px;font-weight:450;font-variant-numeric:tabular-nums} small,#status,p {opacity:.72}
+.actions button {min-width:110px;min-height:36px;border-radius:999px;border:1px solid var(--line)} #primary {background:var(--accent);color:white;border-color:transparent} #primary:hover {filter:brightness(1.08)}
+footer {border:0;justify-content:space-around;font-size:12px}
+footer svg {width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2} footer span {opacity:.27} footer strong {color:var(--accent)}
 #picker {position:absolute;inset:55px 8px 45px;background:Canvas;border:1px solid var(--line);border-radius:12px;box-shadow:0 5px 18px #0002;padding:12px;display:flex;flex-direction:column;gap:8px}
 .tabs button[aria-pressed=true] {color:var(--accent);background:var(--line)} #back {margin-left:auto}
 input {background:Canvas;border:1px solid var(--line);border-radius:7px;padding:8px} #list {overflow:auto}
@@ -177,8 +180,8 @@ h3 {font-size:12px;opacity:.65;margin:12px 8px 3px} #message {font-size:12px;tex
 <header><select id="mode" aria-label="计时模式"><option value="pomodoro">番茄计时</option><option value="stopwatch">正计时</option></select><button id="more" aria-label="更多">···</button></header>
 <div id="menu" hidden><button id="exit">退出顶部显示</button></div>
 <main><button id="binding">专注　›</button><div id="ring"><div class="face"><output id="time"></output><small id="status"></small></div></div>
-<div class="actions"><button id="primary">开始</button><button id="end" hidden>结束</button></div></main><div id="message" role="status"></div>
-<footer aria-label="导航"><span aria-disabled="true">任务</span><span aria-disabled="true">日历</span><strong>专注</strong><span aria-label="预留位置" aria-disabled="true">···</span></footer>
+<div class="actions"><button id="primary">开始</button><button id="end" hidden>结束</button></div><small id="summary"></small></main><div id="message" role="status"></div>
+<footer aria-label="导航"><span aria-label="任务" aria-disabled="true"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="m7 12 3 3 7-7"/></svg></span><span aria-label="日历" aria-disabled="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M4 9h16m-13 5h2m3 0h2"/></svg></span><strong aria-label="专注"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="5" fill="currentColor"/></svg></strong><span aria-label="预留位置" aria-disabled="true">•••</span></footer>
 <section id="picker" aria-label="选择专注任务" hidden><div class="tabs"><button id="recent">最近</button><button id="tasks">任务</button><button id="back" aria-label="返回">返回</button></div>
 <input id="search" type="search" placeholder="搜索任务" aria-label="搜索任务"><div id="list"></div></section>
 <script nonce="dailyflow-panel">window.askFocusCredit = ${askFocusCredit.toString()}; (${mountFocusPanel.toString()})();</script></body></html>`;

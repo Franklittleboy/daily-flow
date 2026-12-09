@@ -113,7 +113,7 @@ test("task rows match TickTick content and overdue indicators", () => {
 
 test("task groups and task titles align to the left edge", () => {
   assert.match(styles, /\.daily-flow-task-group-toggle\s*\{[^}]*justify-content:\s*flex-start/s);
-  assert.match(styles, /\.daily-flow-task-body\s*\{[^}]*justify-content:\s*flex-start/s);
+  assert.match(styles, /\.daily-flow-task-body\s*\{[^}]*align-items:\s*flex-start/s);
   assert.match(styles, /\.daily-flow-task-title\s*\{[^}]*text-align:\s*left/s);
 });
 
