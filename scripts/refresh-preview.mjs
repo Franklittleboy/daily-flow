@@ -15,6 +15,7 @@ import {
   findUnsyncedBranches,
   formatMissingContracts,
   formatOverlapReport,
+  selectPreviewBase,
 } from "./preview-guard.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -95,12 +96,10 @@ function main() {
 }
 
 function getPreviewPlan() {
-  const baseRef = requestedBase || releaseBranch;
-
   if (releaseMode) {
     return {
       mode: "release-polish full preview",
-      baseRef,
+      baseRef: getPreviewBase(true),
       branches: readBranchesOrDefault(featureBranches),
       fullVerification: true,
       releaseGuard: true,
@@ -110,7 +109,7 @@ function getPreviewPlan() {
   if (requestedBranch === releaseBranch) {
     return {
       mode: "release-polish full preview",
-      baseRef,
+      baseRef: getPreviewBase(true),
       branches: readBranchesOrDefault(featureBranches),
       fullVerification: true,
       releaseGuard: true,
@@ -120,7 +119,7 @@ function getPreviewPlan() {
   if (requestedBranch) {
     return {
       mode: "single feature preview",
-      baseRef,
+      baseRef: getPreviewBase(false),
       branches: [requestedBranch],
       fullVerification: forceFullVerification,
       releaseGuard: false,
@@ -130,7 +129,7 @@ function getPreviewPlan() {
   if (requestedBranches) {
     return {
       mode: "selected feature preview",
-      baseRef,
+      baseRef: getPreviewBase(false),
       branches: readBranchesOrDefault([]),
       fullVerification: forceFullVerification,
       releaseGuard: false,
@@ -141,7 +140,7 @@ function getPreviewPlan() {
   if (currentBranch === releaseBranch) {
     return {
       mode: "release-polish full preview",
-      baseRef,
+      baseRef: getPreviewBase(true),
       branches: featureBranches,
       fullVerification: true,
       releaseGuard: true,
@@ -151,7 +150,7 @@ function getPreviewPlan() {
   if (featureBranches.includes(currentBranch)) {
     return {
       mode: "single feature preview",
-      baseRef,
+      baseRef: getPreviewBase(false),
       branches: [currentBranch],
       fullVerification: forceFullVerification,
       releaseGuard: false,
@@ -167,6 +166,15 @@ function getPreviewPlan() {
       "  node scripts/refresh-preview.mjs --release --copy",
     ].join("\n"),
   );
+}
+
+function getPreviewBase(releasePreview) {
+  return selectPreviewBase({
+    requestedBase,
+    releasePreview,
+    latestTag: requestedBase ? "" : getLatestVersionTag(),
+    releaseBranch,
+  });
 }
 
 function readBranchesOrDefault(defaultValue) {

@@ -32,6 +32,29 @@ test("findUnsyncedBranches returns branches missing the release tag", () => {
   );
 });
 
+test("selectPreviewBase routes ordinary previews through the latest release tag", () => {
+  const common = {
+    latestTag: "0.6.0",
+    releaseBranch: "feature/release-polish"
+  };
+
+  assert.equal(guard.selectPreviewBase({
+    ...common,
+    requestedBase: "",
+    releasePreview: false
+  }), "0.6.0");
+  assert.equal(guard.selectPreviewBase({
+    ...common,
+    requestedBase: "",
+    releasePreview: true
+  }), "feature/release-polish");
+  assert.equal(guard.selectPreviewBase({
+    ...common,
+    requestedBase: "custom-base",
+    releasePreview: false
+  }), "custom-base");
+});
+
 test("findOverlappingFiles reports only shared production files", () => {
   const overlaps = guard.findOverlappingFiles(new Map([
     ["focus", ["src/obsidian-plugin.js", "src/focus-page.test.js"]],

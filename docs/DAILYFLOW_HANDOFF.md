@@ -4,8 +4,7 @@
 
 This section overrides any older preview wording later in this file.
 
-- Normal feature branches: if Frank says `复制到 Obsidian 看效果` or `复制到 Obsidian 看整体效果`, default to the lightest preview: build in the current worktree and copy `manifest.json`, `main.js`, and `styles.css` to the Obsidian plugin directory. Do not merge `feature/release-polish`, do not run tests, and do not run syntax checks.
-- Normal feature branches: only use `scripts/refresh-preview.mjs --branch=<current feature branch> --copy` if Frank explicitly says `集成预览`, `和 release-polish 合起来看`, or `完整验证`. Add `--full` only when full tests are requested.
+- Normal feature previews use the latest published version tag plus the current feature branch. Run `scripts/refresh-preview.mjs --branch=<current feature branch> --copy` for a quick Obsidian preview. Add `--full` when full tests are requested.
 - Release polish: if Frank says `复制到 Obsidian 看整体效果`, `发布前预览`, or asks to publish, use `scripts/refresh-preview.mjs --release --copy` and keep the full validation flow.
 - If any included worktree has uncommitted changes during an integration or release preview, stop and ask Frank whether to commit, stash, or leave those changes out.
 - Release previews also require every included feature branch to contain the latest release tag and preserve its owned acceptance tests. Missing contracts or an unsynchronized base stop the preview before copying.
@@ -13,15 +12,18 @@ This section overrides any older preview wording later in this file.
 ## Current Baseline
 
 - Project: DailyFlow Obsidian plugin.
-- Current local release version: `0.7.0`.
-- Current published baseline for parallel feature work: tag `0.5.0`.
+- Current release and default baseline for parallel feature work: tag `0.8.0`.
 - Do not push to GitHub or create a GitHub Release until Frank explicitly says the feature batch is finished.
 - Local Obsidian plugin directory:
   `/Users/frank/Library/CloudStorage/OneDrive-个人/5 others/ob/.obsidian/plugins/daily-flow/`
 
-## Current Draft State
+## 0.8.0 Changes
 
-The local `0.5.0` release candidate includes:
+See [the 0.8.0 release notes](../release-notes/0.8.0.md) for the desktop UI changes and Windows break flow.
+
+## Historical Draft State
+
+The `0.5.0` release candidate included:
 
 - Navigation uses the narrow right icon rail from the latest task-detail polish.
 - Focus page was redesigned toward the TickTick pomodoro page:

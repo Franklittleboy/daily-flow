@@ -25,6 +25,16 @@ export function findUnsyncedBranches(branches, containsBase) {
   return branches.filter((branch) => !containsBase(branch));
 }
 
+export function selectPreviewBase({
+  requestedBase,
+  releasePreview,
+  latestTag,
+  releaseBranch,
+}) {
+  if (requestedBase) return requestedBase;
+  return releasePreview ? releaseBranch : latestTag;
+}
+
 export function findOverlappingFiles(filesByBranch) {
   const owners = new Map();
   for (const [branch, files] of filesByBranch) {
