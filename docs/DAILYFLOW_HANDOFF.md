@@ -12,10 +12,16 @@ This section overrides any older preview wording later in this file.
 ## Current Baseline
 
 - Project: DailyFlow Obsidian plugin.
-- Current release and default baseline for parallel feature work: tag `0.8.0`.
+- Current release and default baseline for parallel feature work: tag `0.8.1`.
 - Do not push to GitHub or create a GitHub Release until Frank explicitly says the feature batch is finished.
 - Local Obsidian plugin directory:
   `/Users/frank/Library/CloudStorage/OneDrive-个人/5 others/ob/.obsidian/plugins/daily-flow/`
+
+## 0.8.1 Changes
+
+See [the 0.8.1 release notes](../release-notes/0.8.1.md) for task sidebar, inline autosave, and shared description and checklist editing.
+
+The included task branch is `feature/task-detail-popover` at `543d73a`. It updates `src/obsidian-plugin.js`, `src/core.js`, and `styles.css`. Its acceptance tests are in `src/task-detail-popover.test.js`.
 
 ## 0.8.0 Changes
 

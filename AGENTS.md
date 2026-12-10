@@ -20,7 +20,7 @@ DailyFlow 是一个面向 Obsidian 的本地任务、日历和番茄专注插件
 - 新会话开始时，应优先阅读 `docs/DAILYFLOW_HANDOFF.md`。
 - 不同功能应在对应 worktree 中完成，不要在根目录直接继续做具体功能。
 - 发布后如果用户要让某个功能分支以最新发布版本为基础继续构建，应使用 `scripts/sync-feature-base.mjs`，默认以最新版本 tag 为基线，只融合“发布基线 + 当前功能分支自己的修改”。
-- 如果用户在普通功能分支要求预览或复制到 Obsidian，使用 `scripts/refresh-preview.mjs --branch=<当前功能分支> --copy`。默认基线为最新发布标签（当前为 `0.8.0`），只合成该功能分支。普通预览快速构建，需要完整验证时加 `--full`。
+- 如果用户在普通功能分支要求预览或复制到 Obsidian，使用 `scripts/refresh-preview.mjs --branch=<当前功能分支> --copy`。默认基线为最新发布标签（当前为 `0.8.1`），只合成该功能分支。普通预览快速构建，需要完整验证时加 `--full`。
 - 如果用户在 `release-polish` 要求“复制到 Obsidian 看整体效果”或准备发布，应使用 `scripts/refresh-preview.mjs --release --copy`，合成 `feature/release-polish` 和全部普通功能分支，并完整运行测试、语法检查、打包。
 - 预览只包含已提交内容；如果任何被纳入预览的 worktree 还有未提交修改，先询问用户要提交、暂存还是暂不纳入，不要默默混入。
 - 在用户明确说“可以提交/发布”之前，不要推送 GitHub，不要创建 GitHub Release，不要打新 tag。
