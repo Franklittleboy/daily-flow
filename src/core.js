@@ -275,6 +275,7 @@ function normalizeTask(task) {
     kind: task.kind === "note" ? "note" : "task",
     subtasks: Array.isArray(task.subtasks) ? task.subtasks.map(normalizeSubtask).filter(Boolean) : [],
     attachments: Array.isArray(task.attachments) ? task.attachments.map(normalizeAttachment).filter(Boolean) : [],
+    ...(typeof task.listOrderAt === "string" ? { listOrderAt: task.listOrderAt } : {}),
     createdAt: typeof task.createdAt === "string" ? task.createdAt : now,
     updatedAt: typeof task.updatedAt === "string" ? task.updatedAt : now
   };
@@ -399,7 +400,7 @@ function createTask(data, input) {
   }
   const now = input?.now instanceof Date ? input.now.toISOString() : new Date().toISOString();
   const next = cloneData(data);
-  next.tasks.push({
+  const task = {
     id: createId("task"),
     title,
     dueDate: typeof input.dueDate === "string" ? input.dueDate : null,
@@ -410,7 +411,14 @@ function createTask(data, input) {
     attachments: Array.isArray(input.attachments) ? input.attachments.map(normalizeAttachment).filter(Boolean) : [],
     createdAt: now,
     updatedAt: now
-  });
+  };
+  const anchor = input.afterTaskId && next.tasks.find(item => item.id === input.afterTaskId);
+  if (anchor) {
+    task.listOrderAt = anchor.listOrderAt || anchor.createdAt;
+    next.tasks.splice(next.tasks.indexOf(anchor) + 1, 0, task);
+  } else {
+    next.tasks.push(task);
+  }
   return next;
 }
 
@@ -467,7 +475,7 @@ function sortTasks(tasks) {
     if (dateA !== dateB) {
       return dateA.localeCompare(dateB);
     }
-    return a.createdAt.localeCompare(b.createdAt);
+    return (a.listOrderAt || a.createdAt).localeCompare(b.listOrderAt || b.createdAt);
   });
 }
 

@@ -112,7 +112,8 @@ test("task popovers expose TickTick-like attachments, focus, and free markdown n
   assert.match(source, /openTaskModal\(task\)[\s\S]*if \(!task\.id\)[\s\S]*activeTaskComposer/);
   assert.match(source, /daily-flow-modal-card/);
   assert.match(source, /daily-flow-modal-checklist-toggle/);
-  assert.match(source, /换行即可添加检查事项/);
+  assert.match(source, /renderComposerChecklist\(draft.subtasks/);
+  assert.match(source, /field.placeholder = "添加检查事项"/);
   assert.match(source, /daily-flow-detail-menu/);
   assert.match(source, /添加子任务/);
   assert.match(source, /上传附件/);

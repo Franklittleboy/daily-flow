@@ -254,3 +254,18 @@ test("updateSettings merges supported settings", () => {
     ]
   });
 });
+
+test("consecutive inline tasks keep their position after reload without changing creation dates", () => {
+  let data = createEmptyData();
+  const add = (title, day, afterTaskId) => {
+    data = createTask(data, { title, afterTaskId, now: new Date(Date.UTC(2026, 11, day)) });
+    return data.tasks.find(task => task.title === title).id;
+  };
+  const first = add("原任务", 1);
+  add("后一项", 2);
+  const second = add("新任务", 3, first);
+  add("再新增", 4, second);
+  const tasks = groupInboxTasks(normalizeData(data).tasks).noDate;
+  assert.deepEqual(tasks.map(task => task.title), ["原任务", "新任务", "再新增", "后一项"]);
+  assert.equal(tasks[1].createdAt, "2026-12-03T00:00:00.000Z");
+});

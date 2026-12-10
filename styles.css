@@ -567,21 +567,49 @@
   background: var(--daily-flow-hover);
 }
 
-.daily-flow-modal-note {
-  min-height: 36px;
-  resize: vertical;
-  font-size: 18px;
-  font-weight: 650;
+.daily-flow-modal-card .daily-flow-modal-note {
+  display: block;
+  height: auto;
+  min-height: 28px;
+  max-height: 120px;
+  field-sizing: content;
+  padding: 3px 0;
+  resize: none;
+  box-shadow: none;
+  font: 400 14px/1.5 var(--font-interface);
+}
+
+.daily-flow-modal-card .daily-flow-modal-note::placeholder,
+.daily-flow-composer-check-row input::placeholder {
+  color: var(--text-faint);
 }
 
 .daily-flow-modal-subtasks {
-  min-height: 74px;
-  margin-top: 10px;
-  padding: 10px 0 0 34px;
-  resize: vertical;
-  border-top: 1px solid var(--daily-flow-line);
-  font-size: 17px;
-  font-weight: 650;
+  margin-top: 4px;
+}
+
+.daily-flow-composer-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.daily-flow-composer-check-row input[type="text"] {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--daily-flow-line);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font: 400 14px/1.5 var(--font-interface);
+}
+
+.daily-flow-composer-check-row:has(:checked) input[type="text"] {
+  color: var(--text-muted);
+  text-decoration: line-through;
 }
 
 .daily-flow-modal-actions {
@@ -2453,4 +2481,43 @@
 .daily-flow-focus-record-marker svg { width: 14px; height: 14px; }
 @media (hover: hover) {
   .daily-flow-task-row:not(:hover):not(:focus-within) > .daily-flow-icon-button { opacity: 0; }
+}
+
+
+.daily-flow-task-board.is-sidebar-collapsed {
+  grid-template-columns: clamp(190px, calc(50% + var(--daily-flow-task-list-width) - 540px), 75%) 6px minmax(0, 1fr);
+}
+
+.is-sidebar-collapsed > .daily-flow-task-sidebar,
+.is-sidebar-collapsed > .daily-flow-task-nav-resizer {
+  display: none;
+}
+
+.daily-flow-task-list-pane > .daily-flow-header { gap: 6px; }
+.daily-flow-task-list-pane > .daily-flow-header h2 { flex: 1; }
+.daily-flow-root .daily-flow-sidebar-toggle {
+  width: 26px;
+  height: 28px;
+  padding: 0;
+  color: var(--text-muted);
+  background: transparent;
+}
+.daily-flow-sidebar-toggle svg { width: 17px; height: 17px; }
+
+.daily-flow-task-row .daily-flow-task-title,
+.daily-flow-task-row input.daily-flow-task-title-input {
+  font: 400 15px/1.25 var(--font-interface);
+}
+.daily-flow-task-row input.daily-flow-task-title-input { padding: 0; }
+.daily-flow-new-task-row input { grid-column: 2 / -1; }
+.daily-flow-draft-check {
+  justify-self: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--text-faint);
+  border-radius: 4px;
+}
+
+@container (max-width: 720px) {
+  .daily-flow-task-board.is-sidebar-collapsed { grid-template-columns: minmax(0, 1fr); }
 }

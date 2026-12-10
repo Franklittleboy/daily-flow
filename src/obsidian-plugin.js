@@ -144,6 +144,7 @@ class DailyFlowView extends ItemView {
     this.plugin = plugin;
     this.section = "tasks";
     this.taskFilter = "inbox";
+    this.taskSidebarOpen = false;
     this.calendarMode = "month";
     this.anchorDate = new Date();
     this.calendarSessionFresh = true;
@@ -278,6 +279,7 @@ class DailyFlowView extends ItemView {
     const board = createEl("div", "daily-flow-task-board");
     board.style.setProperty("--daily-flow-task-nav-width", `${this.getTaskNavPaneWidth()}px`);
     board.style.setProperty("--daily-flow-task-list-width", `${this.getTaskListPaneWidth()}px`);
+    if (!this.taskSidebarOpen) board.addClass("is-sidebar-collapsed");
     board.appendChild(this.renderTaskSidebar());
     const navResizer = createEl("div", "daily-flow-task-nav-resizer");
     this.bindTaskNavResizer(board, navResizer);
@@ -488,6 +490,22 @@ class DailyFlowView extends ItemView {
 
   renderHeader(title, onAdd) {
     const header = createEl("header", "daily-flow-header");
+    if (this.section === "tasks") {
+      const toggle = createEl("button", "daily-flow-icon-button daily-flow-sidebar-toggle");
+      const sync = () => {
+        toggle.replaceChildren(getIcon(this.taskSidebarOpen ? "panel-left-close" : "panel-left-open"));
+        toggle.title = this.taskSidebarOpen ? "折叠清单栏" : "展开清单栏";
+        toggle.setAttribute("aria-label", toggle.title);
+        toggle.setAttribute("aria-expanded", String(this.taskSidebarOpen));
+      };
+      toggle.addEventListener("click", () => {
+        this.taskSidebarOpen = !this.taskSidebarOpen;
+        header.closest(".daily-flow-task-board").classList.toggle("is-sidebar-collapsed", !this.taskSidebarOpen);
+        sync();
+      });
+      sync();
+      header.appendChild(toggle);
+    }
     header.appendChild(createEl("h2", "", title));
 
     const actions = createEl("div", "daily-flow-header-actions");
@@ -577,6 +595,7 @@ class DailyFlowView extends ItemView {
     if (task.id === this.activeTaskDetailId) {
       row.addClass("is-selected");
     }
+    row.dataset.taskId = task.id;
     row.addEventListener("contextmenu", (event) => this.openTaskContextMenu(task, event));
     let checkbox;
     if (!task.completed && this.hasTaskChildContent(task)) {
@@ -641,8 +660,6 @@ class DailyFlowView extends ItemView {
     const input = createEl("input", "daily-flow-task-title-input");
     input.type = "text";
     input.value = task.title;
-    let canceled = false;
-
     if (this.pendingInlineTaskTitleFocusId === task.id) {
       this.pendingInlineTaskTitleFocusId = null;
       window.requestAnimationFrame(() => {
@@ -651,27 +668,103 @@ class DailyFlowView extends ItemView {
       });
     }
 
-    input.addEventListener("keydown", (event) => {
+    this.bindTaskRowEditor(input, task, false);
+    return input;
+  }
+
+  bindTaskRowEditor(input, task, isNew) {
+    let taskId = isNew ? null : task.id;
+    let savedTitle = isNew ? "" : task.title;
+    let latestTitle = savedTitle;
+    let pending = Promise.resolve();
+    let finishing = false;
+
+    // Each write reads the latest title after the previous save has settled.
+    const saveTitle = () => {
+      latestTitle = input.value.trim();
+      const write = pending.then(async () => {
+        const title = latestTitle;
+        if (!title || title === savedTitle) return;
+        let data;
+        let id = taskId;
+        if (id) {
+          data = core.updateTask(this.plugin.data, id, { title });
+        } else {
+          data = core.createTask(this.plugin.data, { title, dueDate: task.dueDate, afterTaskId: task.id });
+          const anchorIndex = data.tasks.findIndex(item => item.id === task.id);
+          if (anchorIndex < 0) throw new Error("原待办已移除，无法在其下方新增。");
+          id = data.tasks[anchorIndex + 1].id;
+        }
+        await this.plugin.setDailyData(data);
+        taskId = id;
+        savedTitle = title;
+        if (input.isConnected && this.activeTaskDetailId === id) {
+          const detail = this.containerEl.querySelector(".daily-flow-detail-title");
+          if (detail && detail !== detail.ownerDocument.activeElement) {
+            detail.defaultValue = detail.value = title;
+          }
+        }
+      });
+      pending = write.catch(() => new Notice("待办未保存，请重试。"));
+      return write;
+    };
+
+    input.addEventListener("input", event => {
+      if (!event.isComposing) saveTitle();
+    });
+    input.addEventListener("compositionend", saveTitle);
+
+    const finish = async addNext => {
+      if (finishing) return;
+      finishing = true;
+      try {
+        await saveTitle();
+        if (!input.isConnected) return;
+        if (addNext && taskId && input === input.ownerDocument.activeElement) {
+          this.activeTaskDetailId = null;
+          this.render();
+          this.openNextTaskRow(taskId);
+        } else if (isNew) {
+          const row = input.closest(".daily-flow-task-row");
+          const saved = this.plugin.data.tasks.find(item => item.id === taskId);
+          if (saved) row.replaceWith(this.renderTaskRow(saved));
+          else row.remove();
+        } else {
+          input.value = savedTitle;
+        }
+      } catch {
+        // The save queue reports failures and keeps the editor available for retry.
+      } finally {
+        finishing = false;
+      }
+    };
+    input.addEventListener("keydown", event => {
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === "Enter") {
         event.preventDefault();
-        input.blur();
+        event.stopPropagation();
+        if (!event.repeat) void finish(true);
       } else if (event.key === "Escape") {
         event.preventDefault();
-        canceled = true;
-        input.value = task.title;
         input.blur();
       }
     });
-    input.addEventListener("blur", async () => {
-      const nextTitle = canceled ? task.title : input.value.trim();
-      if (!nextTitle || nextTitle === task.title) {
-        input.value = task.title;
-        return;
-      }
-      await this.plugin.setDailyData(core.updateTask(this.plugin.data, task.id, { title: nextTitle }));
-      this.render();
-    });
-    return input;
+    input.addEventListener("blur", () => { void finish(false); });
+  }
+
+  openNextTaskRow(anchorId) {
+    const anchor = this.containerEl.querySelector(`.daily-flow-task-row[data-task-id="${CSS.escape(anchorId)}"]`);
+    const task = this.plugin.data.tasks.find(item => item.id === anchorId);
+    if (!anchor || !task) return;
+    const row = createEl("div", "daily-flow-task-row daily-flow-new-task-row");
+    const input = createEl("input", "daily-flow-task-title-input");
+    input.type = "text";
+    input.placeholder = "添加待办";
+    input.setAttribute("aria-label", "新增待办标题");
+    row.append(createEl("span", "daily-flow-draft-check"), input);
+    anchor.after(row);
+    this.bindTaskRowEditor(input, task, true);
+    input.focus();
   }
 
   openTaskContextMenu(task, event) {
@@ -1415,13 +1508,7 @@ class DailyFlowView extends ItemView {
       });
       body.appendChild(note);
 
-      const checklist = createEl("textarea", "daily-flow-modal-subtasks");
-      checklist.placeholder = "换行即可添加检查事项";
-      checklist.value = draft.subtasks.map((subtask) => subtask.title).join("\n");
-      checklist.addEventListener("input", () => {
-        draft.subtasks = checklist.value.split("\n").map((line) => ({ title: line.trim(), completed: false }));
-      });
-      body.appendChild(checklist);
+      body.appendChild(renderComposerChecklist(draft.subtasks, items => { draft.subtasks = items; }));
     }
     card.appendChild(body);
 
@@ -1580,18 +1667,18 @@ class DailyFlowView extends ItemView {
     const titleRow = createEl("div", "daily-flow-detail-title-row");
     const title = createEl("input", "daily-flow-detail-title");
     title.type = "text";
-    title.value = task.title;
+    title.defaultValue = title.value = task.title;
     title.addEventListener("keydown", (event) => {
       if (event.key === "Enter") {
         title.blur();
       } else if (event.key === "Escape") {
-        title.value = task.title;
+        title.value = title.defaultValue;
         title.blur();
       }
     });
     title.addEventListener("blur", async () => {
       const nextTitle = title.value.trim();
-      if (nextTitle && nextTitle !== task.title) {
+      if (nextTitle && nextTitle !== title.defaultValue) {
         try {
           await this.plugin.setDailyData(core.updateTask(this.plugin.data, task.id, { title: nextTitle }));
           this.render();
@@ -2301,10 +2388,74 @@ class DailyFlowView extends ItemView {
   }
 }
 
+function renderComposerChecklist(items, onChange) {
+  const list = createEl("div", "daily-flow-modal-subtasks");
+  const rows = items.map(item => ({ ...item }));
+  if (!rows.length) rows.push({ title: "", completed: false });
+  const update = () => onChange(rows.filter(item => item.title.trim()).map(item => ({ ...item })));
+  function addRow(item, before = null) {
+    const row = createEl("div", "daily-flow-composer-check-row");
+    const check = createEl("input");
+    check.type = "checkbox";
+    check.checked = item.completed;
+    check.setAttribute("aria-label", "完成检查事项");
+    check.addEventListener("change", () => { item.completed = check.checked; update(); });
+    const field = createEl("input");
+    field.type = "text";
+    field.value = item.title;
+    field.placeholder = "添加检查事项";
+    field.setAttribute("aria-label", "检查事项");
+    field.addEventListener("input", () => { item.title = field.value; update(); });
+    function insertLines(lines) {
+      const start = field.selectionStart;
+      const tail = field.value.slice(field.selectionEnd);
+      field.value = item.title = field.value.slice(0, start) + lines[0];
+      let last = field;
+      let index = rows.indexOf(item) + 1;
+      const next = row.nextSibling;
+      for (const title of lines.slice(1)) {
+        const entry = { title, completed: false };
+        rows.splice(index++, 0, entry);
+        last = addRow(entry, next);
+      }
+      const caret = last.value.length;
+      last.value += tail;
+      rows[index - 1].title = last.value;
+      update();
+      last.focus();
+      last.setSelectionRange(caret, caret);
+    }
+    field.addEventListener("keydown", event => {
+      if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) {
+        event.preventDefault();
+        insertLines(["", ""]);
+      } else if (event.key === "Backspace" && !field.value && row.previousElementSibling) {
+        event.preventDefault();
+        row.previousElementSibling.lastElementChild.focus();
+        rows.splice(rows.indexOf(item), 1);
+        row.remove();
+        update();
+      }
+    });
+    field.addEventListener("paste", event => {
+      const lines = event.clipboardData.getData("text/plain").split(/\r?\n/);
+      if (lines.length > 1) {
+        event.preventDefault();
+        insertLines(lines);
+      }
+    });
+    row.append(check, field);
+    list.insertBefore(row, before);
+    return field;
+  }
+  rows.forEach(item => addRow(item));
+  return list;
+}
+
 class TaskModal extends Modal {
   constructor(app, task, onSave, onDelete) {
     super(app);
-    this.task = task || {};
+    this.task = { ...task };
     this.onSave = onSave;
     this.onDelete = onDelete;
     this.checklistOpen = Array.isArray(this.task.subtasks) && this.task.subtasks.length > 0;
@@ -2345,15 +2496,12 @@ class TaskModal extends Modal {
     const checklistToggle = createEl("button", "daily-flow-modal-checklist-toggle");
     checklistToggle.appendChild(createTickTickIcon("task-content"));
     checklistToggle.setAttribute("aria-label", "描述和检查事项");
-    checklistToggle.setAttribute("aria-expanded", String(draft.checklistOpen));
+    checklistToggle.setAttribute("aria-expanded", String(this.checklistOpen));
     checklistToggle.type = "button";
     checklistToggle.addEventListener("click", () => {
       this.task.title = title.value;
       this.task.dueDate = date.value || null;
       this.task.note = note.value;
-      if (checklist) {
-        this.task.subtasks = checklist.value.split("\n").map((line) => ({ title: line.trim(), completed: false }));
-      }
       this.checklistOpen = !this.checklistOpen;
       this.onOpen();
     });
@@ -2366,14 +2514,8 @@ class TaskModal extends Modal {
     note.value = this.task.note || "";
     body.appendChild(note);
 
-    let checklist = null;
     if (this.checklistOpen) {
-      checklist = createEl("textarea", "daily-flow-modal-subtasks");
-      checklist.placeholder = "换行即可添加检查事项";
-      checklist.value = Array.isArray(this.task.subtasks)
-        ? this.task.subtasks.map((subtask) => subtask.title).join("\n")
-        : "";
-      body.appendChild(checklist);
+      body.appendChild(renderComposerChecklist(this.task.subtasks || [], items => { this.task.subtasks = items; }));
     }
     body.appendChild(renderAttachments(this.task.attachments || []));
     card.appendChild(body);
@@ -2387,9 +2529,7 @@ class TaskModal extends Modal {
           title: title.value,
           dueDate: date.value || null,
           note: note.value,
-          subtasks: checklist
-            ? checklist.value.split("\n").map((line) => ({ title: line.trim(), completed: false }))
-            : this.task.subtasks || []
+          subtasks: this.task.subtasks || []
         });
         this.close();
       } catch (error) {
