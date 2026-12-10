@@ -467,10 +467,6 @@
   background: #d94c4c;
 }
 
-.daily-flow-modal {
-  padding: 0;
-}
-
 .daily-flow-modal-card {
   width: min(400px, calc(100% - 16px));
   display: flex;
@@ -517,7 +513,11 @@
 }
 
 .daily-flow-modal-body {
+  display: flex;
   flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
   padding: 14px 20px;
 }
 
@@ -529,7 +529,6 @@
 }
 
 .daily-flow-modal-title,
-.daily-flow-modal-note,
 .daily-flow-modal-subtasks {
   width: 100%;
   border: 0;
@@ -544,9 +543,7 @@
   font-weight: 700;
 }
 
-.daily-flow-modal-title::placeholder,
-.daily-flow-modal-note::placeholder,
-.daily-flow-modal-subtasks::placeholder {
+.daily-flow-modal-title::placeholder {
   color: var(--text-muted);
 }
 
@@ -567,19 +564,6 @@
   background: var(--daily-flow-hover);
 }
 
-.daily-flow-modal-card .daily-flow-modal-note {
-  display: block;
-  height: auto;
-  min-height: 28px;
-  max-height: 120px;
-  field-sizing: content;
-  padding: 3px 0;
-  resize: none;
-  box-shadow: none;
-  font: 400 14px/1.5 var(--font-interface);
-}
-
-.daily-flow-modal-card .daily-flow-modal-note::placeholder,
 .daily-flow-composer-check-row input::placeholder {
   color: var(--text-faint);
 }
@@ -1415,7 +1399,9 @@
 }
 
 .daily-flow-detail-content {
+  display: flex;
   flex: 1 1 auto;
+  flex-direction: column;
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
@@ -1424,7 +1410,7 @@
 
 .daily-flow-detail-title-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 42px;
   align-items: start;
   flex: 0 0 auto;
   gap: 0;
@@ -1510,6 +1496,57 @@
   font-size: 16px;
   font-weight: 400;
   line-height: 1.5;
+}
+
+.daily-flow-task-content-editor,
+.daily-flow-task-content-editor .daily-flow-detail-md-body,
+.daily-flow-task-content-editor .cm-editor {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+}
+
+.daily-flow-task-content-editor .cm-scroller {
+  flex: 1 0 auto;
+}
+
+.daily-flow-task-content-editor .cm-content {
+  align-self: stretch;
+}
+
+.daily-flow-modal-body .daily-flow-detail-md-body,
+.daily-flow-modal-body .cm-editor,
+.daily-flow-modal-body .cm-content,
+.daily-flow-detail-card.is-popover .daily-flow-detail-md-body,
+.daily-flow-detail-card.is-popover .cm-editor,
+.daily-flow-detail-card.is-popover .cm-content,
+.daily-flow-task-content-editor.is-checklist :is(.daily-flow-detail-md-body, .cm-editor, .cm-content) {
+  min-height: 28px;
+}
+
+.daily-flow-task-content-editor .daily-flow-detail-md-body {
+  margin: 0;
+}
+
+.daily-flow-task-content-editor.is-checklist .daily-flow-detail-md-body {
+  flex-grow: 0;
+  margin-bottom: 4px;
+}
+
+.daily-flow-task-content-editor .cm-placeholder {
+  color: var(--text-faint);
+}
+
+.daily-flow-task-content-editor:not(.is-checklist) .cm-editor:not(:focus-within) .cm-placeholder {
+  visibility: hidden;
+}
+
+.daily-flow-task-content-editor .cm-line:not(.daily-flow-cm-list-line) {
+  margin-inline-start: -24px;
+}
+
+.daily-flow-root .daily-flow-modal-checklist-toggle[aria-expanded="true"] {
+  color: var(--daily-flow-accent);
 }
 
 .daily-flow-detail-md-body .cm-line {
@@ -1710,11 +1747,6 @@
 
 .daily-flow-attachments.is-empty {
   display: none;
-}
-
-.daily-flow-modal-body .daily-flow-attachments {
-  width: 100%;
-  margin: 16px 0 0;
 }
 
 .daily-flow-attachment {

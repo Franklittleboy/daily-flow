@@ -109,17 +109,17 @@ test("task popovers expose TickTick-like attachments, focus, and free markdown n
 
   assert.match(source, /activeTaskComposer/);
   assert.match(source, /renderTaskComposer\(main\)/);
-  assert.match(source, /openTaskModal\(task\)[\s\S]*if \(!task\.id\)[\s\S]*activeTaskComposer/);
+  assert.match(source, /openTaskModal\(task\)[\s\S]*this\.activeTaskComposer = \{/);
   assert.match(source, /daily-flow-modal-card/);
   assert.match(source, /daily-flow-modal-checklist-toggle/);
-  assert.match(source, /renderComposerChecklist\(draft.subtasks/);
-  assert.match(source, /field.placeholder = "添加检查事项"/);
+  assert.match(source, /renderTaskMarkdownBody\(draft, checklistToggle/);
+  assert.match(source, /field\.placeholder = "换行即可添加检查事项"/);
   assert.match(source, /daily-flow-detail-menu/);
   assert.match(source, /添加子任务/);
   assert.match(source, /上传附件/);
   assert.match(source, /开始专注/);
   assert.match(source, /startFocusForTask\(task\.id\)/);
-  assert.match(source, /renderTaskMarkdownBody\(task\)/);
+  assert.match(source, /renderTaskMarkdownBody\(task, checklistToggle/);
   assert.match(source, /new EditorView\(/);
   assert.match(source, /EditorState\.create\(/);
   assert.match(source, /markdown\(\)/);
@@ -159,7 +159,6 @@ test("task detail views show image attachment previews instead of only file name
   assert.match(source, /readAttachmentFile\(file\)/);
   assert.match(source, /dataUrl/);
   assert.match(source, /renderAttachments\(task\.attachments,\s*\(attachment\) => this\.openImagePreview\(attachment\)\)/);
-  assert.match(source, /renderAttachments\(this\.task\.attachments/);
   assert.match(source, /isImageAttachment\(attachment\)/);
   assert.match(source, /createEl\("img", "daily-flow-attachment-image"/);
   assert.match(source, /openImagePreview\(attachment\)/);
@@ -199,9 +198,9 @@ test("task detail content matches TickTick-like side panel and calendar popover 
   assert.doesNotMatch(source, /getTaskKindToggleChanges\(task\)/);
   assert.doesNotMatch(source, /转换为待办|转换为笔记/);
   assert.match(source, /daily-flow-detail-content/);
-  assert.match(source, /renderTaskMarkdownBody\(task\)/);
-  assert.match(source, /getTaskMarkdownText\(task\)/);
-  assert.match(source, /`- \[\$\{subtask\.completed \? "x" : " "\}\] \$\{subtask\.title\}`/);
+  assert.match(source, /renderTaskMarkdownBody\(task, checklistToggle/);
+  assert.match(source, /createDailyFlowMarkdownEditor\(body, task.note,/);
+  assert.match(source, /renderComposerChecklist\(task.subtasks, subtasks => onChange\(\{ subtasks \}\)\)/);
   assert.doesNotMatch(source, /renderSubtasks\(task,\s*this\.detailSubtasksOpen\)/);
   assert.match(source, /if \(this\.detailDatePickerOpen\) \{\s*card\.appendChild\(this\.renderDetailDatePicker\(task\)\);\s*\}\s*const titleRow = createEl\("div", "daily-flow-detail-title-row"\)/s);
   assert.match(source, /card\.appendChild\(titleRow\);\s*const content = createEl\("div", "daily-flow-detail-content"\)/s);

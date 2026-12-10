@@ -155,6 +155,26 @@ test("updateTask can switch notes back to tasks without dropping content", () =>
   assert.equal(data.tasks[0].subtasks[0].title, "Existing subtask");
 });
 
+test("checklist mode survives reopening without rewriting task content", () => {
+  let data = createTask(createEmptyData(), {
+    title: "Review",
+    note: "Keep this description",
+    checklistMode: true,
+    subtasks: [{ id: "existing", title: "Review draft", completed: true }]
+  });
+  const { id, subtasks } = data.tasks[0];
+
+  assert.equal(normalizeData(data).tasks[0].checklistMode, true);
+  data = updateTask(data, id, { checklistMode: false });
+  data = updateTask(data, id, { note: "Updated description" });
+
+  const saved = normalizeData(data).tasks[0];
+  assert.equal(saved.checklistMode, false);
+  assert.equal(saved.note, "Updated description");
+  assert.deepEqual(saved.subtasks, subtasks);
+  assert.equal(normalizeData({ tasks: [{ title: "Older task", subtasks }] }).tasks[0].checklistMode, undefined);
+});
+
 test("createTask rejects an empty title", () => {
   assert.throws(() => createTask(createEmptyData(), { title: "   " }), /Task title is required/);
 });

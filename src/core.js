@@ -275,6 +275,7 @@ function normalizeTask(task) {
     kind: task.kind === "note" ? "note" : "task",
     subtasks: Array.isArray(task.subtasks) ? task.subtasks.map(normalizeSubtask).filter(Boolean) : [],
     attachments: Array.isArray(task.attachments) ? task.attachments.map(normalizeAttachment).filter(Boolean) : [],
+    ...(typeof task.checklistMode === "boolean" ? { checklistMode: task.checklistMode } : {}),
     ...(typeof task.listOrderAt === "string" ? { listOrderAt: task.listOrderAt } : {}),
     createdAt: typeof task.createdAt === "string" ? task.createdAt : now,
     updatedAt: typeof task.updatedAt === "string" ? task.updatedAt : now
@@ -405,6 +406,7 @@ function createTask(data, input) {
     title,
     dueDate: typeof input.dueDate === "string" ? input.dueDate : null,
     completed: false,
+    ...(typeof input.checklistMode === "boolean" ? { checklistMode: input.checklistMode } : {}),
     note: typeof input.note === "string" ? input.note : "",
     kind: input.kind === "note" ? "note" : "task",
     subtasks: Array.isArray(input.subtasks) ? input.subtasks.map(normalizeSubtask).filter(Boolean) : [],
@@ -434,6 +436,7 @@ function updateTask(data, taskId, changes) {
   }
   next.tasks[index] = {
     ...next.tasks[index],
+    ...(typeof changes.checklistMode === "boolean" ? { checklistMode: changes.checklistMode } : {}),
     title,
     dueDate: Object.hasOwn(changes, "dueDate") ? changes.dueDate || null : next.tasks[index].dueDate,
     note: Object.hasOwn(changes, "note") ? String(changes.note || "") : next.tasks[index].note,

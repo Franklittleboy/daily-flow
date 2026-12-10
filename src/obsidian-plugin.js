@@ -1,8 +1,8 @@
-const { getIcon, ItemView, Modal, Notice, Platform, Plugin, PluginSettingTab, Setting } = require("obsidian");
+const { getIcon, ItemView, Notice, Platform, Plugin, PluginSettingTab, Setting } = require("obsidian");
 const { history, historyKeymap, defaultKeymap, indentWithTab } = require("@codemirror/commands");
 const { markdown } = require("@codemirror/lang-markdown");
-const { EditorState, RangeSetBuilder, StateEffect, StateField } = require("@codemirror/state");
-const { Decoration, EditorView, ViewPlugin, WidgetType, keymap } = require("@codemirror/view");
+const { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } = require("@codemirror/state");
+const { Decoration, EditorView, ViewPlugin, WidgetType, keymap, placeholder } = require("@codemirror/view");
 const core = require("./core");
 const {
   FocusTimerController,
@@ -597,26 +597,7 @@ class DailyFlowView extends ItemView {
     }
     row.dataset.taskId = task.id;
     row.addEventListener("contextmenu", (event) => this.openTaskContextMenu(task, event));
-    let checkbox;
-    if (!task.completed && this.hasTaskChildContent(task)) {
-      checkbox = createEl("button", "daily-flow-check daily-flow-task-content-check");
-      checkbox.setAttribute("role", "checkbox");
-      checkbox.setAttribute("aria-checked", "false");
-      checkbox.setAttribute("aria-label", "完成任务");
-      checkbox.appendChild(createTickTickIcon("task-content"));
-      checkbox.addEventListener("click", async () => {
-        await this.plugin.setDailyData(core.completeTask(this.plugin.data, task.id, true));
-        this.render();
-      });
-    } else {
-      checkbox = createEl("input", "daily-flow-check");
-      checkbox.type = "checkbox";
-      checkbox.checked = task.completed;
-      checkbox.addEventListener("change", async () => {
-        await this.plugin.setDailyData(core.completeTask(this.plugin.data, task.id, checkbox.checked));
-        this.render();
-      });
-    }
+    const checkbox = this.renderTaskRowCheck(task);
 
     let body;
     if (task.id === this.activeTaskDetailId) {
@@ -654,6 +635,31 @@ class DailyFlowView extends ItemView {
     row.appendChild(date);
     row.appendChild(timer);
     return row;
+  }
+
+  renderTaskRowCheck(task) {
+    let checkbox;
+    if (!task.completed && this.hasTaskChildContent(task)) {
+      checkbox = createEl("button", "daily-flow-check daily-flow-task-content-check");
+      checkbox.setAttribute("role", "checkbox");
+      checkbox.setAttribute("aria-checked", "false");
+      checkbox.setAttribute("aria-label", "完成任务");
+      checkbox.appendChild(createTickTickIcon("task-content"));
+      checkbox.addEventListener("click", async () => {
+        await this.plugin.setDailyData(core.completeTask(this.plugin.data, task.id, true));
+        this.render();
+      });
+    } else {
+      checkbox = createEl("input", "daily-flow-check");
+      checkbox.type = "checkbox";
+      checkbox.checked = task.completed;
+      checkbox.addEventListener("change", async () => {
+        await this.plugin.setDailyData(core.completeTask(this.plugin.data, task.id, checkbox.checked));
+        this.render();
+      });
+    }
+
+    return checkbox;
   }
 
   renderInlineTaskTitle(task) {
@@ -1395,35 +1401,22 @@ class DailyFlowView extends ItemView {
     return row;
   }
 
-  async openTaskModal(task) {
-    if (!task.id) {
-      this.activeTaskComposer = {
-        anchor: task.anchor,
-        title: "",
-        dueDate: task.dueDate || core.formatLocalDate(new Date()),
-        note: "",
-        subtasks: [],
-        checklistOpen: false
-      };
-      this.activeTaskDetailId = null;
-      this.detailDatePickerOpen = false;
-      this.detailMenuOpen = false;
-      this.render();
+  openTaskModal(task) {
+    if (task.id) {
+      this.openTaskDetail(task, task.anchor);
       return;
     }
-    new TaskModal(this.app, task, async (result) => {
-      if (task.id) {
-        await this.plugin.setDailyData(core.updateTask(this.plugin.data, task.id, result));
-      } else {
-        await this.plugin.setDailyData(core.createTask(this.plugin.data, result));
-      }
-      this.render();
-    }, async () => {
-      if (task.id) {
-        await this.plugin.setDailyData(core.deleteTask(this.plugin.data, task.id));
-        this.render();
-      }
-    }).open();
+    this.activeTaskComposer = {
+      anchor: task.anchor,
+      title: "",
+      dueDate: task.dueDate || core.formatLocalDate(new Date()),
+      note: "",
+      subtasks: []
+    };
+    this.activeTaskDetailId = null;
+    this.detailDatePickerOpen = false;
+    this.detailMenuOpen = false;
+    this.render();
   }
 
   renderTaskComposer(main) {
@@ -1486,30 +1479,12 @@ class DailyFlowView extends ItemView {
       }
     });
 
-    const checklistToggle = createEl("button", "daily-flow-modal-checklist-toggle");
-    checklistToggle.appendChild(createTickTickIcon("task-content"));
-    checklistToggle.setAttribute("aria-label", "描述和检查事项");
-    checklistToggle.setAttribute("aria-expanded", String(draft.checklistOpen));
-    checklistToggle.type = "button";
-    checklistToggle.addEventListener("click", () => {
-      draft.checklistOpen = !draft.checklistOpen;
-      this.render();
-    });
-    titleRow.appendChild(title);
-    titleRow.appendChild(checklistToggle);
+    const checklistToggle = createTaskChecklistToggle();
+    titleRow.append(title, checklistToggle);
     body.appendChild(titleRow);
-
-    if (draft.checklistOpen) {
-      const note = createEl("textarea", "daily-flow-modal-note");
-      note.placeholder = "描述";
-      note.value = draft.note;
-      note.addEventListener("input", () => {
-        draft.note = note.value;
-      });
-      body.appendChild(note);
-
-      body.appendChild(renderComposerChecklist(draft.subtasks, items => { draft.subtasks = items; }));
-    }
+    body.appendChild(this.renderTaskMarkdownBody(draft, checklistToggle, (changes) => {
+      Object.assign(draft, changes);
+    }));
     card.appendChild(body);
 
     const footer = createEl("div", "daily-flow-modal-actions");
@@ -1553,7 +1528,8 @@ class DailyFlowView extends ItemView {
         title,
         dueDate: draft.dueDate || null,
         note: draft.note,
-        subtasks: draft.subtasks
+        subtasks: draft.subtasks,
+        checklistMode: draft.checklistMode
       }));
     } catch (error) {
       draft.saving = false;
@@ -1681,17 +1657,24 @@ class DailyFlowView extends ItemView {
       if (nextTitle && nextTitle !== title.defaultValue) {
         try {
           await this.plugin.setDailyData(core.updateTask(this.plugin.data, task.id, { title: nextTitle }));
-          this.render();
+          title.defaultValue = nextTitle;
+          const inline = this.containerEl.querySelector(".daily-flow-task-row.is-selected .daily-flow-task-title-input");
+          if (inline && this.activeTaskDetailId === task.id && inline !== inline.ownerDocument.activeElement) {
+            inline.value = nextTitle;
+          }
         } catch (error) {
           new Notice(error.message || "Could not save task.");
         }
       }
     });
-    titleRow.appendChild(title);
+    const checklistToggle = createTaskChecklistToggle();
+    titleRow.append(title, checklistToggle);
     card.appendChild(titleRow);
 
     const content = createEl("div", "daily-flow-detail-content");
-    content.appendChild(this.renderTaskMarkdownBody(task));
+    content.appendChild(this.renderTaskMarkdownBody(task, checklistToggle, (changes) => {
+      void this.saveTaskDetailContent(task.id, changes);
+    }));
 
     content.appendChild(renderAttachments(task.attachments, (attachment) => this.openImagePreview(attachment)));
     card.appendChild(content);
@@ -1724,30 +1707,62 @@ class DailyFlowView extends ItemView {
     }
   }
 
-  renderTaskMarkdownBody(task) {
-    const wrapper = createEl("div", "daily-flow-detail-md-wrapper");
-    const body = createEl("div", "daily-flow-detail-md-body");
-    wrapper.appendChild(body);
-
-    let currentMarkdown = this.getTaskMarkdownText(task);
-    const saveMarkdown = async () => {
-      const markdownText = currentMarkdown.trimEnd();
-      if (markdownText !== task.note) {
-        await this.plugin.setDailyData(core.updateTask(this.plugin.data, task.id, { note: markdownText }));
-        this.render();
+  async saveTaskDetailContent(taskId, changes) {
+    const task = this.plugin.data.tasks.find(item => item.id === taskId);
+    if (!task) return;
+    try {
+      await this.plugin.setDailyData(core.updateTask(this.plugin.data, taskId, changes));
+      const row = this.containerEl.querySelector(`.daily-flow-task-row[data-task-id="${CSS.escape(taskId)}"]`);
+      const check = row?.querySelector(".daily-flow-check");
+      const updatedTask = this.plugin.data.tasks.find(item => item.id === taskId);
+      if (check && updatedTask && !updatedTask.completed &&
+        check.classList.contains("daily-flow-task-content-check") !== this.hasTaskChildContent(updatedTask)) {
+        check.replaceWith(this.renderTaskRowCheck(updatedTask));
       }
-    };
+    } catch {
+      new Notice("待办内容未保存，请重试。");
+    }
+  }
 
-    this.activeMarkdownEditor = createDailyFlowMarkdownEditor(body, currentMarkdown, {
-      slashCommands: this.plugin.data.settings.slashCommands,
-      onChange: (markdownText) => {
-        currentMarkdown = markdownText;
-      },
+  renderTaskMarkdownBody(task, toggle, onChange) {
+    const wrapper = createEl("div", "daily-flow-detail-md-wrapper daily-flow-task-content-editor");
+    const body = createEl("div", "daily-flow-detail-md-body");
+    const checklist = renderComposerChecklist(task.subtasks, subtasks => onChange({ subtasks }));
+    wrapper.append(body, checklist);
+
+    const hint = new Compartment();
+    let checklistMode = task.checklistMode ?? task.subtasks.length > 0;
+    const modeHint = () => placeholder(checklistMode ? "描述" : "输入内容或使用 / 快速插入");
+    const editor = createDailyFlowMarkdownEditor(body, task.note, {
+      hint: hint.of(modeHint()),
+      onChange: (note) => onChange({ note }),
       onSlashTrigger: (view) => {
         this.renderCodeMirrorSlashMenu(wrapper, view, this.plugin.data.settings.slashCommands);
-      },
-      onBlur: saveMarkdown
+      }
     });
+    this.activeMarkdownEditor = editor;
+
+    const showMode = () => {
+      wrapper.classList.toggle("is-checklist", checklistMode);
+      checklist.hidden = !checklistMode;
+      toggle.setAttribute("aria-expanded", String(checklistMode));
+      const label = checklistMode ? "切换到正文" : "切换到检查事项";
+      toggle.setAttribute("aria-label", label);
+      toggle.title = label;
+    };
+    showMode();
+    toggle.addEventListener("click", () => {
+      checklistMode = !checklistMode;
+      showMode();
+      editor.dispatch({ effects: hint.reconfigure(modeHint()) });
+      onChange({ checklistMode });
+      if (checklistMode) {
+        checklist.querySelector('input[type="text"]').focus();
+      } else {
+        editor.focus();
+      }
+    });
+
     return wrapper;
   }
 
@@ -1788,15 +1803,6 @@ class DailyFlowView extends ItemView {
 
   clearSlashCommandMenu(wrapper) {
     wrapper?.querySelector(".daily-flow-slash-menu")?.remove();
-  }
-
-  getTaskMarkdownText(task) {
-    if (task.note.trim()) {
-      return task.note;
-    }
-    return task.subtasks
-      .map((subtask) => `- [${subtask.completed ? "x" : " "}] ${subtask.title}`)
-      .join("\n");
   }
 
   renderDetailMenu(task) {
@@ -2392,7 +2398,13 @@ function renderComposerChecklist(items, onChange) {
   const list = createEl("div", "daily-flow-modal-subtasks");
   const rows = items.map(item => ({ ...item }));
   if (!rows.length) rows.push({ title: "", completed: false });
-  const update = () => onChange(rows.filter(item => item.title.trim()).map(item => ({ ...item })));
+  const update = () => {
+    const subtasks = rows.filter(item => item.title.trim()).map(item => {
+      item.id ||= crypto.randomUUID();
+      return { ...item };
+    });
+    onChange(subtasks);
+  };
   function addRow(item, before = null) {
     const row = createEl("div", "daily-flow-composer-check-row");
     const check = createEl("input");
@@ -2403,9 +2415,13 @@ function renderComposerChecklist(items, onChange) {
     const field = createEl("input");
     field.type = "text";
     field.value = item.title;
-    field.placeholder = "添加检查事项";
+    field.placeholder = "换行即可添加检查事项";
     field.setAttribute("aria-label", "检查事项");
-    field.addEventListener("input", () => { item.title = field.value; update(); });
+    const saveField = () => { item.title = field.value; update(); };
+    field.addEventListener("input", event => {
+      if (!event.isComposing) saveField();
+    });
+    field.addEventListener("compositionend", saveField);
     function insertLines(lines) {
       const start = field.selectionStart;
       const tail = field.value.slice(field.selectionEnd);
@@ -2426,7 +2442,8 @@ function renderComposerChecklist(items, onChange) {
       last.setSelectionRange(caret, caret);
     }
     field.addEventListener("keydown", event => {
-      if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === "Enter") {
         event.preventDefault();
         insertLines(["", ""]);
       } else if (event.key === "Backspace" && !field.value && row.previousElementSibling) {
@@ -2452,105 +2469,11 @@ function renderComposerChecklist(items, onChange) {
   return list;
 }
 
-class TaskModal extends Modal {
-  constructor(app, task, onSave, onDelete) {
-    super(app);
-    this.task = { ...task };
-    this.onSave = onSave;
-    this.onDelete = onDelete;
-    this.checklistOpen = Array.isArray(this.task.subtasks) && this.task.subtasks.length > 0;
-  }
-
-  onOpen() {
-    this.contentEl.empty();
-    this.contentEl.addClass("daily-flow-modal");
-
-    const card = createEl("section", "daily-flow-modal-card");
-    const header = createEl("div", "daily-flow-modal-header");
-    const date = createEl("input", "daily-flow-modal-date-input");
-    date.type = "date";
-    date.value = this.task.dueDate || core.formatLocalDate(new Date());
-    const dateButton = createEl("button", "daily-flow-modal-date", `▦ ${formatChineseDate(date.value)}`);
-    dateButton.type = "button";
-    dateButton.addEventListener("click", () => {
-      if (typeof date.showPicker === "function") {
-        date.showPicker();
-      } else {
-        date.focus();
-      }
-    });
-    date.addEventListener("change", () => {
-      dateButton.textContent = `▦ ${formatChineseDate(date.value)}`;
-    });
-    header.appendChild(dateButton);
-    header.appendChild(date);
-    header.appendChild(createEl("span", "daily-flow-modal-flag", "⚐"));
-    card.appendChild(header);
-
-    const body = createEl("div", "daily-flow-modal-body");
-    const titleRow = createEl("div", "daily-flow-modal-title-row");
-    const title = createEl("input", "daily-flow-modal-title");
-    title.type = "text";
-    title.placeholder = "准备做什么？";
-    title.value = this.task.title || "";
-    const checklistToggle = createEl("button", "daily-flow-modal-checklist-toggle");
-    checklistToggle.appendChild(createTickTickIcon("task-content"));
-    checklistToggle.setAttribute("aria-label", "描述和检查事项");
-    checklistToggle.setAttribute("aria-expanded", String(this.checklistOpen));
-    checklistToggle.type = "button";
-    checklistToggle.addEventListener("click", () => {
-      this.task.title = title.value;
-      this.task.dueDate = date.value || null;
-      this.task.note = note.value;
-      this.checklistOpen = !this.checklistOpen;
-      this.onOpen();
-    });
-    titleRow.appendChild(title);
-    titleRow.appendChild(checklistToggle);
-    body.appendChild(titleRow);
-
-    const note = createEl("textarea", "daily-flow-modal-note");
-    note.placeholder = "描述";
-    note.value = this.task.note || "";
-    body.appendChild(note);
-
-    if (this.checklistOpen) {
-      body.appendChild(renderComposerChecklist(this.task.subtasks || [], items => { this.task.subtasks = items; }));
-    }
-    body.appendChild(renderAttachments(this.task.attachments || []));
-    card.appendChild(body);
-
-    const actions = createEl("div", "daily-flow-modal-actions");
-    actions.appendChild(createEl("span", "daily-flow-modal-list", "▣ 收集箱"));
-    const save = createEl("button", "daily-flow-primary-button", "保存");
-    save.addEventListener("click", async () => {
-      try {
-        await this.onSave({
-          title: title.value,
-          dueDate: date.value || null,
-          note: note.value,
-          subtasks: this.task.subtasks || []
-        });
-        this.close();
-      } catch (error) {
-        new Notice(error.message || "Could not save task.");
-      }
-    });
-    actions.appendChild(save);
-
-    if (this.task.id) {
-      const remove = createEl("button", "daily-flow-danger-button", "删除");
-      remove.addEventListener("click", async () => {
-        await this.onDelete();
-        this.close();
-      });
-      actions.appendChild(remove);
-    }
-
-    card.appendChild(actions);
-    this.contentEl.appendChild(card);
-    title.focus();
-  }
+function createTaskChecklistToggle() {
+  const toggle = createEl("button", "daily-flow-modal-checklist-toggle");
+  toggle.type = "button";
+  toggle.appendChild(createTickTickIcon("task-content"));
+  return toggle;
 }
 
 const TICKTICK_ICONS = {
@@ -2683,6 +2606,9 @@ function createDailyFlowMarkdownEditor(parent, markdownText, options) {
       extensions: [
         history(),
         markdown(),
+        options.hint,
+        EditorView.lineWrapping,
+        EditorView.contentAttributes.of({ "aria-label": "待办正文" }),
         keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
         dailyFlowListFolding(),
         dailyFlowMarkdownPreview(),
@@ -2697,7 +2623,6 @@ function createDailyFlowMarkdownEditor(parent, markdownText, options) {
         EditorView.domEventHandlers({
           blur() {
             options.onSlashTrigger(null);
-            options.onBlur();
           }
         })
       ]

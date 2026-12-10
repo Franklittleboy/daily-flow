@@ -21,7 +21,7 @@ test("task columns keep navigation, headers, title, and footer outside scrolling
   assert.match(source, /list\.appendChild\(listScroll\)/);
   assert.match(
     source,
-    /content\.appendChild\(this\.renderTaskMarkdownBody\(task\)\)/
+    /content\.appendChild\(this\.renderTaskMarkdownBody\(task, checklistToggle/
   );
   assert.match(source, /card\.appendChild\(titleRow\);\s*const content = createEl\("div", "daily-flow-detail-content"\)/s);
   assert.match(styles, /\.daily-flow-task-sidebar\s*{[^}]*overflow:\s*hidden/s);
