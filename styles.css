@@ -745,6 +745,7 @@
   outline: none;
 }
 
+.daily-flow-new-task-row .daily-flow-task-title-input,
 .daily-flow-task-row.is-selected .daily-flow-task-title-input {
   appearance: none !important;
   border: 0 !important;
