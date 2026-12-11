@@ -1069,7 +1069,7 @@ class DailyFlowView extends ItemView {
     const title = Platform.isMobile && titleDate.getFullYear() === new Date().getFullYear()
       ? titleDate.toLocaleDateString("zh-CN", { month: "long" })
       : `${titleDate.getFullYear()}年${titleDate.getMonth() + 1}月`;
-    main.appendChild(this.renderHeader(title, () => this.openTaskModal({ dueDate: core.formatLocalDate(this.anchorDate) })));
+    main.appendChild(this.renderHeader(title, () => this.openTaskModal({ dueDate: this.mobileAgendaDate || core.formatLocalDate(this.anchorDate) })));
 
     if (this.calendarMode === "month") {
       this.renderMonth(main);
@@ -1094,9 +1094,18 @@ class DailyFlowView extends ItemView {
       ? { cells: core.getMonthGrid(this.anchorDate.getFullYear(), this.anchorDate.getMonth(), this.plugin.data.settings.weekStartsOn) }
       : this.getSlidingMonthCells(this.anchorDate);
 
-    for (const cell of cells) {
+    const selectedIndex = this.mobileAgendaDate ? cells.findIndex(cell => cell.date === this.mobileAgendaDate) : -1;
+    const weekStart = selectedIndex - selectedIndex % 7;
+    const visibleCells = selectedIndex < 0 ? cells : cells.slice(weekStart, weekStart + 14);
+    if (selectedIndex >= 0) {
+      grid.addClass("has-day-agenda");
+      if (visibleCells.length > 7) grid.addClass("has-following-week");
+      this.bindAgendaSwipe(viewport);
+    }
+    for (const cell of visibleCells) {
       const day = createEl("section", "daily-flow-day-cell");
       day.dataset.date = cell.date;
+      if (cell.date === this.mobileAgendaDate) day.addClass("is-selected-day");
       if (!cell.inMonth) {
         day.addClass("is-muted");
       }
@@ -1107,9 +1116,17 @@ class DailyFlowView extends ItemView {
       const dayTop = createEl("div", "daily-flow-day-top");
       const dateLine = createEl("div", "daily-flow-date-line");
       const dayNumber = createEl("button", "daily-flow-day-number", String(Number(cell.date.slice(8, 10))));
+      const selectDay = () => {
+        if (Platform.isMobile) {
+          this.openMobileAgenda(cell.date);
+        } else {
+          this.openTaskModal({ dueDate: cell.date, anchor: day.getBoundingClientRect() });
+        }
+      };
+      dayNumber.setAttribute("aria-label", cell.date);
       dayNumber.addEventListener("click", (event) => {
         event.stopPropagation();
-        this.openTaskModal({ dueDate: cell.date, anchor: day.getBoundingClientRect() });
+        selectDay();
       });
       const lunar = core.formatLunarDay(cell.date);
       dateLine.appendChild(dayNumber);
@@ -1166,14 +1183,16 @@ class DailyFlowView extends ItemView {
         taskList.appendChild(more);
       }
       day.appendChild(taskList);
-      day.addEventListener("click", () => this.openTaskModal({ dueDate: cell.date, anchor: day.getBoundingClientRect() }));
+      day.addEventListener("click", selectDay);
       grid.appendChild(day);
+      if (selectedIndex >= 0 && cell === visibleCells[6]) grid.appendChild(this.renderMobileAgenda());
     }
     viewport.appendChild(grid);
     shell.appendChild(viewport);
     main.appendChild(shell);
 
     if (Platform.isMobile) {
+      if (selectedIndex >= 0) return;
       const weeks = cells.length / 7;
       this.monthResizeObserver = new ResizeObserver(() => {
         if (!viewport.isConnected) return;
@@ -1189,6 +1208,65 @@ class DailyFlowView extends ItemView {
     } else {
       requestAnimationFrame(() => this.setupMonthViewport(viewport, initialWeekIndex));
     }
+  }
+
+  openMobileAgenda(date) {
+    this.mobileAgendaDate = date;
+    this.closeMonthDayList();
+    this.render();
+  }
+
+  bindAgendaSwipe(viewport) {
+    let start;
+    viewport.addEventListener("touchstart", event => {
+      const list = event.target.closest(".daily-flow-agenda-list");
+      start = event.touches.length === 1 && !(list?.scrollTop > 1) ? event.touches[0] : null;
+    }, { passive: true });
+    viewport.addEventListener("touchmove", event => {
+      if (event.touches.length !== 1) start = null;
+    }, { passive: true });
+    viewport.addEventListener("touchcancel", () => { start = null; });
+    viewport.addEventListener("touchend", event => {
+      if (!start) return;
+      const end = event.changedTouches[0];
+      const down = end.clientY - start.clientY;
+      const across = Math.abs(end.clientX - start.clientX);
+      start = null;
+      if (down >= 60 && down > across * 1.5) this.openMobileAgenda(null);
+    }, { passive: true });
+  }
+
+  renderMobileAgenda() {
+    const date = this.mobileAgendaDate;
+    const card = createEl("section", "daily-flow-day-agenda");
+    card.setAttribute("aria-label", this.formatCalendarLongDate(date));
+    const collapse = createButton("", "收起日程，返回月视图", false);
+    collapse.addClass("daily-flow-agenda-handle");
+    collapse.appendChild(getIcon("chevron-down"));
+    collapse.addEventListener("click", () => this.openMobileAgenda(null));
+    card.appendChild(collapse);
+    const list = createEl("div", "daily-flow-agenda-list");
+    const sessions = this.plugin.data.focusSessions.filter(session => core.formatLocalDate(new Date(session.startedAt)) === date);
+    for (const session of sessions.sort((a, b) => b.startedAt.localeCompare(a.startedAt))) {
+      list.appendChild(this.renderFocusRecord(session));
+    }
+    for (const task of this.tasksForDate(date)) {
+      const row = createEl("div", "daily-flow-agenda-task");
+      const check = this.renderTaskRowCheck(task);
+      check.setAttribute("aria-label", `${task.completed ? "标为未完成" : "完成"}：${task.title}`);
+      const title = createEl("button", "daily-flow-agenda-title", task.title);
+      if (task.completed) title.addClass("is-completed");
+      title.addEventListener("click", () => this.openTaskDetail(task));
+      row.append(check, title);
+      list.appendChild(row);
+    }
+    if (!list.childElementCount) {
+      const empty = createEl("div", "daily-flow-agenda-empty");
+      empty.append(getIcon("calendar-days"), createEl("span", "", "这一天没有待办或专注记录"));
+      list.appendChild(empty);
+    }
+    card.appendChild(list);
+    return card;
   }
 
   renderWeek(main) {
@@ -2190,6 +2268,7 @@ class DailyFlowView extends ItemView {
   }
 
   moveCalendar(direction) {
+    this.mobileAgendaDate = null;
     const next = new Date(this.anchorDate);
     if (Platform.isMobile && this.calendarMode === "month") {
       next.setDate(1);
@@ -2205,6 +2284,7 @@ class DailyFlowView extends ItemView {
   }
 
   resetCalendarViewport(mode = this.calendarMode) {
+    this.mobileAgendaDate = null;
     this.clearCalendarSnapTimer("month");
     this.clearCalendarSnapTimer("week");
     this.closeMonthDayList();
@@ -2321,6 +2401,7 @@ class DailyFlowView extends ItemView {
   }
 
   openMonthDayList(date) {
+    if (Platform.isMobile) return this.openMobileAgenda(date);
     this.activeMonthDayListDate = date;
     this.activeTaskDetailId = null;
     this.render();

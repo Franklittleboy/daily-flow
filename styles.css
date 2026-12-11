@@ -2672,6 +2672,53 @@
 .daily-flow-mobile :is(.daily-flow-month-weekdays, .daily-flow-month-viewport, .daily-flow-weekday, .daily-flow-day-cell) { border: 0; }
 .daily-flow-mobile .daily-flow-month-viewport { overflow-x: hidden; }
 .daily-flow-mobile .daily-flow-day-cell { padding: 3px 1px; }
+.daily-flow-mobile .daily-flow-month-grid.has-day-agenda {
+  height: 100%;
+  grid-template-rows: clamp(78px, 19%, 142px) minmax(0, 1fr);
+}
+.daily-flow-mobile .daily-flow-month-grid.has-following-week {
+  grid-template-rows: clamp(78px, 19%, 142px) minmax(0, 1fr) 40px;
+}
+.has-day-agenda .daily-flow-day-cell { overflow: hidden; }
+.daily-flow-mobile .is-selected-day { border-radius: 6px; background: var(--daily-flow-accent-soft); }
+.daily-flow-mobile .is-selected-day .daily-flow-day-number { color: white; background: var(--daily-flow-accent); }
+.daily-flow-day-agenda {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin: 6px 10px;
+  border-radius: 14px;
+  background: var(--background-primary);
+}
+.daily-flow-day-agenda .daily-flow-agenda-handle {
+  flex: 0 0 34px;
+  width: 56px;
+  align-self: center;
+  background: transparent;
+}
+.daily-flow-agenda-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 14px 64px;
+}
+.daily-flow-agenda-task { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.daily-flow-agenda-title {
+  flex: 1;
+  height: auto;
+  min-height: 44px;
+  padding: 6px 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.daily-flow-agenda-title.is-completed { color: var(--text-muted); text-decoration: line-through; }
+.daily-flow-agenda-empty { height: 100%; display: grid; align-content: center; justify-items: center; gap: 12px; color: var(--text-muted); }
+.daily-flow-agenda-empty svg { width: 40px; height: 40px; }
 .daily-flow-mobile .daily-flow-day-add { display: none; }
 .daily-flow-mobile .daily-flow-main.is-calendar .daily-flow-date-line {
   flex-direction: column;
