@@ -1,4 +1,4 @@
-const { getIcon, ItemView, Notice, Platform, Plugin, PluginSettingTab, Setting } = require("obsidian");
+const { getIcon, ItemView, Menu, Notice, Platform, Plugin, PluginSettingTab, Setting } = require("obsidian");
 const { history, historyKeymap, defaultKeymap, indentWithTab } = require("@codemirror/commands");
 const { markdown } = require("@codemirror/lang-markdown");
 const { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } = require("@codemirror/state");
@@ -173,7 +173,7 @@ class DailyFlowView extends ItemView {
     super(leaf);
     this.plugin = plugin;
     this.section = "tasks";
-    this.taskFilter = "inbox";
+    this.taskFilter = Platform.isMobile ? "next7" : "inbox";
     this.taskSidebarOpen = false;
     this.calendarMode = "month";
     this.anchorDate = new Date();
@@ -218,12 +218,14 @@ class DailyFlowView extends ItemView {
   }
 
   async onClose() {
+    this.monthResizeObserver?.disconnect();
     this.closeFloatingPopup?.();
     this.destroyActiveMarkdownEditor();
   }
 
   render() {
     this.closeFloatingPopup?.();
+    this.monthResizeObserver?.disconnect();
     this.rememberTaskListScrollPosition();
     this.destroyActiveMarkdownEditor();
     const root = this.containerEl.children[1];
@@ -231,6 +233,7 @@ class DailyFlowView extends ItemView {
     root.addClass("daily-flow-root");
 
     const shell = createEl("div", "daily-flow-shell");
+    if (Platform.isMobile) shell.addClass("daily-flow-mobile");
     root.appendChild(shell);
 
     shell.appendChild(this.renderMiddle());
@@ -284,6 +287,10 @@ class DailyFlowView extends ItemView {
           this.closeMonthDayList();
         }
         this.section = section;
+        if (Platform.isMobile) {
+          this.taskSidebarOpen = false;
+          this.mobileFocusHistory = false;
+        }
         this.activeTaskDetailId = null;
         this.contextMenuTaskId = null;
         this.render();
@@ -305,6 +312,15 @@ class DailyFlowView extends ItemView {
     board.style.setProperty("--daily-flow-task-nav-width", `${this.getTaskNavPaneWidth()}px`);
     board.style.setProperty("--daily-flow-task-list-width", `${this.getTaskListPaneWidth()}px`);
     if (!this.taskSidebarOpen) board.addClass("is-sidebar-collapsed");
+    if (Platform.isMobile) {
+      const dismiss = createButton("", "收起清单", false);
+      dismiss.addClass("daily-flow-sidebar-backdrop");
+      dismiss.addEventListener("click", () => {
+        this.taskSidebarOpen = false;
+        this.render();
+      });
+      board.appendChild(dismiss);
+    }
     board.appendChild(this.renderTaskSidebar());
     const navResizer = createEl("div", "daily-flow-task-nav-resizer");
     this.bindTaskNavResizer(board, navResizer);
@@ -362,11 +378,23 @@ class DailyFlowView extends ItemView {
       this.renderTaskGroup(listScroll, "overdue", "已过期", groups.overdue);
       this.renderTaskGroup(listScroll, "today", "今天", groups.today);
     } else {
-      this.renderTaskGroup(listScroll, "next7", label, core.getNextDaysTasks(this.plugin.data.tasks, 7));
+      if (Platform.isMobile) {
+        const groups = core.groupInboxTasks(this.plugin.data.tasks);
+        this.renderTaskGroup(listScroll, "overdue", "已过期", groups.overdue);
+        this.renderTaskGroup(listScroll, "today", "今天", groups.today);
+        const today = core.formatLocalDate(new Date());
+        const upcoming = core.getNextDaysTasks(this.plugin.data.tasks, 7).filter(task => task.dueDate > today);
+        this.renderTaskGroup(listScroll, "next7", label, upcoming);
+      } else {
+        this.renderTaskGroup(listScroll, "next7", label, core.getNextDaysTasks(this.plugin.data.tasks, 7));
+      }
     }
 
     if (this.plugin.data.settings.showCompletedTasks) {
       this.renderTaskGroup(listScroll, "completed", "已完成", this.plugin.data.tasks.filter((task) => task.completed));
+    }
+    if (Platform.isMobile && !listScroll.childElementCount) {
+      listScroll.appendChild(createEl("p", "daily-flow-empty", "暂无任务"));
     }
     list.appendChild(listScroll);
     board.appendChild(list);
@@ -389,7 +417,8 @@ class DailyFlowView extends ItemView {
   renderTaskSidebar() {
     const sidebar = createEl("aside", "daily-flow-task-sidebar");
     const todayCount = core.getTodayTasks(this.plugin.data.tasks).length;
-    const weekCount = core.getNextDaysTasks(this.plugin.data.tasks, 7).length;
+    const weekCount = core.getNextDaysTasks(this.plugin.data.tasks, 7).length
+      + (Platform.isMobile ? core.groupInboxTasks(this.plugin.data.tasks).overdue.length : 0);
     const inboxCount = this.plugin.data.tasks.filter((task) => !task.completed).length;
     const items = [
       ["today", "calendar-day", "今天", todayCount],
@@ -406,6 +435,7 @@ class DailyFlowView extends ItemView {
       item.appendChild(createEl("span", "daily-flow-task-sidebar-count", String(count)));
       item.addEventListener("click", () => {
         this.taskFilter = filter;
+        if (Platform.isMobile) this.taskSidebarOpen = false;
         this.activeTaskDetailId = null;
         this.contextMenuTaskId = null;
         this.render();
@@ -513,12 +543,30 @@ class DailyFlowView extends ItemView {
     }));
   }
 
+  mobileMenuButton(icon, label, items) {
+    const button = createButton("", label, false);
+    button.appendChild(getIcon(icon));
+    button.addEventListener("click", () => {
+      const menu = new Menu();
+      for (const [title, action] of items) menu.addItem(item => item.setTitle(title).onClick(action));
+      const rect = button.getBoundingClientRect();
+      menu.showAtPosition({ x: rect.left, y: rect.bottom });
+    });
+    return button;
+  }
+
   renderHeader(title, onAdd) {
     const header = createEl("header", "daily-flow-header");
+    if (Platform.isMobile && this.section === "calendar") {
+      header.appendChild(this.mobileMenuButton("calendar-days", "日历视图", [
+        ["月视图", () => this.switchCalendarMode("month")],
+        ["周视图", () => this.switchCalendarMode("week")]
+      ]));
+    }
     if (this.section === "tasks") {
       const toggle = createEl("button", "daily-flow-icon-button daily-flow-sidebar-toggle");
       const sync = () => {
-        toggle.replaceChildren(getIcon(this.taskSidebarOpen ? "panel-left-close" : "panel-left-open"));
+        toggle.replaceChildren(getIcon(Platform.isMobile ? "menu" : this.taskSidebarOpen ? "panel-left-close" : "panel-left-open"));
         toggle.title = this.taskSidebarOpen ? "折叠清单栏" : "展开清单栏";
         toggle.setAttribute("aria-label", toggle.title);
         toggle.setAttribute("aria-expanded", String(this.taskSidebarOpen));
@@ -537,6 +585,22 @@ class DailyFlowView extends ItemView {
     const add = createButton("+", "添加任务", false);
     add.addEventListener("click", onAdd);
     actions.appendChild(add);
+    if (Platform.isMobile) {
+      add.addClass("daily-flow-mobile-add");
+      const items = this.section === "calendar" ? [
+        ["上一个" + (this.calendarMode === "month" ? "月" : "星期"), () => this.moveCalendar(-1)],
+        ["今天", () => { this.resetCalendarViewport(); this.render(); }],
+        ["下一个" + (this.calendarMode === "month" ? "月" : "星期"), () => this.moveCalendar(1)]
+      ] : [[this.plugin.data.settings.showCompletedTasks ? "隐藏已完成任务" : "显示已完成任务", async () => {
+        await this.plugin.setDailyData(core.updateSettings(this.plugin.data, {
+          showCompletedTasks: !this.plugin.data.settings.showCompletedTasks
+        }));
+        this.render();
+      }]];
+      actions.appendChild(this.mobileMenuButton("ellipsis", "更多操作", items));
+      header.appendChild(actions);
+      return header;
+    }
 
     if (this.section === "calendar") {
       const mode = createEl("select", "daily-flow-select");
@@ -546,14 +610,7 @@ class DailyFlowView extends ItemView {
         option.selected = this.calendarMode === value;
         mode.appendChild(option);
       }
-      mode.addEventListener("change", () => {
-        this.clearCalendarSnapTimer("week");
-        this.clearCalendarSnapTimer("month");
-        this.calendarMode = mode.value;
-        this.calendarSessionFresh = true;
-        this.closeMonthDayList();
-        this.render();
-      });
+      mode.addEventListener("change", () => this.switchCalendarMode(mode.value));
 
       const previous = createButton("‹", "上一个", false);
       previous.addEventListener("click", () => this.moveCalendar(-1));
@@ -573,6 +630,15 @@ class DailyFlowView extends ItemView {
 
     header.appendChild(actions);
     return header;
+  }
+
+  switchCalendarMode(mode) {
+    this.clearCalendarSnapTimer("week");
+    this.clearCalendarSnapTimer("month");
+    this.calendarMode = mode;
+    this.calendarSessionFresh = true;
+    this.closeMonthDayList();
+    this.render();
   }
 
   renderTaskGroup(container, key, title, tasks) {
@@ -639,6 +705,12 @@ class DailyFlowView extends ItemView {
 
     const overdueDays = this.taskOverdueDays(task);
     const date = createEl("button", "daily-flow-task-date", this.taskDateLabel(task));
+    if (Platform.isMobile && task.dueDate) {
+      const due = core.parseLocalDate(task.dueDate);
+      if (due) date.textContent = due.toLocaleDateString("zh-CN", {
+        month: "long", day: "numeric", ...(due.getFullYear() !== new Date().getFullYear() ? { year: "numeric" } : {})
+      });
+    }
     if (overdueDays) {
       date.addClass("is-overdue");
     } else if (core.isToday(task.dueDate)) {
@@ -652,7 +724,8 @@ class DailyFlowView extends ItemView {
     row.appendChild(checkbox);
     row.appendChild(body);
     row.appendChild(date);
-    row.appendChild(timer);
+    if (Platform.isMobile) row.appendChild(createEl("span", "daily-flow-mobile-list-name", "收集箱"));
+    else row.appendChild(timer);
     return row;
   }
 
@@ -990,10 +1063,12 @@ class DailyFlowView extends ItemView {
       this.resetCalendarViewport(this.calendarMode);
       this.calendarSessionFresh = false;
     }
-    const titleDate = this.calendarMode === "month"
+    const titleDate = !Platform.isMobile && this.calendarMode === "month"
       ? core.addDays(this.anchorDate, 14)
       : this.anchorDate;
-    const title = `${titleDate.getFullYear()}年${titleDate.getMonth() + 1}月`;
+    const title = Platform.isMobile && titleDate.getFullYear() === new Date().getFullYear()
+      ? titleDate.toLocaleDateString("zh-CN", { month: "long" })
+      : `${titleDate.getFullYear()}年${titleDate.getMonth() + 1}月`;
     main.appendChild(this.renderHeader(title, () => this.openTaskModal({ dueDate: core.formatLocalDate(this.anchorDate) })));
 
     if (this.calendarMode === "month") {
@@ -1015,7 +1090,9 @@ class DailyFlowView extends ItemView {
 
     const viewport = createEl("div", "daily-flow-month-viewport");
     const grid = createEl("div", "daily-flow-month-grid");
-    const { cells, initialWeekIndex } = this.getSlidingMonthCells(this.anchorDate);
+    const { cells, initialWeekIndex } = Platform.isMobile
+      ? { cells: core.getMonthGrid(this.anchorDate.getFullYear(), this.anchorDate.getMonth(), this.plugin.data.settings.weekStartsOn) }
+      : this.getSlidingMonthCells(this.anchorDate);
 
     for (const cell of cells) {
       const day = createEl("section", "daily-flow-day-cell");
@@ -1096,7 +1173,22 @@ class DailyFlowView extends ItemView {
     shell.appendChild(viewport);
     main.appendChild(shell);
 
-    requestAnimationFrame(() => this.setupMonthViewport(viewport, initialWeekIndex));
+    if (Platform.isMobile) {
+      const weeks = cells.length / 7;
+      this.monthResizeObserver = new ResizeObserver(() => {
+        if (!viewport.isConnected) return;
+        const rowHeight = Math.max(82, Math.floor(viewport.clientHeight / weeks));
+        grid.style.setProperty("--daily-flow-month-row-height", `${rowHeight}px`);
+        const visible = Math.max(1, Math.floor((rowHeight - 42) / 17));
+        if (visible !== this.monthVisibleTaskCount) {
+          this.monthVisibleTaskCount = visible;
+          this.render();
+        }
+      });
+      this.monthResizeObserver.observe(viewport);
+    } else {
+      requestAnimationFrame(() => this.setupMonthViewport(viewport, initialWeekIndex));
+    }
   }
 
   renderWeek(main) {
@@ -1304,6 +1396,7 @@ class DailyFlowView extends ItemView {
     history.appendChild(this.renderStatCards(todays.length, todays.reduce((sum, session) => sum + session.actualMinutes, 0), this.plugin.data.focusSessions.length, totalMinutes));
     history.appendChild(this.renderFocusHistory());
 
+    if (Platform.isMobile && this.mobileFocusHistory) layout.addClass("is-history-open");
     layout.appendChild(timerPane);
     layout.appendChild(history);
     main.appendChild(layout);
@@ -1329,6 +1422,23 @@ class DailyFlowView extends ItemView {
       tabs.appendChild(tab);
     }
     header.appendChild(tabs);
+    if (Platform.isMobile) {
+      const history = createButton("", this.mobileFocusHistory ? "返回计时" : "专注记录", false);
+      history.appendChild(getIcon(this.mobileFocusHistory ? "arrow-left" : "history"));
+      history.addEventListener("click", () => {
+        this.mobileFocusHistory = !this.mobileFocusHistory;
+        this.render();
+      });
+      header.prepend(history);
+      header.appendChild(this.mobileMenuButton("ellipsis", "专注操作", [
+        ["添加任务", () => this.openTaskModal({ dueDate: core.formatLocalDate(new Date()) })],
+        ["专注设置", () => {
+          this.app.setting.open();
+          this.app.setting.openTabById(this.plugin.manifest.id);
+        }]
+      ]));
+      return header;
+    }
 
     const actions = createEl("div", "daily-flow-focus-header-actions");
     const add = createEl("button", "daily-flow-focus-tool", "+");
@@ -1494,6 +1604,11 @@ class DailyFlowView extends ItemView {
 
     const footer = createEl("div", "daily-flow-modal-actions");
     footer.appendChild(createEl("span", "daily-flow-modal-list", "▣ 收集箱"));
+    if (Platform.isMobile) {
+      const save = createEl("button", "daily-flow-primary-button", "保存");
+      save.addEventListener("click", () => this.saveTaskComposer(true));
+      footer.appendChild(save);
+    }
     card.appendChild(footer);
     layer.appendChild(card);
     main.appendChild(layer);
@@ -1502,7 +1617,7 @@ class DailyFlowView extends ItemView {
   }
 
   positionTaskPopover(layer, card, anchor) {
-    if (!anchor) return;
+    if (!anchor || Platform.isMobile) return;
     card.classList.add("is-anchored");
     const frame = layer.getBoundingClientRect();
     const right = anchor.right - frame.left + 8;
@@ -1552,7 +1667,7 @@ class DailyFlowView extends ItemView {
     }
     this.closeMonthDayList();
     this.activeTaskDetailId = task.id;
-    if (this.section === "tasks") {
+    if (!Platform.isMobile && this.section === "tasks") {
       this.pendingInlineTaskTitleFocusId = task.id;
     }
     this.render();
@@ -2076,7 +2191,10 @@ class DailyFlowView extends ItemView {
 
   moveCalendar(direction) {
     const next = new Date(this.anchorDate);
-    if (this.calendarMode === "month") {
+    if (Platform.isMobile && this.calendarMode === "month") {
+      next.setDate(1);
+      next.setMonth(next.getMonth() + direction);
+    } else if (this.calendarMode === "month") {
       next.setDate(next.getDate() + direction * 35);
     } else {
       next.setDate(next.getDate() + direction * 7);
@@ -2091,7 +2209,7 @@ class DailyFlowView extends ItemView {
     this.clearCalendarSnapTimer("week");
     this.closeMonthDayList();
     if (mode === "month") {
-      this.anchorDate = core.startOfWeek(core.addDays(new Date(), -14), this.plugin.data.settings.weekStartsOn);
+      this.anchorDate = Platform.isMobile ? new Date() : core.startOfWeek(core.addDays(new Date(), -14), this.plugin.data.settings.weekStartsOn);
     } else {
       this.anchorDate = core.startOfWeek(new Date(), this.plugin.data.settings.weekStartsOn);
     }

@@ -32201,7 +32201,7 @@ var require_mac_focus_menu = __commonJS({
 });
 
 // src/obsidian-plugin.js
-var { getIcon, ItemView, Notice, Platform, Plugin, PluginSettingTab, Setting } = require("obsidian");
+var { getIcon, ItemView, Menu, Notice, Platform, Plugin, PluginSettingTab, Setting } = require("obsidian");
 var { history, historyKeymap, defaultKeymap, indentWithTab } = require_dist8();
 var { markdown } = require_dist18();
 var { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } = require_dist2();
@@ -32363,7 +32363,7 @@ var DailyFlowView = class extends ItemView {
     super(leaf);
     this.plugin = plugin;
     this.section = "tasks";
-    this.taskFilter = "inbox";
+    this.taskFilter = Platform.isMobile ? "next7" : "inbox";
     this.taskSidebarOpen = false;
     this.calendarMode = "month";
     this.anchorDate = /* @__PURE__ */ new Date();
@@ -32403,17 +32403,20 @@ var DailyFlowView = class extends ItemView {
     this.render();
   }
   async onClose() {
+    this.monthResizeObserver?.disconnect();
     this.closeFloatingPopup?.();
     this.destroyActiveMarkdownEditor();
   }
   render() {
     this.closeFloatingPopup?.();
+    this.monthResizeObserver?.disconnect();
     this.rememberTaskListScrollPosition();
     this.destroyActiveMarkdownEditor();
     const root = this.containerEl.children[1];
     root.empty();
     root.addClass("daily-flow-root");
     const shell = createEl("div", "daily-flow-shell");
+    if (Platform.isMobile) shell.addClass("daily-flow-mobile");
     root.appendChild(shell);
     shell.appendChild(this.renderMiddle());
     const main = createEl("main", "daily-flow-main");
@@ -32460,6 +32463,10 @@ var DailyFlowView = class extends ItemView {
           this.closeMonthDayList();
         }
         this.section = section;
+        if (Platform.isMobile) {
+          this.taskSidebarOpen = false;
+          this.mobileFocusHistory = false;
+        }
         this.activeTaskDetailId = null;
         this.contextMenuTaskId = null;
         this.render();
@@ -32474,6 +32481,15 @@ var DailyFlowView = class extends ItemView {
     board.style.setProperty("--daily-flow-task-nav-width", `${this.getTaskNavPaneWidth()}px`);
     board.style.setProperty("--daily-flow-task-list-width", `${this.getTaskListPaneWidth()}px`);
     if (!this.taskSidebarOpen) board.addClass("is-sidebar-collapsed");
+    if (Platform.isMobile) {
+      const dismiss = createButton("", "\u6536\u8D77\u6E05\u5355", false);
+      dismiss.addClass("daily-flow-sidebar-backdrop");
+      dismiss.addEventListener("click", () => {
+        this.taskSidebarOpen = false;
+        this.render();
+      });
+      board.appendChild(dismiss);
+    }
     board.appendChild(this.renderTaskSidebar());
     const navResizer = createEl("div", "daily-flow-task-nav-resizer");
     this.bindTaskNavResizer(board, navResizer);
@@ -32530,10 +32546,22 @@ var DailyFlowView = class extends ItemView {
       this.renderTaskGroup(listScroll, "overdue", "\u5DF2\u8FC7\u671F", groups.overdue);
       this.renderTaskGroup(listScroll, "today", "\u4ECA\u5929", groups.today);
     } else {
-      this.renderTaskGroup(listScroll, "next7", label, core.getNextDaysTasks(this.plugin.data.tasks, 7));
+      if (Platform.isMobile) {
+        const groups = core.groupInboxTasks(this.plugin.data.tasks);
+        this.renderTaskGroup(listScroll, "overdue", "\u5DF2\u8FC7\u671F", groups.overdue);
+        this.renderTaskGroup(listScroll, "today", "\u4ECA\u5929", groups.today);
+        const today = core.formatLocalDate(/* @__PURE__ */ new Date());
+        const upcoming = core.getNextDaysTasks(this.plugin.data.tasks, 7).filter((task) => task.dueDate > today);
+        this.renderTaskGroup(listScroll, "next7", label, upcoming);
+      } else {
+        this.renderTaskGroup(listScroll, "next7", label, core.getNextDaysTasks(this.plugin.data.tasks, 7));
+      }
     }
     if (this.plugin.data.settings.showCompletedTasks) {
       this.renderTaskGroup(listScroll, "completed", "\u5DF2\u5B8C\u6210", this.plugin.data.tasks.filter((task) => task.completed));
+    }
+    if (Platform.isMobile && !listScroll.childElementCount) {
+      listScroll.appendChild(createEl("p", "daily-flow-empty", "\u6682\u65E0\u4EFB\u52A1"));
     }
     list.appendChild(listScroll);
     board.appendChild(list);
@@ -32554,7 +32582,7 @@ var DailyFlowView = class extends ItemView {
   renderTaskSidebar() {
     const sidebar = createEl("aside", "daily-flow-task-sidebar");
     const todayCount = core.getTodayTasks(this.plugin.data.tasks).length;
-    const weekCount = core.getNextDaysTasks(this.plugin.data.tasks, 7).length;
+    const weekCount = core.getNextDaysTasks(this.plugin.data.tasks, 7).length + (Platform.isMobile ? core.groupInboxTasks(this.plugin.data.tasks).overdue.length : 0);
     const inboxCount = this.plugin.data.tasks.filter((task) => !task.completed).length;
     const items = [
       ["today", "calendar-day", "\u4ECA\u5929", todayCount],
@@ -32571,6 +32599,7 @@ var DailyFlowView = class extends ItemView {
       item.appendChild(createEl("span", "daily-flow-task-sidebar-count", String(count)));
       item.addEventListener("click", () => {
         this.taskFilter = filter;
+        if (Platform.isMobile) this.taskSidebarOpen = false;
         this.activeTaskDetailId = null;
         this.contextMenuTaskId = null;
         this.render();
@@ -32666,12 +32695,29 @@ var DailyFlowView = class extends ItemView {
       taskNavPaneWidth: clampTaskNavPaneWidth(width)
     }));
   }
+  mobileMenuButton(icon, label, items) {
+    const button = createButton("", label, false);
+    button.appendChild(getIcon(icon));
+    button.addEventListener("click", () => {
+      const menu = new Menu();
+      for (const [title, action] of items) menu.addItem((item) => item.setTitle(title).onClick(action));
+      const rect = button.getBoundingClientRect();
+      menu.showAtPosition({ x: rect.left, y: rect.bottom });
+    });
+    return button;
+  }
   renderHeader(title, onAdd) {
     const header = createEl("header", "daily-flow-header");
+    if (Platform.isMobile && this.section === "calendar") {
+      header.appendChild(this.mobileMenuButton("calendar-days", "\u65E5\u5386\u89C6\u56FE", [
+        ["\u6708\u89C6\u56FE", () => this.switchCalendarMode("month")],
+        ["\u5468\u89C6\u56FE", () => this.switchCalendarMode("week")]
+      ]));
+    }
     if (this.section === "tasks") {
       const toggle = createEl("button", "daily-flow-icon-button daily-flow-sidebar-toggle");
       const sync = () => {
-        toggle.replaceChildren(getIcon(this.taskSidebarOpen ? "panel-left-close" : "panel-left-open"));
+        toggle.replaceChildren(getIcon(Platform.isMobile ? "menu" : this.taskSidebarOpen ? "panel-left-close" : "panel-left-open"));
         toggle.title = this.taskSidebarOpen ? "\u6298\u53E0\u6E05\u5355\u680F" : "\u5C55\u5F00\u6E05\u5355\u680F";
         toggle.setAttribute("aria-label", toggle.title);
         toggle.setAttribute("aria-expanded", String(this.taskSidebarOpen));
@@ -32689,6 +32735,25 @@ var DailyFlowView = class extends ItemView {
     const add = createButton("+", "\u6DFB\u52A0\u4EFB\u52A1", false);
     add.addEventListener("click", onAdd);
     actions.appendChild(add);
+    if (Platform.isMobile) {
+      add.addClass("daily-flow-mobile-add");
+      const items = this.section === "calendar" ? [
+        ["\u4E0A\u4E00\u4E2A" + (this.calendarMode === "month" ? "\u6708" : "\u661F\u671F"), () => this.moveCalendar(-1)],
+        ["\u4ECA\u5929", () => {
+          this.resetCalendarViewport();
+          this.render();
+        }],
+        ["\u4E0B\u4E00\u4E2A" + (this.calendarMode === "month" ? "\u6708" : "\u661F\u671F"), () => this.moveCalendar(1)]
+      ] : [[this.plugin.data.settings.showCompletedTasks ? "\u9690\u85CF\u5DF2\u5B8C\u6210\u4EFB\u52A1" : "\u663E\u793A\u5DF2\u5B8C\u6210\u4EFB\u52A1", async () => {
+        await this.plugin.setDailyData(core.updateSettings(this.plugin.data, {
+          showCompletedTasks: !this.plugin.data.settings.showCompletedTasks
+        }));
+        this.render();
+      }]];
+      actions.appendChild(this.mobileMenuButton("ellipsis", "\u66F4\u591A\u64CD\u4F5C", items));
+      header.appendChild(actions);
+      return header;
+    }
     if (this.section === "calendar") {
       const mode = createEl("select", "daily-flow-select");
       for (const value of ["month", "week"]) {
@@ -32697,14 +32762,7 @@ var DailyFlowView = class extends ItemView {
         option.selected = this.calendarMode === value;
         mode.appendChild(option);
       }
-      mode.addEventListener("change", () => {
-        this.clearCalendarSnapTimer("week");
-        this.clearCalendarSnapTimer("month");
-        this.calendarMode = mode.value;
-        this.calendarSessionFresh = true;
-        this.closeMonthDayList();
-        this.render();
-      });
+      mode.addEventListener("change", () => this.switchCalendarMode(mode.value));
       const previous = createButton("\u2039", "\u4E0A\u4E00\u4E2A", false);
       previous.addEventListener("click", () => this.moveCalendar(-1));
       const today = createEl("button", "daily-flow-text-button", "\u4ECA\u5929");
@@ -32721,6 +32779,14 @@ var DailyFlowView = class extends ItemView {
     }
     header.appendChild(actions);
     return header;
+  }
+  switchCalendarMode(mode) {
+    this.clearCalendarSnapTimer("week");
+    this.clearCalendarSnapTimer("month");
+    this.calendarMode = mode;
+    this.calendarSessionFresh = true;
+    this.closeMonthDayList();
+    this.render();
   }
   renderTaskGroup(container, key, title, tasks) {
     if (tasks.length === 0 && title !== "\u6536\u96C6\u7BB1") {
@@ -32779,6 +32845,14 @@ var DailyFlowView = class extends ItemView {
     }
     const overdueDays = this.taskOverdueDays(task);
     const date = createEl("button", "daily-flow-task-date", this.taskDateLabel(task));
+    if (Platform.isMobile && task.dueDate) {
+      const due = core.parseLocalDate(task.dueDate);
+      if (due) date.textContent = due.toLocaleDateString("zh-CN", {
+        month: "long",
+        day: "numeric",
+        ...due.getFullYear() !== (/* @__PURE__ */ new Date()).getFullYear() ? { year: "numeric" } : {}
+      });
+    }
     if (overdueDays) {
       date.addClass("is-overdue");
     } else if (core.isToday(task.dueDate)) {
@@ -32790,7 +32864,8 @@ var DailyFlowView = class extends ItemView {
     row.appendChild(checkbox);
     row.appendChild(body);
     row.appendChild(date);
-    row.appendChild(timer);
+    if (Platform.isMobile) row.appendChild(createEl("span", "daily-flow-mobile-list-name", "\u6536\u96C6\u7BB1"));
+    else row.appendChild(timer);
     return row;
   }
   renderTaskRowCheck(task) {
@@ -33103,8 +33178,8 @@ var DailyFlowView = class extends ItemView {
       this.resetCalendarViewport(this.calendarMode);
       this.calendarSessionFresh = false;
     }
-    const titleDate = this.calendarMode === "month" ? core.addDays(this.anchorDate, 14) : this.anchorDate;
-    const title = `${titleDate.getFullYear()}\u5E74${titleDate.getMonth() + 1}\u6708`;
+    const titleDate = !Platform.isMobile && this.calendarMode === "month" ? core.addDays(this.anchorDate, 14) : this.anchorDate;
+    const title = Platform.isMobile && titleDate.getFullYear() === (/* @__PURE__ */ new Date()).getFullYear() ? titleDate.toLocaleDateString("zh-CN", { month: "long" }) : `${titleDate.getFullYear()}\u5E74${titleDate.getMonth() + 1}\u6708`;
     main.appendChild(this.renderHeader(title, () => this.openTaskModal({ dueDate: core.formatLocalDate(this.anchorDate) })));
     if (this.calendarMode === "month") {
       this.renderMonth(main);
@@ -33123,7 +33198,7 @@ var DailyFlowView = class extends ItemView {
     shell.appendChild(weekdays);
     const viewport = createEl("div", "daily-flow-month-viewport");
     const grid = createEl("div", "daily-flow-month-grid");
-    const { cells, initialWeekIndex } = this.getSlidingMonthCells(this.anchorDate);
+    const { cells, initialWeekIndex } = Platform.isMobile ? { cells: core.getMonthGrid(this.anchorDate.getFullYear(), this.anchorDate.getMonth(), this.plugin.data.settings.weekStartsOn) } : this.getSlidingMonthCells(this.anchorDate);
     for (const cell of cells) {
       const day = createEl("section", "daily-flow-day-cell");
       day.dataset.date = cell.date;
@@ -33200,7 +33275,22 @@ var DailyFlowView = class extends ItemView {
     viewport.appendChild(grid);
     shell.appendChild(viewport);
     main.appendChild(shell);
-    requestAnimationFrame(() => this.setupMonthViewport(viewport, initialWeekIndex));
+    if (Platform.isMobile) {
+      const weeks = cells.length / 7;
+      this.monthResizeObserver = new ResizeObserver(() => {
+        if (!viewport.isConnected) return;
+        const rowHeight = Math.max(82, Math.floor(viewport.clientHeight / weeks));
+        grid.style.setProperty("--daily-flow-month-row-height", `${rowHeight}px`);
+        const visible = Math.max(1, Math.floor((rowHeight - 42) / 17));
+        if (visible !== this.monthVisibleTaskCount) {
+          this.monthVisibleTaskCount = visible;
+          this.render();
+        }
+      });
+      this.monthResizeObserver.observe(viewport);
+    } else {
+      requestAnimationFrame(() => this.setupMonthViewport(viewport, initialWeekIndex));
+    }
   }
   renderWeek(main) {
     const viewport = createEl("div", "daily-flow-week-viewport");
@@ -33385,6 +33475,7 @@ var DailyFlowView = class extends ItemView {
     const totalMinutes = this.plugin.data.focusSessions.reduce((sum, session) => sum + session.actualMinutes, 0);
     history2.appendChild(this.renderStatCards(todays.length, todays.reduce((sum, session) => sum + session.actualMinutes, 0), this.plugin.data.focusSessions.length, totalMinutes));
     history2.appendChild(this.renderFocusHistory());
+    if (Platform.isMobile && this.mobileFocusHistory) layout.addClass("is-history-open");
     layout.appendChild(timerPane);
     layout.appendChild(history2);
     main.appendChild(layout);
@@ -33408,6 +33499,23 @@ var DailyFlowView = class extends ItemView {
       tabs.appendChild(tab);
     }
     header.appendChild(tabs);
+    if (Platform.isMobile) {
+      const history2 = createButton("", this.mobileFocusHistory ? "\u8FD4\u56DE\u8BA1\u65F6" : "\u4E13\u6CE8\u8BB0\u5F55", false);
+      history2.appendChild(getIcon(this.mobileFocusHistory ? "arrow-left" : "history"));
+      history2.addEventListener("click", () => {
+        this.mobileFocusHistory = !this.mobileFocusHistory;
+        this.render();
+      });
+      header.prepend(history2);
+      header.appendChild(this.mobileMenuButton("ellipsis", "\u4E13\u6CE8\u64CD\u4F5C", [
+        ["\u6DFB\u52A0\u4EFB\u52A1", () => this.openTaskModal({ dueDate: core.formatLocalDate(/* @__PURE__ */ new Date()) })],
+        ["\u4E13\u6CE8\u8BBE\u7F6E", () => {
+          this.app.setting.open();
+          this.app.setting.openTabById(this.plugin.manifest.id);
+        }]
+      ]));
+      return header;
+    }
     const actions = createEl("div", "daily-flow-focus-header-actions");
     const add = createEl("button", "daily-flow-focus-tool", "+");
     add.addEventListener("click", () => this.openTaskModal({ dueDate: core.formatLocalDate(/* @__PURE__ */ new Date()) }));
@@ -33557,6 +33665,11 @@ var DailyFlowView = class extends ItemView {
     card.appendChild(body);
     const footer = createEl("div", "daily-flow-modal-actions");
     footer.appendChild(createEl("span", "daily-flow-modal-list", "\u25A3 \u6536\u96C6\u7BB1"));
+    if (Platform.isMobile) {
+      const save = createEl("button", "daily-flow-primary-button", "\u4FDD\u5B58");
+      save.addEventListener("click", () => this.saveTaskComposer(true));
+      footer.appendChild(save);
+    }
     card.appendChild(footer);
     layer.appendChild(card);
     main.appendChild(layer);
@@ -33564,7 +33677,7 @@ var DailyFlowView = class extends ItemView {
     title.focus();
   }
   positionTaskPopover(layer, card, anchor) {
-    if (!anchor) return;
+    if (!anchor || Platform.isMobile) return;
     card.classList.add("is-anchored");
     const frame = layer.getBoundingClientRect();
     const right = anchor.right - frame.left + 8;
@@ -33612,7 +33725,7 @@ var DailyFlowView = class extends ItemView {
     }
     this.closeMonthDayList();
     this.activeTaskDetailId = task.id;
-    if (this.section === "tasks") {
+    if (!Platform.isMobile && this.section === "tasks") {
       this.pendingInlineTaskTitleFocusId = task.id;
     }
     this.render();
@@ -34101,7 +34214,10 @@ var DailyFlowView = class extends ItemView {
   }
   moveCalendar(direction) {
     const next = new Date(this.anchorDate);
-    if (this.calendarMode === "month") {
+    if (Platform.isMobile && this.calendarMode === "month") {
+      next.setDate(1);
+      next.setMonth(next.getMonth() + direction);
+    } else if (this.calendarMode === "month") {
       next.setDate(next.getDate() + direction * 35);
     } else {
       next.setDate(next.getDate() + direction * 7);
@@ -34115,7 +34231,7 @@ var DailyFlowView = class extends ItemView {
     this.clearCalendarSnapTimer("week");
     this.closeMonthDayList();
     if (mode === "month") {
-      this.anchorDate = core.startOfWeek(core.addDays(/* @__PURE__ */ new Date(), -14), this.plugin.data.settings.weekStartsOn);
+      this.anchorDate = Platform.isMobile ? /* @__PURE__ */ new Date() : core.startOfWeek(core.addDays(/* @__PURE__ */ new Date(), -14), this.plugin.data.settings.weekStartsOn);
     } else {
       this.anchorDate = core.startOfWeek(/* @__PURE__ */ new Date(), this.plugin.data.settings.weekStartsOn);
     }

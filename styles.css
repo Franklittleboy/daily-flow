@@ -2536,3 +2536,193 @@
 @container (max-width: 720px) {
   .daily-flow-task-board.is-sidebar-collapsed { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Phone pages share the floating navigation and keep the system safe area clear. */
+.daily-flow-root:has(.daily-flow-mobile) { padding: 0; }
+.daily-flow-mobile {
+  --mobile-page: color-mix(in srgb, var(--background-primary) 94%, #6685a1);
+  --mobile-edge: max(12px, env(safe-area-inset-left), env(safe-area-inset-right));
+  position: relative;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  background: var(--mobile-page);
+  padding: 0 0 env(safe-area-inset-bottom);
+}
+.daily-flow-mobile .daily-flow-main { grid-area: 1 / 1; }
+.daily-flow-mobile .daily-flow-middle {
+  grid-area: 2 / 1;
+  flex-direction: row;
+  justify-content: space-around;
+  gap: 0;
+  margin: 6px var(--mobile-edge) 8px;
+  padding: 4px;
+  border: 1px solid var(--daily-flow-line-strong);
+  border-radius: 32px;
+  background: var(--background-primary);
+}
+.daily-flow-mobile .daily-flow-nav-item {
+  width: 29%;
+  height: 44px;
+  border-radius: 24px;
+  color: var(--text-normal);
+}
+.daily-flow-mobile .daily-flow-nav-item.is-active {
+  color: var(--daily-flow-accent);
+  background: var(--daily-flow-soft);
+}
+.daily-flow-mobile:has(.daily-flow-composer-layer, .daily-flow-detail-card, .daily-flow-image-preview-layer) .daily-flow-middle {
+  display: none;
+}
+.daily-flow-mobile .daily-flow-header,
+.daily-flow-mobile .daily-flow-focus-header,
+.daily-flow-mobile .daily-flow-main.is-calendar > .daily-flow-header {
+  min-height: 60px;
+  margin: 0;
+  padding: 8px var(--mobile-edge);
+}
+.daily-flow-mobile .daily-flow-header .daily-flow-icon-button,
+.daily-flow-mobile .daily-flow-focus-header .daily-flow-icon-button {
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border: 1px solid var(--daily-flow-line);
+  border-radius: 50%;
+  background: var(--background-primary);
+  color: var(--text-normal);
+}
+.daily-flow-mobile .daily-flow-header .daily-flow-mobile-add {
+  position: absolute;
+  z-index: 1;
+  right: var(--mobile-edge);
+  bottom: 8px;
+  width: 56px;
+  height: 56px;
+  border: 0;
+  background: var(--daily-flow-accent);
+  color: white;
+  font: 300 36px/1 var(--font-interface);
+}
+.daily-flow-mobile .daily-flow-task-board { display: block; }
+.daily-flow-mobile .daily-flow-task-list-pane { height: 100%; }
+.daily-flow-mobile .daily-flow-task-sidebar {
+  position: absolute;
+  z-index: 4;
+  inset: 0 auto 0 0;
+  width: min(80%, 300px);
+  overflow: auto;
+  background: var(--background-primary);
+}
+.daily-flow-mobile .daily-flow-sidebar-backdrop {
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: rgb(0 0 0 / 24%);
+}
+.daily-flow-mobile .is-sidebar-collapsed .daily-flow-sidebar-backdrop,
+.daily-flow-mobile .daily-flow-task-nav-resizer,
+.daily-flow-mobile .daily-flow-task-resizer,
+.daily-flow-mobile .daily-flow-quick-add { display: none; }
+.daily-flow-mobile .daily-flow-task-list-scroll { padding: 0 var(--mobile-edge) 72px; }
+.daily-flow-mobile .daily-flow-task-group {
+  margin: 0 0 12px;
+  padding: 4px 14px;
+  border-radius: 14px;
+  background: var(--background-primary);
+}
+.daily-flow-mobile .daily-flow-task-group-toggle { min-height: 40px; }
+.daily-flow-mobile .daily-flow-task-group-title { flex: 1; font-size: 16px; }
+.daily-flow-mobile .daily-flow-task-group-toggle .daily-flow-ticktick-icon { order: 1; }
+.daily-flow-mobile .daily-flow-task-row {
+  grid-template: auto auto / 22px minmax(0, 1fr) auto;
+  align-content: center;
+  row-gap: 2px;
+  min-height: 64px;
+  padding: 8px 0;
+  border: 0;
+}
+.daily-flow-mobile .daily-flow-task-body { grid-column: 2 / -1; padding: 0; min-width: 0; height: auto; }
+.daily-flow-mobile .daily-flow-task-row .daily-flow-task-title { font-size: 16px; }
+.daily-flow-mobile .daily-flow-task-row .daily-flow-task-date {
+  grid-area: 2 / 2;
+  justify-self: start;
+  height: auto;
+  padding: 0;
+}
+.daily-flow-mobile-list-name { grid-area: 2 / 3; font-size: 12px; color: var(--text-faint); }
+.daily-flow-mobile .daily-flow-detail-card.is-panel { position: absolute; inset: 0; z-index: 2; }
+.daily-flow-mobile .daily-flow-detail-back { display: grid; }
+.daily-flow-mobile .daily-flow-detail-layer {
+  align-items: flex-end;
+  justify-content: center;
+  padding: 10px;
+  background: rgb(0 0 0 / 18%);
+}
+.daily-flow-mobile .daily-flow-detail-layer > section {
+  width: 100%;
+  min-height: 0;
+  max-height: 94%;
+  border-radius: 16px;
+}
+.daily-flow-mobile .daily-flow-detail-card.is-popover { height: min(560px, 90%); }
+
+.daily-flow-mobile .daily-flow-month-weekdays,
+.daily-flow-mobile .daily-flow-month-grid { min-width: 0; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.daily-flow-mobile :is(.daily-flow-month-weekdays, .daily-flow-month-viewport, .daily-flow-weekday, .daily-flow-day-cell) { border: 0; }
+.daily-flow-mobile .daily-flow-month-viewport { overflow-x: hidden; }
+.daily-flow-mobile .daily-flow-day-cell { padding: 3px 1px; }
+.daily-flow-mobile .daily-flow-day-add { display: none; }
+.daily-flow-mobile .daily-flow-main.is-calendar .daily-flow-date-line {
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 0;
+  height: 34px;
+}
+.daily-flow-mobile .daily-flow-day-number { font-size: 13px; height: 18px; min-height: 0; }
+.daily-flow-mobile .daily-flow-lunar { font-size: 10px; }
+.daily-flow-mobile .is-today .daily-flow-date-line {
+  flex: 0 0 34px;
+  margin: auto;
+  border-radius: 50%;
+  background: var(--daily-flow-accent);
+}
+.daily-flow-mobile .is-today .daily-flow-lunar,
+.daily-flow-mobile .is-today .daily-flow-day-number { color: white; }
+.daily-flow-mobile .is-today .daily-flow-day-number { height: 18px; background: transparent; }
+.daily-flow-mobile .daily-flow-calendar-task,
+.daily-flow-mobile .daily-flow-more-button {
+  display: block;
+  min-width: 0;
+  height: 15px;
+  padding: 0 2px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 15px;
+}
+.daily-flow-mobile .daily-flow-focus-layout { display: flex; flex-direction: column; height: 100%; }
+.daily-flow-mobile .daily-flow-focus-timer {
+  flex: 1 0 auto;
+  grid-template-rows: auto 1fr auto 1fr;
+  min-height: min(100%, 380px);
+  padding: 0;
+}
+.daily-flow-mobile .daily-flow-focus-header { flex-wrap: nowrap; }
+.daily-flow-mobile .daily-flow-focus-header h2,
+.daily-flow-mobile .daily-flow-focus-overview { display: none; }
+.daily-flow-mobile .daily-flow-focus-tabs {
+  gap: 0;
+  padding: 3px;
+  background: var(--background-primary);
+  border: 1px solid var(--daily-flow-line);
+  border-radius: 24px;
+}
+.daily-flow-mobile .daily-flow-focus-tab { min-height: 30px; font-size: 14px; }
+.daily-flow-mobile .daily-flow-focus-tab.is-active { background: var(--daily-flow-soft); color: var(--text-normal); }
+.daily-flow-mobile .daily-flow-focus-ring { width: min(75%, 37vh, 360px); }
+.daily-flow-mobile .daily-flow-focus-ring::before { background: var(--mobile-page); }
+.daily-flow-mobile .daily-flow-focus-time { font-size: clamp(36px, 12vw, 56px); }
+.daily-flow-mobile .is-history-open .daily-flow-focus-timer { display: block; flex: none; min-height: 0; }
+.daily-flow-mobile .is-history-open .daily-flow-focus-timer > :not(header) { display: none; }
+.daily-flow-mobile .is-history-open .daily-flow-focus-overview { display: block; }
