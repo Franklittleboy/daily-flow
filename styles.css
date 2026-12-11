@@ -1958,6 +1958,23 @@
   padding: 12px;
 }
 
+.daily-flow-date-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  margin: -4px 0 8px;
+}
+
+.daily-flow-date-shortcut {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 44px;
+  padding: 0;
+  color: var(--text-muted);
+}
+.daily-flow-date-shortcut svg { width: 21px; height: 21px; }
+.daily-flow-date-shortcut span { position: absolute; top: 50%; font: 600 8px/1 sans-serif; }
+
 .daily-flow-date-picker-header {
   display: flex;
   align-items: center;
