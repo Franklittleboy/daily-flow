@@ -188,9 +188,6 @@ class DailyFlowView extends ItemView {
     this.weekAllDayHeight = null;
     this.activeTaskDetailId = null;
     this.activeTaskComposer = null;
-    this.detailDatePickerOpen = false;
-    this.detailMenuOpen = false;
-    this.detailPickerAnchorDate = new Date();
     this.activeImagePreview = null;
     this.imagePreviewScale = 1;
     this.imagePreviewOffset = { x: 0, y: 0 };
@@ -221,10 +218,12 @@ class DailyFlowView extends ItemView {
   }
 
   async onClose() {
+    this.closeFloatingPopup?.();
     this.destroyActiveMarkdownEditor();
   }
 
   render() {
+    this.closeFloatingPopup?.();
     this.rememberTaskListScrollPosition();
     this.destroyActiveMarkdownEditor();
     const root = this.containerEl.children[1];
@@ -238,10 +237,6 @@ class DailyFlowView extends ItemView {
 
     const main = createEl("main", "daily-flow-main");
     main.addClass(`is-${this.section}`);
-    main.addEventListener("click", (event) => {
-      const target = event.target instanceof Element ? event.target : null;
-      this.dismissTaskMenusForTarget(target);
-    });
     shell.appendChild(main);
 
     if (this.section === "calendar") {
@@ -252,7 +247,7 @@ class DailyFlowView extends ItemView {
       this.renderTasks(main);
     }
     this.renderTaskComposer(main);
-    this.renderTaskContextMenu(main);
+    this.renderTaskContextMenu();
     this.renderImagePreview(main);
   }
 
@@ -652,13 +647,7 @@ class DailyFlowView extends ItemView {
     date.addEventListener("click", () => this.openTaskDetail(task));
 
     const timer = createButton("◎", "专注此任务", false);
-    timer.addEventListener("click", () => {
-      this.section = "focus";
-      if (!this.plugin.focusTimer.snapshot().activeFocus) {
-        this.focusTaskId = task.id;
-      }
-      this.render();
-    });
+    timer.addEventListener("click", () => this.startFocusForTask(task.id));
 
     row.appendChild(checkbox);
     row.appendChild(body);
@@ -806,14 +795,14 @@ class DailyFlowView extends ItemView {
   openTaskContextMenu(task, event) {
     event.preventDefault();
     event.stopPropagation();
+    this.closeFloatingPopup?.();
     this.contextMenuTaskId = task.id;
     this.contextMenuPosition = { x: event.clientX, y: event.clientY };
     this.activeTaskDetailId = task.id;
-    this.detailMenuOpen = false;
     this.render();
   }
 
-  renderTaskContextMenu(container) {
+  renderTaskContextMenu() {
     if (!this.contextMenuTaskId || !this.contextMenuPosition) {
       return;
     }
@@ -824,8 +813,6 @@ class DailyFlowView extends ItemView {
     }
 
     const menu = createEl("div", "daily-flow-task-context-menu");
-    menu.style.left = `${this.contextMenuPosition.x}px`;
-    menu.style.top = `${this.contextMenuPosition.y}px`;
     menu.addEventListener("click", (event) => event.stopPropagation());
     const closeMenu = () => {
       this.contextMenuTaskId = null;
@@ -839,7 +826,10 @@ class DailyFlowView extends ItemView {
       ["sun", "设为今天", () => this.setTaskDueDate(task, core.formatLocalDate(new Date()))],
       ["sunrise", "设为明天", () => this.setTaskDueDate(task, core.formatLocalDate(core.addDays(new Date(), 1)))],
       ["calendar-plus", "设为七天后", () => this.setTaskDueDate(task, core.formatLocalDate(core.addDays(new Date(), 7)))],
-      ["calendar-days", "自定义日期", () => this.openCustomDateInput(task, menu)],
+      ["calendar-days", "自定义日期", event => {
+        const anchor = event.currentTarget.getBoundingClientRect();
+        this.renderDetailDatePicker(anchor, task.dueDate, value => this.setTaskDueDate(task, value));
+      }],
       ["calendar-x", "清除日期", () => this.setTaskDueDate(task, null)]
     ];
     for (const [icon, label, action] of dateActions) {
@@ -895,55 +885,63 @@ class DailyFlowView extends ItemView {
       }
     });
 
-    container.appendChild(menu);
-    this.positionTaskContextMenu(menu);
-  }
-
-  dismissTaskMenusForTarget(target) {
-    if (!target) {
-      return false;
-    }
-    let dismissed = false;
-    if (this.contextMenuTaskId && !target.closest(".daily-flow-task-context-menu")) {
+    const { x, y } = this.contextMenuPosition;
+    this.showFloatingPopup(menu, { left: x, right: x, top: y, bottom: y }, false, () => {
       this.contextMenuTaskId = null;
       this.contextMenuPosition = null;
-      this.containerEl.querySelector(".daily-flow-task-context-menu")?.remove();
-      dismissed = true;
-    }
-    if (
-      this.detailMenuOpen &&
-      !target.closest(".daily-flow-detail-menu") &&
-      !target.closest(".daily-flow-detail-more")
-    ) {
-      this.detailMenuOpen = false;
-      this.containerEl.querySelector(".daily-flow-detail-menu")?.remove();
-      dismissed = true;
-    }
-    return dismissed;
+    });
   }
 
-  positionTaskContextMenu(menu) {
-    if (!this.contextMenuPosition) {
-      return;
-    }
-    const margin = 12;
-    const rect = menu.getBoundingClientRect();
-    const viewportWidth = window.innerWidth || document.documentElement.clientWidth;
-    const viewportHeight = window.innerHeight || document.documentElement.clientHeight;
-    let left = this.contextMenuPosition.x;
-    let top = this.contextMenuPosition.y;
-
-    if (left + rect.width + margin > viewportWidth) {
-      left = viewportWidth - rect.width - margin;
-    }
-    if (top + rect.height + margin > viewportHeight) {
-      top = this.contextMenuPosition.y - rect.height;
-    }
-
-    left = Math.max(margin, Math.min(left, viewportWidth - rect.width - margin));
-    top = Math.max(margin, Math.min(top, viewportHeight - rect.height - margin));
-    menu.style.left = `${Math.round(left)}px`;
-    menu.style.top = `${Math.round(top)}px`;
+  showFloatingPopup(panel, anchor, alignEnd = false, onClose) {
+    const toggleOff = this.popupAnchor === anchor;
+    this.closeFloatingPopup?.();
+    if (toggleOff) return;
+    const main = this.containerEl.querySelector(".daily-flow-main");
+    const doc = main.ownerDocument;
+    main.appendChild(panel);
+    panel.classList.add("daily-flow-floating-popup");
+    const place = () => {
+      const frame = main.getBoundingClientRect();
+      const rect = typeof anchor === "function" ? anchor() : anchor.getBoundingClientRect?.() || anchor;
+      if (!rect) return;
+      const gap = 6;
+      const x = (alignEnd ? rect.right - panel.offsetWidth : rect.left) - frame.left;
+      const below = rect.bottom - frame.top + gap;
+      const above = rect.top - frame.top - gap - panel.offsetHeight;
+      const y = below + panel.offsetHeight <= main.clientHeight - gap ? below : above;
+      const clamp = (value, max) => Math.max(gap, Math.min(value, max - gap));
+      panel.style.left = `${main.scrollLeft + clamp(x, main.clientWidth - panel.offsetWidth)}px`;
+      panel.style.top = `${main.scrollTop + clamp(y, main.clientHeight - panel.offsetHeight)}px`;
+    };
+    const outside = event => {
+      if (!panel.contains(event.target) && !anchor.contains?.(event.target)) close();
+    };
+    const escape = event => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      anchor.focus?.();
+    };
+    const observer = new ResizeObserver(place);
+    const close = () => {
+      observer.disconnect();
+      doc.removeEventListener("pointerdown", outside, true);
+      doc.removeEventListener("keydown", escape, true);
+      doc.removeEventListener("scroll", place, true);
+      panel.remove();
+      this.popupAnchor = null;
+      this.closeFloatingPopup = null;
+      onClose?.();
+    };
+    this.popupAnchor = anchor;
+    this.closeFloatingPopup = close;
+    doc.addEventListener("pointerdown", outside, true);
+    doc.addEventListener("keydown", escape, true);
+    doc.addEventListener("scroll", place, true);
+    observer.observe(main);
+    observer.observe(panel);
+    if (typeof anchor !== "function") place();
   }
 
   async setTaskDueDate(task, dueDate) {
@@ -951,16 +949,6 @@ class DailyFlowView extends ItemView {
     this.contextMenuTaskId = null;
     this.contextMenuPosition = null;
     this.render();
-  }
-
-  openCustomDateInput(task, menu) {
-    const input = createEl("input", "daily-flow-context-date-input");
-    input.type = "date";
-    input.value = task.dueDate || core.formatLocalDate(new Date());
-    input.addEventListener("change", () => this.setTaskDueDate(task, input.value || null));
-    menu.appendChild(input);
-    input.showPicker?.();
-    input.focus();
   }
 
   taskDateLabel(task) {
@@ -1444,8 +1432,6 @@ class DailyFlowView extends ItemView {
       subtasks: []
     };
     this.activeTaskDetailId = null;
-    this.detailDatePickerOpen = false;
-    this.detailMenuOpen = false;
     this.render();
   }
 
@@ -1466,26 +1452,15 @@ class DailyFlowView extends ItemView {
     card.addEventListener("click", (event) => event.stopPropagation());
 
     const header = createEl("div", "daily-flow-modal-header");
-    const dateInput = createEl("input", "daily-flow-modal-date-input");
-    dateInput.type = "date";
-    dateInput.value = draft.dueDate || core.formatLocalDate(new Date());
     const dateButton = createEl("button", "daily-flow-modal-date");
-    const dateLabel = createEl("span", "", formatChineseDate(dateInput.value));
+    const dateLabel = createEl("span", "", formatChineseDate(draft.dueDate));
     dateButton.append(createTickTickIcon("calendar-days"), dateLabel);
     dateButton.type = "button";
-    dateButton.addEventListener("click", () => {
-      if (typeof dateInput.showPicker === "function") {
-        dateInput.showPicker();
-      } else {
-        dateInput.focus();
-      }
-    });
-    dateInput.addEventListener("change", () => {
-      draft.dueDate = dateInput.value || null;
-      dateLabel.textContent = formatChineseDate(draft.dueDate);
-    });
+    dateButton.addEventListener("click", () => this.renderDetailDatePicker(dateButton, draft.dueDate, value => {
+      draft.dueDate = value;
+      dateLabel.textContent = value ? formatChineseDate(value) : "无日期";
+    }));
     header.appendChild(dateButton);
-    header.appendChild(dateInput);
     header.appendChild(createTickTickIcon("flag"));
     card.appendChild(header);
 
@@ -1580,9 +1555,6 @@ class DailyFlowView extends ItemView {
     if (this.section === "tasks") {
       this.pendingInlineTaskTitleFocusId = task.id;
     }
-    this.detailDatePickerOpen = false;
-    this.detailMenuOpen = false;
-    this.detailPickerAnchorDate = core.parseLocalDate(task.dueDate) || new Date();
     this.render();
   }
 
@@ -1593,7 +1565,6 @@ class DailyFlowView extends ItemView {
     const task = this.plugin.data.tasks.find((item) => item.id === this.activeTaskDetailId);
     if (!task) {
       this.activeTaskDetailId = null;
-      this.detailDatePickerOpen = false;
       return;
     }
 
@@ -1602,8 +1573,6 @@ class DailyFlowView extends ItemView {
       layer.addEventListener("click", (event) => {
         if (event.target === layer) {
           this.activeTaskDetailId = null;
-          this.detailDatePickerOpen = false;
-          this.detailMenuOpen = false;
           this.render();
         }
       });
@@ -1611,21 +1580,7 @@ class DailyFlowView extends ItemView {
 
     const card = createEl("section", "daily-flow-detail-card");
     card.addClass(`is-${presentation}`);
-    card.addEventListener("click", (event) => {
-      event.stopPropagation();
-      const target = event.target instanceof Element ? event.target : null;
-      if (
-        this.detailDatePickerOpen &&
-        target &&
-        !target.closest(".daily-flow-detail-date-picker") &&
-        !target.closest(".daily-flow-detail-date")
-      ) {
-        this.detailDatePickerOpen = false;
-        this.render();
-        return;
-      }
-      this.dismissTaskMenusForTarget(target);
-    });
+    card.addEventListener("click", event => event.stopPropagation());
 
     const header = createEl("div", "daily-flow-detail-header");
     if (presentation === "panel") {
@@ -1655,20 +1610,11 @@ class DailyFlowView extends ItemView {
     if (task.dueDate && task.dueDate < core.formatLocalDate(new Date()) && !task.completed) {
       date.addClass("is-overdue");
     }
-    date.addEventListener("click", (event) => {
-      this.dismissTaskMenusForTarget(event.target instanceof Element ? event.target : null);
-      this.detailDatePickerOpen = !this.detailDatePickerOpen;
-      this.detailMenuOpen = false;
-      this.detailPickerAnchorDate = core.parseLocalDate(task.dueDate) || this.detailPickerAnchorDate || new Date();
-      this.render();
-    });
+    date.addEventListener("click", () => this.renderDetailDatePicker(date, task.dueDate,
+      value => this.setTaskDueDate(task, value)));
     header.appendChild(date);
     header.appendChild(createEl("span", "daily-flow-detail-flag", "⚐"));
     card.appendChild(header);
-
-    if (this.detailDatePickerOpen) {
-      card.appendChild(this.renderDetailDatePicker(task));
-    }
 
     const titleRow = createEl("div", "daily-flow-detail-title-row");
     const title = createEl("input", "daily-flow-detail-title");
@@ -1715,18 +1661,11 @@ class DailyFlowView extends ItemView {
     tools.appendChild(createEl("button", "daily-flow-detail-tool", "A"));
     tools.appendChild(createEl("button", "daily-flow-detail-tool", "▣"));
     const more = createEl("button", "daily-flow-detail-tool daily-flow-detail-more", "…");
-    more.addEventListener("click", () => {
-      this.detailMenuOpen = !this.detailMenuOpen;
-      this.detailDatePickerOpen = false;
-      this.render();
-    });
+    more.setAttribute("aria-label", "更多操作");
+    more.addEventListener("click", () => this.showFloatingPopup(this.renderDetailMenu(task), more, true));
     tools.appendChild(more);
     footer.appendChild(tools);
     card.appendChild(footer);
-
-    if (this.detailMenuOpen) {
-      card.appendChild(this.renderDetailMenu(task));
-    }
 
     if (layer) {
       layer.appendChild(card);
@@ -1757,7 +1696,8 @@ class DailyFlowView extends ItemView {
   renderTaskMarkdownBody(task, toggle, onChange) {
     const wrapper = createEl("div", "daily-flow-detail-md-wrapper daily-flow-task-content-editor");
     const body = createEl("div", "daily-flow-detail-md-body");
-    const checklist = renderComposerChecklist(task.subtasks, subtasks => onChange({ subtasks }));
+    const checklist = renderComposerChecklist(task.subtasks, subtasks => onChange({ subtasks }),
+      () => setMode(false, { subtasks: [] }));
     wrapper.append(body, checklist);
 
     const hint = new Compartment();
@@ -1781,17 +1721,18 @@ class DailyFlowView extends ItemView {
       toggle.title = label;
     };
     showMode();
-    toggle.addEventListener("click", () => {
-      checklistMode = !checklistMode;
+    const setMode = (enabled, changes = {}) => {
+      checklistMode = enabled;
       showMode();
       editor.dispatch({ effects: hint.reconfigure(modeHint()) });
-      onChange({ checklistMode });
+      onChange({ ...changes, checklistMode });
       if (checklistMode) {
         checklist.querySelector('input[type="text"]').focus();
       } else {
         editor.focus();
       }
-    });
+    };
+    toggle.addEventListener("click", () => setMode(!checklistMode));
 
     return wrapper;
   }
@@ -1811,7 +1752,6 @@ class DailyFlowView extends ItemView {
     }
 
     const menu = createEl("div", "daily-flow-slash-menu");
-    positionCodeMirrorSlashMenu(menu, wrapper, view, trigger.end);
     for (const command of options) {
       const item = createEl("button", "daily-flow-slash-item");
       item.type = "button";
@@ -1828,30 +1768,30 @@ class DailyFlowView extends ItemView {
       });
       menu.appendChild(item);
     }
-    wrapper.appendChild(menu);
+    this.showFloatingPopup(menu, () => view.coordsAtPos(trigger.end), false, () => { this.slashWrapper = null; });
+    this.slashWrapper = wrapper;
   }
 
   clearSlashCommandMenu(wrapper) {
-    wrapper?.querySelector(".daily-flow-slash-menu")?.remove();
+    if (this.slashWrapper === wrapper) this.closeFloatingPopup?.();
   }
 
   renderDetailMenu(task) {
     const menu = createEl("div", "daily-flow-detail-menu");
     const items = [
-      ["☒", "放弃", null],
-      ["◇", "标签", null],
-      ["⌕", "上传附件", () => this.uploadAttachment(task)],
-      ["◎", "开始专注", () => this.startFocusForTask(task.id), true],
-      ["▦", "任务动态", null],
-      ["T", "保存为模板", null],
-      ["▢", "创建副本", null],
-      ["↪", "复制链接", null],
-      ["▱", "打开便签", null],
-      ["▤", "打印", null],
-      ["⌫", "删除", async () => {
+      ["archive-x", "放弃", null],
+      ["tag", "标签", null],
+      ["paperclip", "上传附件", () => this.uploadAttachment(task)],
+      ["target", "开始专注", () => this.startFocusForTask(task.id), true],
+      ["activity", "任务动态", null],
+      ["layout-template", "保存为模板", null],
+      ["copy", "创建副本", null],
+      ["link", "复制链接", null],
+      ["sticky-note", "打开便签", null],
+      ["printer", "打印", null],
+      ["trash", "删除", async () => {
         await this.plugin.setDailyData(core.deleteTask(this.plugin.data, task.id));
         this.activeTaskDetailId = null;
-        this.detailMenuOpen = false;
         this.render();
       }]
     ];
@@ -1860,14 +1800,19 @@ class DailyFlowView extends ItemView {
       const item = createEl("button", "daily-flow-detail-menu-item");
       if (!action) {
         item.addClass("is-placeholder");
+        item.disabled = true;
       }
-      item.appendChild(createEl("span", "daily-flow-detail-menu-icon", icon));
+      const glyph = getIcon(icon);
+      if (glyph) item.appendChild(glyph);
       item.appendChild(createEl("span", "", label));
       if (hasArrow) {
         item.appendChild(createEl("span", "daily-flow-detail-menu-arrow", "›"));
       }
       if (action) {
-        item.addEventListener("click", action);
+        item.addEventListener("click", () => {
+          this.closeFloatingPopup?.();
+          return action();
+        });
       }
       menu.appendChild(item);
     }
@@ -1893,7 +1838,6 @@ class DailyFlowView extends ItemView {
       await this.plugin.setDailyData(core.updateTask(this.plugin.data, task.id, {
         attachments: [...task.attachments, attachment]
       }));
-      this.detailMenuOpen = false;
       this.render();
     });
     input.click();
@@ -1907,7 +1851,6 @@ class DailyFlowView extends ItemView {
     this.activeImagePreview = attachment;
     this.imagePreviewScale = 1;
     this.imagePreviewOffset = { x: 0, y: 0 };
-    this.detailMenuOpen = false;
     this.render();
   }
 
@@ -2020,84 +1963,79 @@ class DailyFlowView extends ItemView {
     container.appendChild(layer);
   }
 
-  startFocusForTask(taskId) {
-    this.activeTaskDetailId = null;
-    this.detailMenuOpen = false;
-    this.section = "focus";
-    if (this.plugin.focusTimer.snapshot().activeFocus) {
-      this.render();
-      return;
+  async startFocusForTask(taskId) {
+    const task = this.plugin.data.tasks.find(item => item.id === taskId);
+    if (!task) return;
+    const timer = this.plugin.focusTimer;
+    const { activeFocus } = timer.snapshot();
+    try {
+      if (activeFocus) {
+        if (activeFocus.taskId !== task.id) {
+          await timer.bindTask(task, activeFocus, (title, duration) =>
+            askFocusCredit(this.containerEl.ownerDocument, title, duration, listener => timer.subscribe(listener)));
+        }
+      } else {
+        await timer.start({ mode: "pomodoro", taskId, taskTitle: task.title });
+        this.focusMode = "pomodoro";
+        this.focusTaskId = taskId;
+        new Notice(`已开始番茄计时 · ${task.title}`);
+      }
+    } catch {
+      new Notice("专注计时未更新，请重试。");
     }
-    this.focusTaskId = taskId;
-    this.startFocus().catch(() => {});
   }
 
-  renderDetailDatePicker(task) {
+  renderDetailDatePicker(anchor, dueDate, onSelect) {
     const picker = createEl("div", "daily-flow-detail-date-picker");
-    const tabs = createEl("div", "daily-flow-date-picker-tabs");
-    tabs.appendChild(createEl("span", "is-active", "日期"));
-    picker.appendChild(tabs);
-
-    const monthHeader = createEl("div", "daily-flow-date-picker-header");
-    monthHeader.appendChild(createEl("strong", "", `${this.detailPickerAnchorDate.getFullYear()}-${String(this.detailPickerAnchorDate.getMonth() + 1).padStart(2, "0")}`));
-    const controls = createEl("div", "daily-flow-date-picker-controls");
-    const previous = createEl("button", "daily-flow-date-picker-nav", "‹");
-    previous.addEventListener("click", () => {
-      const next = new Date(this.detailPickerAnchorDate);
-      next.setMonth(next.getMonth() - 1);
-      this.detailPickerAnchorDate = next;
-      this.render();
-    });
-    const next = createEl("button", "daily-flow-date-picker-nav", "›");
-    next.addEventListener("click", () => {
-      const nextMonth = new Date(this.detailPickerAnchorDate);
-      nextMonth.setMonth(nextMonth.getMonth() + 1);
-      this.detailPickerAnchorDate = nextMonth;
-      this.render();
-    });
-    controls.appendChild(previous);
-    controls.appendChild(next);
-    monthHeader.appendChild(controls);
-    picker.appendChild(monthHeader);
-
-    const grid = createEl("div", "daily-flow-date-picker-grid");
-    for (const day of ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]) {
-      grid.appendChild(createEl("span", "daily-flow-date-picker-weekday", day));
-    }
-    const cells = core.getMonthGrid(
-      this.detailPickerAnchorDate.getFullYear(),
-      this.detailPickerAnchorDate.getMonth(),
-      this.plugin.data.settings.weekStartsOn
-    );
-    for (const cell of cells) {
-      const day = createEl("button", "daily-flow-date-picker-day");
-      day.textContent = String(Number(cell.date.slice(8, 10)));
-      if (!cell.inMonth) {
-        day.addClass("is-muted");
+    picker.setAttribute("aria-label", "选择日期");
+    let month = core.parseLocalDate(dueDate) || new Date();
+    const draw = () => {
+      picker.replaceChildren();
+      const header = createEl("div", "daily-flow-date-picker-header");
+      header.appendChild(createEl("strong", "", `${month.getFullYear()}年${month.getMonth() + 1}月`));
+      const controls = createEl("div", "daily-flow-date-picker-controls");
+      for (const [step, label, icon] of [[-1, "上个月", "chevron-left"], [1, "下个月", "chevron-right"]]) {
+        const button = createEl("button", "daily-flow-date-picker-nav");
+        button.appendChild(getIcon(icon));
+        button.setAttribute("aria-label", label);
+        button.addEventListener("click", () => {
+          month = new Date(month.getFullYear(), month.getMonth() + step, 1);
+          draw();
+          picker.querySelector(`[aria-label="${label}"]`)?.focus();
+        });
+        controls.appendChild(button);
       }
-      if (task.dueDate === cell.date) {
-        day.addClass("is-selected");
+      header.appendChild(controls);
+      const grid = createEl("div", "daily-flow-date-picker-grid");
+      for (const label of this.weekdayLabels()) {
+        grid.appendChild(createEl("span", "daily-flow-date-picker-weekday", label.slice(-1)));
       }
-      day.addEventListener("click", async () => {
-        await this.plugin.setDailyData(core.updateTask(this.plugin.data, task.id, { dueDate: cell.date }));
-        this.detailDatePickerOpen = false;
-        this.detailPickerAnchorDate = core.parseLocalDate(cell.date) || this.detailPickerAnchorDate;
-        this.render();
-      });
-      grid.appendChild(day);
-    }
-    picker.appendChild(grid);
-
-    const actions = createEl("div", "daily-flow-date-picker-actions");
-    const clear = createEl("button", "daily-flow-date-picker-clear", "清除");
-    clear.addEventListener("click", async () => {
-      await this.plugin.setDailyData(core.updateTask(this.plugin.data, task.id, { dueDate: null }));
-      this.detailDatePickerOpen = false;
-      this.render();
-    });
-    actions.appendChild(clear);
-    picker.appendChild(actions);
-    return picker;
+      const select = async date => {
+        this.closeFloatingPopup?.();
+        try {
+          await onSelect(date);
+        } catch {
+          new Notice("日期未保存，请重试。");
+        }
+      };
+      for (const cell of core.getMonthGrid(month.getFullYear(), month.getMonth(), this.plugin.data.settings.weekStartsOn)) {
+        const day = createEl("button", "daily-flow-date-picker-day", String(Number(cell.date.slice(8))));
+        day.setAttribute("aria-label", cell.date);
+        day.setAttribute("aria-pressed", String(cell.date === dueDate));
+        day.classList.toggle("is-muted", !cell.inMonth);
+        day.classList.toggle("is-selected", cell.date === dueDate);
+        if (core.isToday(cell.date)) day.setAttribute("aria-current", "date");
+        day.addEventListener("click", () => select(cell.date));
+        grid.appendChild(day);
+      }
+      const actions = createEl("div", "daily-flow-date-picker-actions");
+      const clear = createEl("button", "daily-flow-date-picker-clear", "清除日期");
+      clear.addEventListener("click", () => select(null));
+      actions.appendChild(clear);
+      picker.append(header, grid, actions);
+    };
+    draw();
+    this.showFloatingPopup(picker, anchor);
   }
 
   taskDetailDateLabel(task) {
@@ -2267,8 +2205,6 @@ class DailyFlowView extends ItemView {
   openMonthDayList(date) {
     this.activeMonthDayListDate = date;
     this.activeTaskDetailId = null;
-    this.detailDatePickerOpen = false;
-    this.detailMenuOpen = false;
     this.render();
   }
 
@@ -2315,7 +2251,7 @@ class DailyFlowView extends ItemView {
     const cardWidth = card.offsetWidth;
     const maxLeft = Math.max(8, main.clientWidth - cardWidth - 8);
     const left = Math.min(maxLeft, Math.max(8, sourceRect.left - mainRect.left + 10));
-    const top = Math.max(6, sourceRect.top - mainRect.top + 4);
+    const top = Math.max(6, Math.min(sourceRect.top - mainRect.top + 4, main.clientHeight - card.offsetHeight - 6));
     card.style.left = `${Math.round(left)}px`;
     card.style.top = `${Math.round(top)}px`;
   }
@@ -2424,7 +2360,7 @@ class DailyFlowView extends ItemView {
   }
 }
 
-function renderComposerChecklist(items, onChange) {
+function renderComposerChecklist(items, onChange, onEmpty) {
   const list = createEl("div", "daily-flow-modal-subtasks");
   const rows = items.map(item => ({ ...item }));
   if (!rows.length) rows.push({ title: "", completed: false });
@@ -2476,12 +2412,20 @@ function renderComposerChecklist(items, onChange) {
       if (event.key === "Enter") {
         event.preventDefault();
         insertLines(["", ""]);
-      } else if (event.key === "Backspace" && !field.value && row.previousElementSibling) {
+      } else if (event.key === "Backspace" && !field.value) {
         event.preventDefault();
-        row.previousElementSibling.lastElementChild.focus();
+        const neighbor = row.previousElementSibling || row.nextElementSibling;
         rows.splice(rows.indexOf(item), 1);
         row.remove();
-        update();
+        if (neighbor) {
+          update();
+          neighbor.lastElementChild.focus();
+        } else {
+          onEmpty();
+          const blank = { title: "", completed: false };
+          rows.push(blank);
+          addRow(blank);
+        }
       }
     });
     field.addEventListener("paste", event => {
@@ -2959,19 +2903,6 @@ function getCodeMirrorSlashTrigger(view) {
     end: cursor,
     query: match[1]
   };
-}
-
-function positionCodeMirrorSlashMenu(menu, wrapper, view, position) {
-  const wrapperRect = wrapper.getBoundingClientRect();
-  const coords = view.coordsAtPos(position);
-  if (!coords) {
-    menu.style.top = "28px";
-    menu.style.left = "0";
-    return;
-  }
-  const left = Math.max(0, Math.min(coords.left - wrapperRect.left, wrapperRect.width - 300));
-  menu.style.top = `${coords.bottom - wrapperRect.top + 6}px`;
-  menu.style.left = `${left}px`;
 }
 
 function formatSlashCommandsInput(commands) {

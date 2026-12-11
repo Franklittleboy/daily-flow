@@ -97,10 +97,10 @@ test("calendar task detail popover supports completion and date picking", () => 
   assert.match(source, /daily-flow-detail-check/);
   assert.match(source, /core\.completeTask\(this\.plugin\.data,\s*task\.id,\s*checkbox\.checked\)/);
   assert.match(source, /daily-flow-detail-date-picker/);
-  assert.match(source, /renderDetailDatePicker\(task\)/);
-  assert.match(source, /core\.updateTask\(this\.plugin\.data,\s*task\.id,\s*\{\s*dueDate:/s);
+  assert.match(source, /renderDetailDatePicker\(date, task\.dueDate/);
+  assert.match(source, /value => this\.setTaskDueDate\(task, value\)/);
   assert.match(styles, /\.daily-flow-detail-card\s*{[^}]*box-shadow:\s*0 18px 48px/s);
-  assert.match(styles, /\.daily-flow-date-picker-grid\s*{[^}]*grid-template-columns:\s*repeat\(7,\s*1fr\)/s);
+  assert.match(styles, /\.daily-flow-date-picker-grid\s*{[^}]*grid-template-columns:\s*repeat\(7,\s*minmax\(0,\s*1fr\)\)/s);
 });
 
 test("task popovers expose TickTick-like attachments, focus, and free markdown notes", () => {
@@ -140,16 +140,16 @@ test("task popovers expose TickTick-like attachments, focus, and free markdown n
   assert.match(styles, /\.daily-flow-detail-card\s*{[^}]*min-height:\s*360px/s);
   assert.match(styles, /\.daily-flow-root \.daily-flow-detail-title\s*{[^}]*font-size:\s*22px !important/s);
   assert.match(styles, /\.daily-flow-root \.daily-flow-detail-date\s*{[^}]*font-size:\s*15px !important/s);
-  assert.match(styles, /\.daily-flow-detail-menu\s*{[^}]*box-shadow:\s*0 18px 44px/s);
-  assert.match(styles, /\.daily-flow-detail-menu\s*{[^}]*right:\s*34px/s);
-  assert.match(styles, /\.daily-flow-detail-menu\s*{[^}]*bottom:\s*90px/s);
+  assert.match(styles, /\.daily-flow-floating-popup\s*{[^}]*box-shadow:/s);
+  assert.match(source, /showFloatingPopup\(this\.renderDetailMenu\(task\), more, true\)/);
+  assert.match(source, /clamp\(y, main\.clientHeight - panel\.offsetHeight\)/);
   assert.match(styles, /\.daily-flow-detail-md-body \.cm-content\s*{[^}]*font-size:\s*16px/s);
   assert.match(styles, /\.daily-flow-detail-md-body \.cm-content\s*{[^}]*font-weight:\s*400/s);
   assert.match(styles, /\.daily-flow-cm-todo\s*{[^}]*display:\s*inline-grid/s);
   assert.match(styles, /\.daily-flow-cm-bullet\s*{[^}]*border-radius:\s*50%/s);
   assert.match(styles, /\.daily-flow-cm-divider\s*{[^}]*border-top:\s*1px solid var\(--daily-flow-line\)/s);
   assert.match(styles, /\.daily-flow-cm-strike\s*{[^}]*text-decoration:\s*line-through/s);
-  assert.match(styles, /\.daily-flow-slash-menu\s*{[^}]*position:\s*absolute/s);
+  assert.match(source, /showFloatingPopup\(menu, \(\) => view\.coordsAtPos/);
 });
 
 test("task detail views show image attachment previews instead of only file names", () => {
@@ -200,9 +200,9 @@ test("task detail content matches TickTick-like side panel and calendar popover 
   assert.match(source, /daily-flow-detail-content/);
   assert.match(source, /renderTaskMarkdownBody\(task, checklistToggle/);
   assert.match(source, /createDailyFlowMarkdownEditor\(body, task.note,/);
-  assert.match(source, /renderComposerChecklist\(task.subtasks, subtasks => onChange\(\{ subtasks \}\)\)/);
+  assert.match(source, /renderComposerChecklist\(task\.subtasks, subtasks => onChange\(\{ subtasks \}\),/);
   assert.doesNotMatch(source, /renderSubtasks\(task,\s*this\.detailSubtasksOpen\)/);
-  assert.match(source, /if \(this\.detailDatePickerOpen\) \{\s*card\.appendChild\(this\.renderDetailDatePicker\(task\)\);\s*\}\s*const titleRow = createEl\("div", "daily-flow-detail-title-row"\)/s);
+  assert.match(source, /this\.renderDetailDatePicker\(dateButton, draft\.dueDate/);
   assert.match(source, /card\.appendChild\(titleRow\);\s*const content = createEl\("div", "daily-flow-detail-content"\)/s);
   assert.match(source, /date\.addClass\("is-overdue"\)/);
   assert.match(styles, /\.daily-flow-task-board\s*{[^}]*grid-template-columns:\s*clamp\(128px,[^;]*var\(--daily-flow-task-nav-width\)[^;]*35%\)\s+6px\s+clamp\(190px,[^;]*var\(--daily-flow-task-list-width\)[^;]*52%\)\s+6px\s+minmax\(0,\s*1fr\)/s);
@@ -226,9 +226,9 @@ test("task detail content matches TickTick-like side panel and calendar popover 
   assert.match(styles, /\.daily-flow-detail-md-body\s*{[^}]*overflow:\s*visible/s);
   assert.match(styles, /\.daily-flow-detail-title,\s*\.daily-flow-detail-md-body\s*{[^}]*box-shadow:\s*none !important/s);
   assert.match(styles, /\.daily-flow-detail-date\s*{[^}]*background:\s*transparent/s);
-  assert.match(styles, /\.daily-flow-detail-date-picker\s*{[^}]*position:\s*absolute/s);
-  assert.match(styles, /\.daily-flow-detail-date-picker\s*{[^}]*top:\s*58px/s);
-  assert.match(styles, /\.daily-flow-detail-date-picker\s*{[^}]*left:\s*min\(20px, 4%\)/s);
+  assert.match(styles, /\.daily-flow-floating-popup\s*{[^}]*position:\s*absolute/s);
+  assert.match(styles, /\.daily-flow-floating-popup\s*{[^}]*max-height:\s*calc\(100% - 12px\)/s);
+  assert.match(styles, /\.daily-flow-floating-popup\s*{[^}]*overflow:\s*auto/s);
   assert.match(styles, /\.daily-flow-detail-footer\s*{[^}]*margin-top:\s*auto/s);
   assert.match(styles, /\.daily-flow-detail-footer\s*{[^}]*border-top:\s*0/s);
   assert.match(styles, /\.daily-flow-detail-date\.is-overdue\s*{[^}]*color:\s*#ef4444/s);
@@ -240,10 +240,10 @@ test("task rows expose a minimal TickTick-like context menu with date shortcuts"
 
   assert.match(source, /row\.addEventListener\("contextmenu"/);
   assert.match(source, /openTaskContextMenu\(task,\s*event\)/);
-  assert.match(source, /renderTaskContextMenu\(main\)/);
-  assert.match(source, /positionTaskContextMenu\(menu\)/);
-  assert.match(source, /menu\.getBoundingClientRect\(\)/);
-  assert.match(source, /window\.innerHeight/);
+  assert.match(source, /renderTaskContextMenu\(\)/);
+  assert.match(source, /this\.showFloatingPopup\(menu, \{ left: x, right: x, top: y, bottom: y \}/);
+  assert.match(source, /main\.getBoundingClientRect\(\)/);
+  assert.match(source, /clamp\(x, main\.clientWidth - panel\.offsetWidth\)/);
   assert.match(source, /daily-flow-task-context-menu/);
   assert.match(source, /setTaskDueDate\(task,\s*core\.formatLocalDate\(new Date\(\)\)\)/);
   assert.match(source, /setTaskDueDate\(task,\s*core\.formatLocalDate\(core\.addDays\(new Date\(\),\s*1\)\)\)/);

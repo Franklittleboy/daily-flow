@@ -311,7 +311,6 @@
 }
 
 .daily-flow-task-context-menu {
-  position: fixed;
   z-index: 60;
   width: 236px;
   border: 0;
@@ -400,13 +399,6 @@
 
 .daily-flow-context-placeholder {
   opacity: 0.54;
-}
-
-.daily-flow-context-date-input {
-  width: calc(100% - 36px);
-  margin: 0 18px 10px;
-  border: 0;
-  background: transparent;
 }
 
 .daily-flow-header {
@@ -498,13 +490,6 @@
   font-size: 18px;
   font-weight: 700;
   text-align: left;
-}
-
-.daily-flow-modal-date-input {
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  pointer-events: none;
 }
 
 .daily-flow-modal-flag {
@@ -1208,7 +1193,7 @@
   display: flex;
   flex-direction: column;
   width: min(360px, calc(100% - 24px));
-  max-height: 280px;
+  max-height: min(280px, calc(100% - 12px));
   padding: 12px 12px 14px;
   overflow: hidden;
   border: 0;
@@ -1665,9 +1650,7 @@
 }
 
 .daily-flow-slash-menu {
-  position: absolute;
-  z-index: 32;
-  width: min(300px, 100%);
+  width: 300px;
   overflow: hidden;
   border: 1px solid var(--daily-flow-line);
   border-radius: 8px;
@@ -1936,41 +1919,42 @@
   background: var(--daily-flow-accent-soft);
 }
 
-.daily-flow-detail-date-picker {
+.daily-flow-main > .daily-flow-floating-popup {
   position: absolute;
-  top: 58px;
-  left: min(20px, 4%);
-  z-index: 20;
-  width: min(330px, calc(100% - 44px));
-  margin: 0;
-  padding: 14px 18px 16px;
+  z-index: 60;
+  box-sizing: border-box;
+  max-width: calc(100% - 12px);
+  max-height: calc(100% - 12px);
+  overflow: auto;
+  overscroll-behavior: contain;
   border: 1px solid var(--daily-flow-line);
-  border-radius: 8px;
+  border-radius: 10px;
+  color: var(--text-normal);
   background: var(--background-primary);
-  box-shadow: 0 16px 44px rgba(15, 23, 42, 0.14);
+  box-shadow: 0 8px 26px rgba(15, 23, 42, 0.15);
 }
 
-.daily-flow-date-picker-tabs {
-  display: grid;
-  grid-template-columns: 1fr;
-  margin-bottom: 16px;
-  padding: 3px;
-  border-radius: 8px;
+.daily-flow-root .daily-flow-floating-popup button {
+  min-width: 0;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  font-family: inherit;
+  font-weight: 400;
+}
+
+.daily-flow-root .daily-flow-floating-popup button:enabled:hover {
   background: var(--daily-flow-soft);
 }
 
-.daily-flow-date-picker-tabs span {
-  min-height: 32px;
-  border-radius: 6px;
-  display: grid;
-  place-items: center;
-  color: var(--text-muted);
-  font-weight: 650;
+.daily-flow-root .daily-flow-floating-popup button:focus-visible {
+  outline: 2px solid var(--daily-flow-accent);
+  outline-offset: -2px;
 }
 
-.daily-flow-date-picker-tabs .is-active {
-  color: var(--text-normal);
-  background: var(--background-primary);
+.daily-flow-detail-date-picker {
+  width: 282px;
+  padding: 12px;
 }
 
 .daily-flow-date-picker-header {
@@ -1987,25 +1971,25 @@
 }
 
 .daily-flow-date-picker-nav {
-  width: 28px;
-  height: 28px;
-  border: 0;
-  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 27px;
+  padding: 0;
+  border-radius: 6px;
   color: var(--text-muted);
-  background: transparent;
-  font: inherit;
-  font-size: 20px;
 }
 
-.daily-flow-date-picker-nav:hover {
-  color: var(--daily-flow-accent);
-  background: var(--daily-flow-accent-soft);
+.daily-flow-date-picker-nav svg,
+.daily-flow-detail-menu-item svg {
+  width: 16px;
+  height: 16px;
 }
 
 .daily-flow-date-picker-grid {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 5px;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px 0;
 }
 
 .daily-flow-date-picker-weekday {
@@ -2016,99 +2000,73 @@
   font-size: 12px;
 }
 
-.daily-flow-date-picker-day {
+.daily-flow-root .daily-flow-date-picker-day {
+  justify-self: center;
   display: grid;
   place-items: center;
-  min-height: 34px;
-  border: 0;
+  width: min(30px, 100%);
+  height: 30px;
+  padding: 0;
   border-radius: 50%;
   color: var(--text-normal);
-  background: transparent;
-  font: inherit;
+  font-size: 13px;
 }
 
-.daily-flow-date-picker-day:hover {
-  color: var(--daily-flow-accent);
-  background: var(--daily-flow-accent-soft);
-}
-
-.daily-flow-date-picker-day.is-muted {
+.daily-flow-root .daily-flow-date-picker-day.is-muted {
   color: var(--text-faint);
 }
 
-.daily-flow-date-picker-day.is-selected {
+.daily-flow-root .daily-flow-date-picker-day[aria-current="date"] {
+  color: var(--daily-flow-accent);
+}
+
+.daily-flow-root .daily-flow-floating-popup .daily-flow-date-picker-day.is-selected,
+.daily-flow-root .daily-flow-floating-popup .daily-flow-date-picker-day.is-selected:hover {
   color: white;
   background: var(--daily-flow-accent);
 }
 
 .daily-flow-date-picker-actions {
   display: flex;
-  justify-content: flex-start;
-  margin-top: 14px;
+  justify-content: flex-end;
+  border-top: 1px solid var(--daily-flow-line);
+  margin-top: 8px;
+  padding-top: 6px;
 }
 
 .daily-flow-date-picker-clear {
-  min-height: 32px;
-  border: 1px solid var(--daily-flow-line-strong);
-  border-radius: 7px;
-  padding: 0 14px;
+  padding: 0 8px;
   color: var(--text-muted);
-  background: var(--background-primary);
-  font: inherit;
-}
-
-.daily-flow-date-picker-clear:hover {
-  color: var(--daily-flow-accent);
-  border-color: var(--daily-flow-accent);
+  font-size: 12px;
 }
 
 .daily-flow-detail-menu {
-  position: absolute;
-  right: 34px;
-  bottom: 90px;
-  z-index: 30;
-  width: 280px;
-  padding: 10px 0;
-  border: 1px solid var(--daily-flow-line);
-  border-radius: 8px;
-  background: var(--background-primary);
-  box-shadow: 0 18px 44px rgba(15, 23, 42, 0.18);
+  width: 192px;
+  padding: 5px;
 }
 
-.daily-flow-detail-menu-item {
+.daily-flow-root .daily-flow-detail-menu-item {
   display: grid;
-  grid-template-columns: 32px minmax(0, 1fr) 18px;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
   align-items: center;
-  width: calc(100% - 16px);
-  min-height: 42px;
-  margin: 0 8px;
-  border: 0;
-  border-radius: 7px;
-  padding: 0 12px;
+  gap: 9px;
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 5px;
   color: var(--text-normal);
-  background: transparent;
-  font: inherit;
-  font-size: 16px;
-  font-weight: 650;
+  font-size: 13px;
   text-align: left;
 }
 
-.daily-flow-detail-menu-item:hover {
-  background: var(--daily-flow-hover);
-}
-
-.daily-flow-detail-menu-item.is-placeholder {
-  color: var(--text-normal);
-}
-
-.daily-flow-detail-menu-icon,
+.daily-flow-detail-menu-item svg,
 .daily-flow-detail-menu-arrow {
   color: var(--text-muted);
-  font-size: 20px;
 }
 
-.daily-flow-detail-menu-arrow {
-  justify-self: end;
+.daily-flow-root .daily-flow-detail-menu-item:disabled {
+  color: var(--text-muted);
+  opacity: 0.65;
 }
 
 .daily-flow-focus-layout {
@@ -2418,6 +2376,35 @@
 .daily-flow-main.is-calendar { padding: 0; }
 .daily-flow-main.is-calendar > .daily-flow-header { padding: 12px 18px 6px; margin: 0; }
 .daily-flow-main.is-calendar .daily-flow-date-line { flex: 1; justify-content: space-between; }
+.mod-macos .daily-flow-root .is-calendar :is(.daily-flow-week-date, .daily-flow-day-add, .daily-flow-day-number, .daily-flow-week-time-cell, .daily-flow-header-actions button) {
+  background: transparent;
+  box-shadow: none;
+}
+
+.mod-macos .daily-flow-root .is-calendar .daily-flow-week-date {
+  align-items: center;
+  justify-content: space-between;
+  padding-inline: 0;
+}
+
+.mod-macos .daily-flow-root .is-calendar .daily-flow-day-number {
+  padding: 0;
+  font-weight: 500;
+}
+
+.mod-macos .daily-flow-root .is-calendar .is-today .daily-flow-day-number {
+  background: var(--daily-flow-accent);
+}
+
+.mod-macos .daily-flow-root .is-calendar .daily-flow-week-time-cell {
+  height: 100%;
+  border-radius: 0;
+}
+
+.mod-macos .daily-flow-root .is-calendar :is(.daily-flow-week-time-cell, .daily-flow-week-date, .daily-flow-header-actions button):hover {
+  background: var(--daily-flow-soft);
+}
+
 .daily-flow-root .daily-flow-modal-title {
   border: 0;
   box-shadow: none;
@@ -2440,10 +2427,6 @@
   min-height: 0;
   left: clamp(8px, var(--anchor-left), max(8px, calc(100% - 408px)));
   top: clamp(8px, var(--anchor-top), max(8px, calc(100% - 308px)));
-}
-.daily-flow-detail-layer .is-anchored:has(.daily-flow-detail-date-picker) {
-  height: min(440px, calc(100% - 16px));
-  top: clamp(8px, var(--anchor-top), max(8px, calc(100% - 448px)));
 }
 .daily-flow-root .daily-flow-focus-tab:not(.is-active),
 .daily-flow-root .daily-flow-focus-tool,
