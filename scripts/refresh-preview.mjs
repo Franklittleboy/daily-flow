@@ -147,6 +147,16 @@ function getPreviewPlan() {
     };
   }
 
+  if (copyToObsidian) {
+    return {
+      mode: "combined feature preview",
+      baseRef: getPreviewBase(true),
+      branches: featureBranches,
+      fullVerification: forceFullVerification,
+      releaseGuard: true,
+    };
+  }
+
   if (featureBranches.includes(currentBranch)) {
     return {
       mode: "single feature preview",
@@ -162,6 +172,7 @@ function getPreviewPlan() {
       "Could not infer which preview to build.",
       "",
       "Use one of these:",
+      "  node scripts/refresh-preview.mjs --copy",
       "  node scripts/refresh-preview.mjs --branch=feature/focus-page --copy",
       "  node scripts/refresh-preview.mjs --release --copy",
     ].join("\n"),

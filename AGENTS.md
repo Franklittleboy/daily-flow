@@ -18,10 +18,11 @@ DailyFlow 是一个面向 Obsidian 的本地任务、日历和番茄专注插件
 
 - 用户希望多个功能可以并行完善，避免不同会话互相污染上下文。
 - 新会话开始时，应优先阅读 `docs/DAILYFLOW_HANDOFF.md`。
-- 不同功能应在对应 worktree 中完成，不要在根目录直接继续做具体功能。
+- 按页面和模块分配修复。任务和任务详情使用 `feature/task-detail-popover`，日历使用 `feature/calendar-views`，专注计时和桌面专注显示使用 `feature/focus-page`，移动端适配使用 `feature/mobile-layout`。综合修补按涉及的页面分别修改对应 worktree 中的页面或模块文件；确需修改共享文件时，只改对应的共享逻辑。
 - 发布后如果用户要让某个功能分支以最新发布版本为基础继续构建，应使用 `scripts/sync-feature-base.mjs`，默认以最新版本 tag 为基线，只融合“发布基线 + 当前功能分支自己的修改”。
-- 如果用户在普通功能分支要求预览或复制到 Obsidian，使用 `scripts/refresh-preview.mjs --branch=<当前功能分支> --copy`。默认基线为最新发布标签（当前为 `0.9.0`），只合成该功能分支。普通预览快速构建，需要完整验证时加 `--full`。
-- 如果用户在 `release-polish` 要求“复制到 Obsidian 看整体效果”或准备发布，应使用 `scripts/refresh-preview.mjs --release --copy`，合成 `feature/release-polish` 和全部普通功能分支，并完整运行测试、语法检查、打包。
+- 用户说“预览”“复制到 Obsidian”或“看效果”时，从项目根目录运行 `scripts/refresh-preview.mjs --copy`。默认以本地集成分支 `feature/release-polish` 的最新提交为基线，合入各功能分支最新已提交的改动并快速构建。需要完整测试时加 `--full`。
+- 用户明确要求只预览某个分支时，使用 `scripts/refresh-preview.mjs --branch=<功能分支> --copy`。
+- 发布前预览或准备发布时，使用 `scripts/refresh-preview.mjs --release --copy`，完整运行测试、语法检查和打包。
 - 预览只包含已提交内容；如果任何被纳入预览的 worktree 还有未提交修改，先询问用户要提交、暂存还是暂不纳入，不要默默混入。
 - 在用户明确说“可以提交/发布”之前，不要推送 GitHub，不要创建 GitHub Release，不要打新 tag。
 

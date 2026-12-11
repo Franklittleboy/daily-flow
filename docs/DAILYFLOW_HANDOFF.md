@@ -4,7 +4,7 @@
 
 This section overrides any older preview wording later in this file.
 
-- Normal feature previews use the latest published version tag plus the current feature branch. Run `scripts/refresh-preview.mjs --branch=<current feature branch> --copy` for a quick Obsidian preview. Add `--full` when full tests are requested.
+- Default combined previews use `scripts/refresh-preview.mjs --copy` from the project root, using the latest local release-polish commit and all four feature branches. Explicit single-branch previews use the latest published version tag plus the requested branch. Run `scripts/refresh-preview.mjs --branch=<current feature branch> --copy` for a quick Obsidian preview. Add `--full` when full tests are requested.
 - Release polish: if Frank says `复制到 Obsidian 看整体效果`, `发布前预览`, or asks to publish, use `scripts/refresh-preview.mjs --release --copy` and keep the full validation flow.
 - If any included worktree has uncommitted changes during an integration or release preview, stop and ask Frank whether to commit, stash, or leave those changes out.
 - Release previews also require every included feature branch to contain the latest release tag and preserve its owned acceptance tests. Missing contracts or an unsynchronized base stop the preview before copying.
@@ -12,10 +12,14 @@ This section overrides any older preview wording later in this file.
 ## Current Baseline
 
 - Project: DailyFlow Obsidian plugin.
-- Current release and default baseline for parallel feature work: tag `0.9.0`.
+- Current release and default baseline for parallel feature work: tag `0.9.1`.
 - Do not push to GitHub or create a GitHub Release until Frank explicitly says the feature batch is finished.
 - Local Obsidian plugin directory:
   `/Users/frank/Library/CloudStorage/OneDrive-个人/5 others/ob/.obsidian/plugins/daily-flow/`
+
+## 0.9.1 Changes
+
+See [the 0.9.1 release notes](../release-notes/0.9.1.md) for the mobile pages and the borderless inline task editor.
 
 ## 0.9.0 Changes
 
