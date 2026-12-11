@@ -49,7 +49,21 @@ class DailyFlowPlugin extends Plugin {
         }
       };
       this.desktopFocus = Platform.isMacOS
-        ? new MacFocusMenu(options)
+        ? new MacFocusMenu({
+          ...options,
+          setData: async data => {
+            await this.setDailyData(data);
+            for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)) {
+              if (leaf.view instanceof DailyFlowView && leaf.view.section !== "focus") leaf.view.render();
+            }
+          },
+          openMain: taskId => this.openFromMacMenu(taskId),
+          openSettings: async () => {
+            await this.openFromMacMenu();
+            this.app.setting.open();
+            this.app.setting.openTabById(this.manifest.id);
+          }
+        })
         : new DesktopFocusDisplay({ ...options, getIcon });
       if (Platform.isWin) {
         this.addCommand({
@@ -107,6 +121,22 @@ class DailyFlowPlugin extends Plugin {
     const leaf = leaves[0] || this.app.workspace.getLeaf(true);
     await leaf.setViewState({ type: VIEW_TYPE_DAILY_FLOW, active: true });
     this.app.workspace.revealLeaf(leaf);
+    return leaf;
+  }
+
+  async openFromMacMenu(taskId) {
+    const leaf = await this.activateView();
+    const win = leaf.view.containerEl.ownerDocument.defaultView;
+    const browserWindow = (win.electron || win.require("electron")).remote.getCurrentWindow();
+    if (browserWindow.isMinimized()) browserWindow.restore();
+    browserWindow.show();
+    browserWindow.focus();
+    const task = this.data.tasks.find(item => item.id === taskId);
+    if (task) {
+      leaf.view.section = "tasks";
+      leaf.view.taskFilter = "inbox";
+      leaf.view.openTaskDetail(task);
+    }
   }
 
   async setDailyData(data) {

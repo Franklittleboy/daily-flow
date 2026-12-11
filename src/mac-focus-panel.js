@@ -1,4 +1,5 @@
 const { askFocusCredit } = require("./focus-credit-dialog");
+const { mountAgendaPanel, agendaHtml, agendaStyles } = require("./mac-agenda-panel");
 // Runs inside the local sandboxed panel. Vault strings are only assigned as text or values.
 function mountFocusPanel() {
   const el = id => document.getElementById(id);
@@ -10,11 +11,12 @@ function mountFocusPanel() {
   let pending;
   let busy = false;
 
-  const send = kind => {
-    if (busy) return;
+  const send = (kind, fields) => {
+    if (busy) return false;
+    el("message").textContent = "";
     busy = true;
     const action = { kind, taskId: selectedId, mode: el("mode").value,
-      sessionId: state.activeFocus?.sessionId, revision: state.activeFocus?.revision };
+      sessionId: state.activeFocus?.sessionId, revision: state.activeFocus?.revision, ...fields };
     if (receive) {
       const resolve = receive;
       receive = null;
@@ -22,7 +24,10 @@ function mountFocusPanel() {
     } else {
       pending = action;
     }
+    return true;
   };
+  const agenda = mountAgendaPanel(el, send);
+  window.focusActionDone = agenda.saved;
   window.nextFocusAction = () => {
     if (pending) {
       const action = pending;
@@ -60,7 +65,7 @@ function mountFocusPanel() {
     const list = el("list");
     list.replaceChildren();
     const query = el("search").value.trim().toLocaleLowerCase();
-    let tasks = data.tasks.filter(t => t.title.toLocaleLowerCase().includes(query));
+    let tasks = data.tasks.filter(t => !t.completed && t.title.toLocaleLowerCase().includes(query));
     if (tab === "recent") {
       const byId = new Map(tasks.map(t => [t.id, t]));
       tasks = data.recent.map(id => byId.get(id)).filter(Boolean);
@@ -98,7 +103,7 @@ function mountFocusPanel() {
     if (active) {
       selectedId = state.taskId || "";
       el("mode").value = state.mode;
-    } else if (!data.tasks.some(t => t.id === selectedId)) {
+    } else if (!data.tasks.some(t => !t.completed && t.id === selectedId)) {
       selectedId = "";
     }
     const selected = data.tasks.find(t => t.id === selectedId);
@@ -121,13 +126,14 @@ function mountFocusPanel() {
     state = snapshot;
     if (tasks) {
       data = tasks;
+      agenda.paint(data);
       el("summary").textContent = `今日专注：${data.todayCount} 次 · ${data.todayMinutes} 分钟`;
     }
     render();
     if (tasks && !el("picker").hidden) renderTasks();
   };
   el("binding").onclick = () => {
-    el("menu").hidden = true;
+    toggleMenu(false);
     el("search").value = "";
     el("picker").hidden = false;
     renderTasks();
@@ -137,14 +143,37 @@ function mountFocusPanel() {
   el("search").oninput = renderTasks;
   for (const id of ["recent", "tasks"]) el(id).onclick = () => { tab = id; renderTasks(); };
   el("mode").onchange = render;
-  el("more").onclick = () => { el("menu").hidden = !el("menu").hidden; };
+  const toggleMenu = show => {
+    el("menu").hidden = !show;
+    el("more").setAttribute("aria-expanded", String(show));
+    if (show) el("menu").querySelector("button").focus();
+  };
+  window.showDailyFlowPage = page => {
+    for (const id of ["inbox", "calendar", "focus"]) {
+      el(id + "-page").hidden = id !== page;
+      el("nav-" + id).setAttribute("aria-pressed", String(id === page));
+    }
+    toggleMenu(false);
+    el("picker").hidden = true;
+  };
+  for (const page of ["inbox", "calendar", "focus"]) {
+    el("nav-" + page).onclick = () => {
+      if (send("page", { page })) window.showDailyFlowPage(page);
+    };
+  }
+  el("more").onclick = () => toggleMenu(el("menu").hidden);
+  el("open-main").onclick = () => send("openMain");
+  el("open-settings").onclick = () => send("openSettings");
+  document.addEventListener("pointerdown", event => {
+    if (!el("menu").hidden && !el("menu").contains(event.target) && !el("more").contains(event.target)) toggleMenu(false);
+  });
   el("exit").onclick = () => send("exit");
   el("primary").onclick = () => send(state.isRunning ? "pause" : state.isPaused ? "resume" : "start");
   el("end").onclick = () => send("end");
   document.onkeydown = e => {
-    if (e.key !== "Escape") return;
+    if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("dialog[open]")) return;
     if (!el("picker").hidden) el("back").click();
-    else if (!el("menu").hidden) el("menu").hidden = true;
+    else if (!el("menu").hidden) { toggleMenu(false); el("more").focus(); }
     else send("dismiss");
   };
 }
@@ -152,7 +181,7 @@ function mountFocusPanel() {
 const panelHtml = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-dailyflow-panel'; style-src 'unsafe-inline'">
 <style>
-:root { color-scheme:light dark; font:14px -apple-system,BlinkMacSystemFont,sans-serif; --accent:#4c70ff; --line:color-mix(in srgb, CanvasText 7%, transparent); }
+:root { color-scheme:light dark; font:14px -apple-system,BlinkMacSystemFont,sans-serif; --accent:#4167dc; --accent-ink:light-dark(#315ac7,#9db3ff); --muted:color-mix(in srgb, CanvasText 60%, Canvas); --line:color-mix(in srgb, CanvasText 7%, transparent); }
 * { box-sizing:border-box } [hidden] { display:none!important }
 body { margin:0; background:Canvas; color:CanvasText; height:100vh; display:flex; flex-direction:column }
 header,footer,.tabs,.actions { display:flex; align-items:center; gap:8px }
@@ -161,29 +190,49 @@ select,button,input { font:inherit; color:inherit }
 button,select { border:0; cursor:pointer; background:transparent; padding:7px 10px; border-radius:7px }
 button:hover:enabled { background:var(--line) } button:disabled {cursor:default}
 button:focus-visible,select:focus-visible,input:focus-visible {outline:2px solid var(--accent)}
-select { font-size:18px; font-weight:650; padding-left:0 } #more {font-size:20px} #menu {position:absolute;right:12px;top:48px;z-index:3;background:Canvas;padding:5px;border:1px solid var(--line);border-radius:9px;box-shadow:0 4px 14px #0002}
+select { font-size:18px; font-weight:650; padding-left:0 }
+#menu {position:absolute;right:8px;bottom:56px;max-width:calc(100% - 16px);z-index:3;background:Canvas;padding:5px;border:1px solid var(--line);border-radius:9px;box-shadow:0 5px 20px #0003}
+#menu button {display:flex;align-items:center;gap:9px;width:100%;text-align:left;white-space:nowrap}
+#menu button span {color:var(--muted);width:16px;text-align:center}
+#menu hr {border:0;border-top:1px solid var(--line);margin:4px 3px}
 main {flex:1;min-height:0;display:flex;align-items:center;justify-content:space-evenly;flex-direction:column}
 #binding {max-width:88%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #ring {width:min(200px,40vh);aspect-ratio:1;display:grid;place-items:center;border-radius:50%;background:conic-gradient(var(--accent) var(--progress,0turn),var(--line) 0)}
 .face {width:calc(100% - 7px);height:calc(100% - 7px);border-radius:50%;background:Canvas;display:grid;align-content:center;justify-items:center;gap:4px}
 #time {font-size:40px;font-weight:450;font-variant-numeric:tabular-nums} small,#status,p {opacity:.72}
 .actions button {min-width:110px;min-height:36px;border-radius:999px;border:1px solid var(--line)} #primary {background:var(--accent);color:white;border-color:transparent} #primary:hover {filter:brightness(1.08)}
-footer {border:0;justify-content:space-around;font-size:12px}
-footer svg {width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2} footer span {opacity:.27} footer strong {color:var(--accent)}
+#focus-page {display:flex;flex-direction:column;flex:1;min-height:0}
+footer {border-top:1px solid var(--line);justify-content:space-between;gap:4px;padding:6px 10px}
+footer button {display:grid;justify-items:center;gap:2px;flex:1;padding:4px 0;color:var(--muted);font-size:10px}
+footer button[aria-pressed=true],footer button[aria-expanded=true] {color:var(--accent-ink);background:var(--line)}
+footer svg {display:block;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7}
 #picker {position:absolute;inset:55px 8px 45px;background:Canvas;border:1px solid var(--line);border-radius:12px;box-shadow:0 5px 18px #0002;padding:12px;display:flex;flex-direction:column;gap:8px}
 .tabs button[aria-pressed=true] {color:var(--accent);background:var(--line)} #back {margin-left:auto}
 input {background:Canvas;border:1px solid var(--line);border-radius:7px;padding:8px} #list {overflow:auto}
 .task {width:100%;display:flex;justify-content:space-between;align-items:center;text-align:left;gap:6px}
-.task span {overflow-wrap:anywhere} .task small {white-space:nowrap} .late {color:#bf5555}
+.task span {overflow-wrap:anywhere} .task small {white-space:nowrap} .late {color:light-dark(#b43c3c,#f48383)}
 h3 {font-size:12px;opacity:.65;margin:12px 8px 3px} #message {font-size:12px;text-align:center;color:#bf5555}
+${agendaStyles}
 </style></head><body>
-<header><select id="mode" aria-label="计时模式"><option value="pomodoro">番茄计时</option><option value="stopwatch">正计时</option></select><button id="more" aria-label="更多">···</button></header>
-<div id="menu" hidden><button id="exit">退出顶部显示</button></div>
+${agendaHtml}
+<section id="focus-page">
+<header><select id="mode" aria-label="计时模式"><option value="pomodoro">番茄计时</option><option value="stopwatch">正计时</option></select></header>
 <main><button id="binding">专注　›</button><div id="ring"><div class="face"><output id="time"></output><small id="status"></small></div></div>
-<div class="actions"><button id="primary">开始</button><button id="end" hidden>结束</button></div><small id="summary"></small></main><div id="message" role="status"></div>
-<footer aria-label="导航"><span aria-label="任务" aria-disabled="true"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="m7 12 3 3 7-7"/></svg></span><span aria-label="日历" aria-disabled="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M4 9h16m-13 5h2m3 0h2"/></svg></span><strong aria-label="专注"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="5" fill="currentColor"/></svg></strong><span aria-label="预留位置" aria-disabled="true">•••</span></footer>
+<div class="actions"><button id="primary">开始</button><button id="end" hidden>结束</button></div><small id="summary"></small></main></section><div id="message" role="status"></div>
+<div id="menu" aria-label="菜单栏功能" hidden>
+  <button id="open-main"><span aria-hidden="true">↗</span>打开 DailyFlow 主窗口</button>
+  <button id="open-settings"><span aria-hidden="true">⚙</span>DailyFlow 设置</button>
+  <hr>
+  <button id="exit"><span aria-hidden="true">⏻</span>退出顶部显示</button>
+</div>
+<footer aria-label="导航">
+  <button id="nav-inbox" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="m7 12 3 3 7-7"/></svg>待办</button>
+  <button id="nav-calendar" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M4 10h16m-13 5h3m3 0h3"/></svg>日历</button>
+  <button id="nav-focus" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/></svg>专注</button>
+  <button id="more" aria-expanded="false" aria-controls="menu"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>更多</button>
+</footer>
 <section id="picker" aria-label="选择专注任务" hidden><div class="tabs"><button id="recent">最近</button><button id="tasks">任务</button><button id="back" aria-label="返回">返回</button></div>
 <input id="search" type="search" placeholder="搜索任务" aria-label="搜索任务"><div id="list"></div></section>
-<script nonce="dailyflow-panel">window.askFocusCredit = ${askFocusCredit.toString()}; (${mountFocusPanel.toString()})();</script></body></html>`;
+<script nonce="dailyflow-panel">window.askFocusCredit = ${askFocusCredit.toString()}; const mountAgendaPanel = ${mountAgendaPanel.toString()}; (${mountFocusPanel.toString()})();</script></body></html>`;
 
 module.exports = { panelHtml };

@@ -31446,10 +31446,248 @@ var require_desktop_focus_display = __commonJS({
   }
 });
 
+// src/mac-agenda-panel.js
+var require_mac_agenda_panel = __commonJS({
+  "src/mac-agenda-panel.js"(exports2, module2) {
+    function mountAgendaPanel(el, send) {
+      const filters = { inbox: "\u6536\u96C6\u7BB1", today: "\u4ECA\u5929", next7: "\u6700\u8FD1 7 \u5929" };
+      let data;
+      let selectedDate;
+      let filter = "inbox";
+      let sort = "due";
+      let calendarAdding = false;
+      const timeFormat = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+      const toDay = (date) => Date.parse(date) / 864e5;
+      const dayLabel = (date) => `${Number(date.slice(5, 7))}\u6708${Number(date.slice(8))}\u65E5`;
+      const node = (tag, label, className) => {
+        const element = document.createElement(tag);
+        if (label) element.textContent = label;
+        if (className) element.className = className;
+        return element;
+      };
+      function taskRow(task) {
+        const row = node("div", "", task.completed ? "agenda-row done" : "agenda-row");
+        const checkbox = node("button", task.completed ? "\u2713" : "", "agenda-check");
+        checkbox.type = "button";
+        checkbox.setAttribute("role", "checkbox");
+        checkbox.setAttribute("aria-checked", String(task.completed));
+        checkbox.setAttribute("aria-label", `${task.completed ? "\u6062\u590D" : "\u5B8C\u6210"} ${task.title}`);
+        checkbox.onclick = () => send("completeTask", { taskId: task.id, completed: !task.completed });
+        const title = node("button", task.title, "agenda-title");
+        title.type = "button";
+        title.onclick = () => send("openMain", { taskId: task.id });
+        row.append(checkbox, title);
+        if (task.dueDate) {
+          const overdue = !task.completed && task.dueDate < data.today;
+          const label = overdue ? `${toDay(data.today) - toDay(task.dueDate)} \u5929` : task.dueDate === data.today ? "\u4ECA\u5929" : dayLabel(task.dueDate);
+          const date = node("span", label, overdue ? "late" : task.dueDate === data.today ? "agenda-today" : "muted");
+          row.append(date);
+        }
+        return row;
+      }
+      function group(list, label, tasks) {
+        if (!tasks.length) return;
+        list.append(node("h3", label));
+        for (const task of tasks) list.append(taskRow(task));
+      }
+      function renderInbox() {
+        if (!data) return;
+        const list = el("inbox-list");
+        const tasks = data.tasks.slice().sort((a, b) => {
+          if (sort === "title") return a.title.localeCompare(b.title, "zh-CN");
+          if (sort === "created") return b.createdAt.localeCompare(a.createdAt);
+          return (a.dueDate || "").localeCompare(b.dueDate || "") || (a.listOrderAt || a.createdAt).localeCompare(b.listOrderAt || b.createdAt);
+        });
+        list.replaceChildren();
+        const todo = tasks.filter((task) => !task.completed);
+        if (filter !== "next7") group(list, "\u5DF2\u8FC7\u671F", todo.filter((task) => task.dueDate && task.dueDate < data.today));
+        group(list, "\u4ECA\u5929", todo.filter((task) => task.dueDate === data.today));
+        if (filter !== "today") {
+          group(list, "\u672A\u6765", todo.filter((task) => task.dueDate > data.today && (filter !== "next7" || toDay(task.dueDate) - toDay(data.today) <= 7)));
+        }
+        if (filter === "inbox") {
+          group(list, "\u65E0\u65E5\u671F", todo.filter((task) => !task.dueDate));
+          if (data.showCompleted) group(list, "\u5DF2\u5B8C\u6210", tasks.filter((task) => task.completed));
+        }
+        if (!list.childElementCount) list.append(node("p", "\u6682\u65E0\u5F85\u529E", "empty"));
+        el("inbox-input").placeholder = `\u6DFB\u52A0\u81F3\u300C${filters[filter]}\u300D`;
+      }
+      function renderDay() {
+        const list = el("calendar-list");
+        list.replaceChildren();
+        el("day-label").textContent = dayLabel(selectedDate);
+        const tasks = data.tasks.filter((task) => task.dueDate === selectedDate);
+        for (const task of tasks.filter((task2) => !task2.completed)) list.append(taskRow(task));
+        const records = data.records.filter((record) => record.date === selectedDate);
+        if (records.length) list.append(node("h3", "\u4E13\u6CE8\u8BB0\u5F55"));
+        for (const record of records) {
+          const row = node("div", "", "agenda-row record");
+          const range = `${timeFormat.format(new Date(record.startedAt))}\u2013${timeFormat.format(new Date(record.endedAt))}`;
+          row.append(node("span", "\u25F7"), node("span", record.title, "record-title"), node("small", `${range} \xB7 ${record.minutes} \u5206\u949F`));
+          list.append(row);
+        }
+        group(list, "\u5DF2\u5B8C\u6210", tasks.filter((task) => task.completed));
+        if (!list.childElementCount) list.append(node("p", "\u8FD9\u4E00\u5929\u6CA1\u6709\u5F85\u529E\u6216\u4E13\u6CE8\u8BB0\u5F55", "empty"));
+      }
+      function renderCalendar() {
+        if (!data) return;
+        const { cells, label, weekStartsOn } = data.calendar;
+        el("month-label").textContent = label;
+        const grid = el("calendar-grid");
+        grid.replaceChildren();
+        const weekdays = weekStartsOn === "sunday" ? "\u65E5\u4E00\u4E8C\u4E09\u56DB\u4E94\u516D" : "\u4E00\u4E8C\u4E09\u56DB\u4E94\u516D\u65E5";
+        for (const weekday of weekdays) grid.append(node("span", weekday, "weekday"));
+        const activity = /* @__PURE__ */ new Set([
+          ...data.tasks.map((task) => task.dueDate),
+          ...data.records.map((record) => record.date)
+        ]);
+        for (const cell of cells) {
+          const button = node("button", "", "calendar-day");
+          button.type = "button";
+          button.classList.toggle("muted", !cell.inMonth);
+          button.classList.toggle("has-activity", activity.has(cell.date));
+          button.setAttribute("aria-label", cell.date);
+          button.setAttribute("aria-pressed", String(cell.date === selectedDate));
+          if (cell.date === data.today) button.setAttribute("aria-current", "date");
+          button.append(node("span", String(Number(cell.date.slice(8)))), node("small", cell.lunar));
+          button.onclick = () => {
+            selectedDate = cell.date;
+            for (const day of grid.querySelectorAll("button[aria-pressed=true]")) day.setAttribute("aria-pressed", "false");
+            button.setAttribute("aria-pressed", "true");
+            renderDay();
+          };
+          grid.append(button);
+        }
+        renderDay();
+      }
+      function toggleCalendarAdd(show) {
+        calendarAdding = show;
+        el("calendar-form").hidden = !show;
+        el("calendar-add").setAttribute("aria-expanded", String(show));
+        if (show) el("calendar-input").focus();
+      }
+      for (const [id, date] of [["inbox", () => filter === "inbox" ? null : data.today], ["calendar", () => selectedDate]]) {
+        el(id + "-form").onsubmit = (event) => {
+          event.preventDefault();
+          const title = el(id + "-input").value.trim();
+          if (title) send("addTask", { title, dueDate: date(), form: id });
+        };
+      }
+      el("inbox-filter").onchange = () => {
+        filter = el("inbox-filter").value;
+        renderInbox();
+      };
+      el("inbox-sort").onchange = () => {
+        sort = el("inbox-sort").value;
+        renderInbox();
+      };
+      el("calendar-add").onclick = () => toggleCalendarAdd(!calendarAdding);
+      el("month-previous").onclick = () => send("month", { step: -1 });
+      el("month-next").onclick = () => send("month", { step: 1 });
+      el("month-today").onclick = () => {
+        if (send("month", { step: 0 })) {
+          selectedDate = data.today;
+          renderCalendar();
+        }
+      };
+      return {
+        paint(next) {
+          const monthChanged = next.calendar.label !== data?.calendar.label;
+          data = next;
+          if (!selectedDate) selectedDate = next.today;
+          if (monthChanged && !next.calendar.cells.some((cell) => cell.date === selectedDate && cell.inMonth)) {
+            selectedDate = next.calendar.cells.find((cell) => cell.inMonth).date;
+          }
+          renderInbox();
+          renderCalendar();
+        },
+        saved(kind, title, form) {
+          if (kind !== "addTask") return;
+          const input = el(form + "-input");
+          if (input?.value.trim() === title) input.value = "";
+        }
+      };
+    }
+    var agendaHtml = `
+<section id="inbox-page" class="agenda" hidden>
+  <header>
+    <select id="inbox-filter" aria-label="\u4EFB\u52A1\u8303\u56F4"><option value="inbox">\u6536\u96C6\u7BB1</option><option value="today">\u4ECA\u5929</option><option value="next7">\u6700\u8FD1 7 \u5929</option></select>
+    <label class="sort-label"><span aria-hidden="true">\u21C5</span><select id="inbox-sort" aria-label="\u4EFB\u52A1\u6392\u5E8F"><option value="due">\u6309\u65E5\u671F\u6392\u5E8F</option><option value="created">\u6700\u8FD1\u521B\u5EFA</option><option value="title">\u6309\u6807\u9898\u6392\u5E8F</option></select></label>
+  </header>
+  <form id="inbox-form" class="agenda-form"><input id="inbox-input" aria-label="\u5F85\u529E\u6807\u9898" autocomplete="off" maxlength="1000"><button aria-label="\u6DFB\u52A0\u5F85\u529E" title="\u6DFB\u52A0\u5F85\u529E">+</button></form>
+  <div class="agenda-scroll" id="inbox-list"></div>
+</section>
+<section id="calendar-page" class="agenda" hidden>
+  <header>
+    <strong id="month-label"></strong>
+    <div class="calendar-tools">
+      <button id="calendar-add" aria-label="\u65B0\u589E\u9009\u4E2D\u65E5\u671F\u7684\u5F85\u529E" aria-expanded="false" title="\u6DFB\u52A0\u5F85\u529E">+</button>
+      <button id="month-previous" aria-label="\u4E0A\u4E2A\u6708" title="\u4E0A\u4E2A\u6708">\u2039</button>
+      <button id="month-today" aria-label="\u56DE\u5230\u4ECA\u5929" title="\u56DE\u5230\u4ECA\u5929">\xB7</button>
+      <button id="month-next" aria-label="\u4E0B\u4E2A\u6708" title="\u4E0B\u4E2A\u6708">\u203A</button>
+    </div>
+  </header>
+  <div class="agenda-scroll calendar-scroll">
+    <div id="calendar-grid" aria-label="\u6708\u5386"></div>
+    <div class="agenda-day">
+      <h3 id="day-label"></h3>
+      <form id="calendar-form" class="agenda-form" hidden><input id="calendar-input" aria-label="\u5F53\u5929\u5F85\u529E\u6807\u9898" placeholder="\u6DFB\u52A0\u5F53\u5929\u5F85\u529E" autocomplete="off" maxlength="1000"><button aria-label="\u521B\u5EFA\u5F53\u5929\u5F85\u529E">+</button></form>
+      <div id="calendar-list"></div>
+    </div>
+  </div>
+</section>`;
+    var agendaStyles = `
+.agenda { flex:1; min-height:0; display:flex; flex-direction:column; }
+.agenda header { min-height:55px; }
+.agenda header strong { font-size:18px; letter-spacing:.02em; }
+.sort-label { display:flex; align-items:center; color:var(--muted); gap:4px; font-size:12px; }
+.sort-label select { font-size:12px; font-weight:400; padding:5px 0; }
+.agenda-form { display:flex; margin:0 14px 6px; border:1px solid var(--line); border-radius:8px; background:var(--line); }
+.agenda-form input { background:none; border:0; width:100%; min-width:0; }
+.agenda-form button { color:var(--accent-ink); min-width:34px; padding:2px 8px; font-size:18px; }
+.agenda-scroll { flex:1; min-height:0; overflow:auto; padding:0 12px 10px; scrollbar-width:thin; }
+.agenda-scroll h3 { color:var(--muted); opacity:1; margin:13px 6px 4px; font-weight:550; }
+.agenda-row { min-height:33px; display:flex; gap:8px; align-items:center; padding:1px 6px; border-bottom:1px solid var(--line); }
+.agenda-row > span:not(.record-title) { flex:none; font-size:11px; }
+.agenda-check { flex:none; display:grid; place-items:center; width:16px; height:16px; border:1px solid var(--muted); border-radius:4px; padding:0; line-height:1; }
+.agenda-check[aria-checked=true] { color:white; border-color:var(--accent); background:var(--accent); }
+.agenda-title { min-width:0; flex:1; text-align:left; padding:5px 0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.done .agenda-title { color:var(--muted); text-decoration:line-through; }
+.muted { color:var(--muted); }
+.agenda-today { color:var(--accent-ink); }
+.empty { margin:12px 6px; color:var(--muted); opacity:1; font-size:12px; }
+.calendar-scroll { padding-inline:13px; display:flex; flex-direction:column; overflow:hidden; }
+.calendar-tools { display:flex; align-items:center; gap:1px; }
+.calendar-tools button { padding:0; width:25px; height:28px; font-size:19px; color:var(--muted); }
+#month-today { font-weight:800; }
+#calendar-grid { flex:none; display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); column-gap:2px; row-gap:2px; margin-bottom:12px; }
+.weekday { text-align:center; color:var(--muted); font-size:11px; line-height:21px; }
+.calendar-day { position:relative; display:grid; align-content:center; justify-items:center; padding:0; height:32px; line-height:1; border-radius:7px; font-size:13px; }
+.calendar-day small { font-size:9px; margin-top:2px; }
+.calendar-day[aria-current=date] { color:var(--accent-ink); box-shadow:inset 0 0 0 1px var(--accent); }
+.calendar-day[aria-pressed=true] { background:var(--accent); color:#fff; }
+.calendar-day[aria-pressed=true]:hover { background:var(--accent); }
+.has-activity::after { content:""; position:absolute; bottom:2px; right:3px; width:3px; height:3px; border-radius:50%; background:currentColor; }
+.agenda-day { display:flex; flex:1; flex-direction:column; min-height:0; border-top:1px solid var(--line); }
+#calendar-list { min-height:0; overflow:auto; scrollbar-width:thin; }
+.agenda-day .agenda-form { margin:5px 0; }
+.record { color:var(--muted); }
+.record-title { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.record small { white-space:nowrap; font-size:10px; }
+@media (max-height:420px) {
+  .calendar-scroll { display:block; overflow:auto; }
+  .agenda-day { display:block; }
+}
+`;
+    module2.exports = { mountAgendaPanel, agendaHtml, agendaStyles };
+  }
+});
+
 // src/mac-focus-panel.js
 var require_mac_focus_panel = __commonJS({
   "src/mac-focus-panel.js"(exports2, module2) {
     var { askFocusCredit: askFocusCredit2 } = require_focus_credit_dialog();
+    var { mountAgendaPanel, agendaHtml, agendaStyles } = require_mac_agenda_panel();
     function mountFocusPanel() {
       const el = (id) => document.getElementById(id);
       let state;
@@ -31459,15 +31697,17 @@ var require_mac_focus_panel = __commonJS({
       let receive;
       let pending;
       let busy = false;
-      const send = (kind) => {
-        if (busy) return;
+      const send = (kind, fields) => {
+        if (busy) return false;
+        el("message").textContent = "";
         busy = true;
         const action = {
           kind,
           taskId: selectedId,
           mode: el("mode").value,
           sessionId: state.activeFocus?.sessionId,
-          revision: state.activeFocus?.revision
+          revision: state.activeFocus?.revision,
+          ...fields
         };
         if (receive) {
           const resolve = receive;
@@ -31476,7 +31716,10 @@ var require_mac_focus_panel = __commonJS({
         } else {
           pending = action;
         }
+        return true;
       };
+      const agenda = mountAgendaPanel(el, send);
+      window.focusActionDone = agenda.saved;
       window.nextFocusAction = () => {
         if (pending) {
           const action = pending;
@@ -31516,7 +31759,7 @@ var require_mac_focus_panel = __commonJS({
         const list = el("list");
         list.replaceChildren();
         const query = el("search").value.trim().toLocaleLowerCase();
-        let tasks = data.tasks.filter((t) => t.title.toLocaleLowerCase().includes(query));
+        let tasks = data.tasks.filter((t) => !t.completed && t.title.toLocaleLowerCase().includes(query));
         if (tab === "recent") {
           const byId = new Map(tasks.map((t) => [t.id, t]));
           tasks = data.recent.map((id) => byId.get(id)).filter(Boolean);
@@ -31553,7 +31796,7 @@ var require_mac_focus_panel = __commonJS({
         if (active) {
           selectedId = state.taskId || "";
           el("mode").value = state.mode;
-        } else if (!data.tasks.some((t) => t.id === selectedId)) {
+        } else if (!data.tasks.some((t) => !t.completed && t.id === selectedId)) {
           selectedId = "";
         }
         const selected = data.tasks.find((t) => t.id === selectedId);
@@ -31575,13 +31818,14 @@ var require_mac_focus_panel = __commonJS({
         state = snapshot;
         if (tasks) {
           data = tasks;
+          agenda.paint(data);
           el("summary").textContent = `\u4ECA\u65E5\u4E13\u6CE8\uFF1A${data.todayCount} \u6B21 \xB7 ${data.todayMinutes} \u5206\u949F`;
         }
         render();
         if (tasks && !el("picker").hidden) renderTasks();
       };
       el("binding").onclick = () => {
-        el("menu").hidden = true;
+        toggleMenu(false);
         el("search").value = "";
         el("picker").hidden = false;
         renderTasks();
@@ -31597,23 +31841,46 @@ var require_mac_focus_panel = __commonJS({
         renderTasks();
       };
       el("mode").onchange = render;
-      el("more").onclick = () => {
-        el("menu").hidden = !el("menu").hidden;
+      const toggleMenu = (show) => {
+        el("menu").hidden = !show;
+        el("more").setAttribute("aria-expanded", String(show));
+        if (show) el("menu").querySelector("button").focus();
       };
+      window.showDailyFlowPage = (page) => {
+        for (const id of ["inbox", "calendar", "focus"]) {
+          el(id + "-page").hidden = id !== page;
+          el("nav-" + id).setAttribute("aria-pressed", String(id === page));
+        }
+        toggleMenu(false);
+        el("picker").hidden = true;
+      };
+      for (const page of ["inbox", "calendar", "focus"]) {
+        el("nav-" + page).onclick = () => {
+          if (send("page", { page })) window.showDailyFlowPage(page);
+        };
+      }
+      el("more").onclick = () => toggleMenu(el("menu").hidden);
+      el("open-main").onclick = () => send("openMain");
+      el("open-settings").onclick = () => send("openSettings");
+      document.addEventListener("pointerdown", (event) => {
+        if (!el("menu").hidden && !el("menu").contains(event.target) && !el("more").contains(event.target)) toggleMenu(false);
+      });
       el("exit").onclick = () => send("exit");
       el("primary").onclick = () => send(state.isRunning ? "pause" : state.isPaused ? "resume" : "start");
       el("end").onclick = () => send("end");
       document.onkeydown = (e) => {
-        if (e.key !== "Escape") return;
+        if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("dialog[open]")) return;
         if (!el("picker").hidden) el("back").click();
-        else if (!el("menu").hidden) el("menu").hidden = true;
-        else send("dismiss");
+        else if (!el("menu").hidden) {
+          toggleMenu(false);
+          el("more").focus();
+        } else send("dismiss");
       };
     }
     var panelHtml = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-dailyflow-panel'; style-src 'unsafe-inline'">
 <style>
-:root { color-scheme:light dark; font:14px -apple-system,BlinkMacSystemFont,sans-serif; --accent:#4c70ff; --line:color-mix(in srgb, CanvasText 7%, transparent); }
+:root { color-scheme:light dark; font:14px -apple-system,BlinkMacSystemFont,sans-serif; --accent:#4167dc; --accent-ink:light-dark(#315ac7,#9db3ff); --muted:color-mix(in srgb, CanvasText 60%, Canvas); --line:color-mix(in srgb, CanvasText 7%, transparent); }
 * { box-sizing:border-box } [hidden] { display:none!important }
 body { margin:0; background:Canvas; color:CanvasText; height:100vh; display:flex; flex-direction:column }
 header,footer,.tabs,.actions { display:flex; align-items:center; gap:8px }
@@ -31622,30 +31889,50 @@ select,button,input { font:inherit; color:inherit }
 button,select { border:0; cursor:pointer; background:transparent; padding:7px 10px; border-radius:7px }
 button:hover:enabled { background:var(--line) } button:disabled {cursor:default}
 button:focus-visible,select:focus-visible,input:focus-visible {outline:2px solid var(--accent)}
-select { font-size:18px; font-weight:650; padding-left:0 } #more {font-size:20px} #menu {position:absolute;right:12px;top:48px;z-index:3;background:Canvas;padding:5px;border:1px solid var(--line);border-radius:9px;box-shadow:0 4px 14px #0002}
+select { font-size:18px; font-weight:650; padding-left:0 }
+#menu {position:absolute;right:8px;bottom:56px;max-width:calc(100% - 16px);z-index:3;background:Canvas;padding:5px;border:1px solid var(--line);border-radius:9px;box-shadow:0 5px 20px #0003}
+#menu button {display:flex;align-items:center;gap:9px;width:100%;text-align:left;white-space:nowrap}
+#menu button span {color:var(--muted);width:16px;text-align:center}
+#menu hr {border:0;border-top:1px solid var(--line);margin:4px 3px}
 main {flex:1;min-height:0;display:flex;align-items:center;justify-content:space-evenly;flex-direction:column}
 #binding {max-width:88%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #ring {width:min(200px,40vh);aspect-ratio:1;display:grid;place-items:center;border-radius:50%;background:conic-gradient(var(--accent) var(--progress,0turn),var(--line) 0)}
 .face {width:calc(100% - 7px);height:calc(100% - 7px);border-radius:50%;background:Canvas;display:grid;align-content:center;justify-items:center;gap:4px}
 #time {font-size:40px;font-weight:450;font-variant-numeric:tabular-nums} small,#status,p {opacity:.72}
 .actions button {min-width:110px;min-height:36px;border-radius:999px;border:1px solid var(--line)} #primary {background:var(--accent);color:white;border-color:transparent} #primary:hover {filter:brightness(1.08)}
-footer {border:0;justify-content:space-around;font-size:12px}
-footer svg {width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2} footer span {opacity:.27} footer strong {color:var(--accent)}
+#focus-page {display:flex;flex-direction:column;flex:1;min-height:0}
+footer {border-top:1px solid var(--line);justify-content:space-between;gap:4px;padding:6px 10px}
+footer button {display:grid;justify-items:center;gap:2px;flex:1;padding:4px 0;color:var(--muted);font-size:10px}
+footer button[aria-pressed=true],footer button[aria-expanded=true] {color:var(--accent-ink);background:var(--line)}
+footer svg {display:block;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7}
 #picker {position:absolute;inset:55px 8px 45px;background:Canvas;border:1px solid var(--line);border-radius:12px;box-shadow:0 5px 18px #0002;padding:12px;display:flex;flex-direction:column;gap:8px}
 .tabs button[aria-pressed=true] {color:var(--accent);background:var(--line)} #back {margin-left:auto}
 input {background:Canvas;border:1px solid var(--line);border-radius:7px;padding:8px} #list {overflow:auto}
 .task {width:100%;display:flex;justify-content:space-between;align-items:center;text-align:left;gap:6px}
-.task span {overflow-wrap:anywhere} .task small {white-space:nowrap} .late {color:#bf5555}
+.task span {overflow-wrap:anywhere} .task small {white-space:nowrap} .late {color:light-dark(#b43c3c,#f48383)}
 h3 {font-size:12px;opacity:.65;margin:12px 8px 3px} #message {font-size:12px;text-align:center;color:#bf5555}
+${agendaStyles}
 </style></head><body>
-<header><select id="mode" aria-label="\u8BA1\u65F6\u6A21\u5F0F"><option value="pomodoro">\u756A\u8304\u8BA1\u65F6</option><option value="stopwatch">\u6B63\u8BA1\u65F6</option></select><button id="more" aria-label="\u66F4\u591A">\xB7\xB7\xB7</button></header>
-<div id="menu" hidden><button id="exit">\u9000\u51FA\u9876\u90E8\u663E\u793A</button></div>
+${agendaHtml}
+<section id="focus-page">
+<header><select id="mode" aria-label="\u8BA1\u65F6\u6A21\u5F0F"><option value="pomodoro">\u756A\u8304\u8BA1\u65F6</option><option value="stopwatch">\u6B63\u8BA1\u65F6</option></select></header>
 <main><button id="binding">\u4E13\u6CE8\u3000\u203A</button><div id="ring"><div class="face"><output id="time"></output><small id="status"></small></div></div>
-<div class="actions"><button id="primary">\u5F00\u59CB</button><button id="end" hidden>\u7ED3\u675F</button></div><small id="summary"></small></main><div id="message" role="status"></div>
-<footer aria-label="\u5BFC\u822A"><span aria-label="\u4EFB\u52A1" aria-disabled="true"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="m7 12 3 3 7-7"/></svg></span><span aria-label="\u65E5\u5386" aria-disabled="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M4 9h16m-13 5h2m3 0h2"/></svg></span><strong aria-label="\u4E13\u6CE8"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="5" fill="currentColor"/></svg></strong><span aria-label="\u9884\u7559\u4F4D\u7F6E" aria-disabled="true">\u2022\u2022\u2022</span></footer>
+<div class="actions"><button id="primary">\u5F00\u59CB</button><button id="end" hidden>\u7ED3\u675F</button></div><small id="summary"></small></main></section><div id="message" role="status"></div>
+<div id="menu" aria-label="\u83DC\u5355\u680F\u529F\u80FD" hidden>
+  <button id="open-main"><span aria-hidden="true">\u2197</span>\u6253\u5F00 DailyFlow \u4E3B\u7A97\u53E3</button>
+  <button id="open-settings"><span aria-hidden="true">\u2699</span>DailyFlow \u8BBE\u7F6E</button>
+  <hr>
+  <button id="exit"><span aria-hidden="true">\u23FB</span>\u9000\u51FA\u9876\u90E8\u663E\u793A</button>
+</div>
+<footer aria-label="\u5BFC\u822A">
+  <button id="nav-inbox" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="m7 12 3 3 7-7"/></svg>\u5F85\u529E</button>
+  <button id="nav-calendar" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M4 10h16m-13 5h3m3 0h3"/></svg>\u65E5\u5386</button>
+  <button id="nav-focus" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/></svg>\u4E13\u6CE8</button>
+  <button id="more" aria-expanded="false" aria-controls="menu"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>\u66F4\u591A</button>
+</footer>
 <section id="picker" aria-label="\u9009\u62E9\u4E13\u6CE8\u4EFB\u52A1" hidden><div class="tabs"><button id="recent">\u6700\u8FD1</button><button id="tasks">\u4EFB\u52A1</button><button id="back" aria-label="\u8FD4\u56DE">\u8FD4\u56DE</button></div>
 <input id="search" type="search" placeholder="\u641C\u7D22\u4EFB\u52A1" aria-label="\u641C\u7D22\u4EFB\u52A1"><div id="list"></div></section>
-<script nonce="dailyflow-panel">window.askFocusCredit = ${askFocusCredit2.toString()}; (${mountFocusPanel.toString()})();</script></body></html>`;
+<script nonce="dailyflow-panel">window.askFocusCredit = ${askFocusCredit2.toString()}; const mountAgendaPanel = ${mountAgendaPanel.toString()}; (${mountFocusPanel.toString()})();</script></body></html>`;
     module2.exports = { panelHtml };
   }
 });
@@ -31654,11 +31941,12 @@ h3 {font-size:12px;opacity:.65;margin:12px 8px 3px} #message {font-size:12px;tex
 var require_mac_focus_menu = __commonJS({
   "src/mac-focus-menu.js"(exports2, module2) {
     var tomatoIcon = require_focus_tomato();
-    var { formatLocalDate } = require_core();
+    var core2 = require_core();
     var { panelHtml } = require_mac_focus_panel();
     var MacFocusMenu2 = class {
-      constructor({ timer, getElectron, getData, onError }) {
-        Object.assign(this, { timer, getElectron, getData, onError });
+      constructor({ timer, getElectron, getData, setData, openMain, openSettings, onError }) {
+        Object.assign(this, { timer, getElectron, getData, setData, openMain, openSettings, onError });
+        this.activePage = "focus";
         this.sessionId = null;
         this.tray = null;
         this.panel = null;
@@ -31698,16 +31986,44 @@ var require_mac_focus_menu = __commonJS({
       async paint(snapshot) {
         const view = this.panel.webContents;
         const data = this.getData();
-        const today = formatLocalDate(/* @__PURE__ */ new Date());
+        const today = core2.formatLocalDate(/* @__PURE__ */ new Date());
         let taskData;
-        if (this.sentData !== data || this.today !== today) {
-          const tasks = data.tasks.filter((task) => !task.completed).map(({ id, title, dueDate }) => ({ id, title, dueDate }));
+        if (this.sentData !== data || this.today !== today || !this.sentMonth) {
+          const tasks = data.tasks.map(({ id, title, dueDate, completed, createdAt, listOrderAt }) => ({ id, title, dueDate, completed, createdAt, listOrderAt }));
           const recent = [...new Set(data.focusSessions.slice().reverse().flatMap((s) => [s.taskId, ...(s.allocations || []).slice().reverse().map((part) => part.taskId)]).filter(Boolean))];
-          const sessions = data.focusSessions.filter((s) => formatLocalDate(new Date(s.startedAt)) === today);
-          const todayMinutes = sessions.reduce((sum, s) => sum + s.actualMinutes, 0);
-          taskData = { tasks, recent, today, todayMinutes, todayCount: sessions.length };
+          const titles = new Map(tasks.map((task) => [task.id, task.title]));
+          const records = data.focusSessions.map((session) => ({
+            date: core2.formatLocalDate(new Date(session.startedAt)),
+            startedAt: session.startedAt,
+            endedAt: session.endedAt,
+            minutes: session.actualMinutes,
+            title: titles.get(session.taskId) || "\u81EA\u7531\u4E13\u6CE8"
+          })).reverse();
+          const sessions = records.filter((record) => record.date === today);
+          const todayMinutes = sessions.reduce((sum, session) => sum + session.minutes, 0);
+          const month = this.month || core2.parseLocalDate(today);
+          const weekStartsOn = data.settings.weekStartsOn;
+          const cells = core2.getMonthGrid(month.getFullYear(), month.getMonth(), weekStartsOn);
+          while (cells.length < 42) {
+            cells.push({ date: core2.formatLocalDate(core2.addDays(core2.parseLocalDate(cells.at(-1).date), 1)), inMonth: false });
+          }
+          taskData = {
+            tasks,
+            recent,
+            records,
+            today,
+            todayMinutes,
+            todayCount: sessions.length,
+            showCompleted: data.settings.showCompletedTasks,
+            calendar: {
+              label: `${month.getFullYear()}\u5E74${month.getMonth() + 1}\u6708`,
+              weekStartsOn,
+              cells: cells.map((cell) => ({ ...cell, lunar: core2.formatLunarDay(cell.date) }))
+            }
+          };
           this.sentData = data;
           this.today = today;
+          this.sentMonth = true;
         }
         const state = JSON.stringify(snapshot);
         if (!taskData && this.lastState === state) return;
@@ -31746,7 +32062,7 @@ var require_mac_focus_menu = __commonJS({
           show: false,
           alwaysOnTop: true,
           skipTaskbar: true,
-          title: "DailyFlow \u4E13\u6CE8",
+          title: "DailyFlow \u83DC\u5355\u680F",
           webPreferences: { sandbox: true, nodeIntegration: false, contextIsolation: true }
         });
         this.panel = win;
@@ -31766,9 +32082,11 @@ var require_mac_focus_menu = __commonJS({
           if (this.panel !== win) return;
           await this.paint(this.timer.snapshot());
           if (this.panel !== win) return;
+          await win.webContents.executeJavaScript(`window.showDailyFlowPage(${JSON.stringify(this.activePage)})`);
+          if (this.panel !== win) return;
           this.ready = true;
           win.setBounds(this.panelBounds(anchor));
-          win.showInactive();
+          win.show();
           this.update(this.timer.snapshot());
           await this.listen(win);
         } catch (error) {
@@ -31782,6 +32100,7 @@ var require_mac_focus_menu = __commonJS({
         while (this.panel === win) {
           const action = await win.webContents.executeJavaScript("window.nextFocusAction()");
           if (this.panel !== win) return;
+          if (!action || typeof action.kind !== "string") continue;
           if (action.kind === "exit") {
             this.close();
             return;
@@ -31790,8 +32109,15 @@ var require_mac_focus_menu = __commonJS({
             this.destroyPanel();
             return;
           }
-          const current = this.timer.snapshot();
           try {
+            if (await this.handleAgendaAction(action)) {
+              if (this.panel === win) {
+                await this.paint(this.timer.snapshot());
+                await win.webContents.executeJavaScript(`window.focusActionDone(${JSON.stringify(action.kind)},${JSON.stringify(action.title || "")},${JSON.stringify(action.form || "")})`);
+              }
+              continue;
+            }
+            const current = this.timer.snapshot();
             if (action.kind === "start" && !current.activeFocus) {
               const task = this.getData().tasks.find((t) => t.id === action.taskId && !t.completed);
               if (!action.taskId || task) {
@@ -31809,8 +32135,48 @@ var require_mac_focus_menu = __commonJS({
           } catch (error) {
             console.warn("DailyFlow menu action", error);
             if (this.panel === win) await win.webContents.executeJavaScript("window.focusActionError()");
+            else if (action.kind === "openSettings" || action.kind === "openMain") this.onError(error);
           }
           if (this.panel === win) await this.paint(this.timer.snapshot());
+        }
+      }
+      async handleAgendaAction(action) {
+        switch (action.kind) {
+          case "page":
+            if (["inbox", "calendar", "focus"].includes(action.page)) this.activePage = action.page;
+            return true;
+          case "month": {
+            const today = core2.parseLocalDate(this.today);
+            const month = this.month || today;
+            this.month = action.step === -1 || action.step === 1 ? new Date(month.getFullYear(), month.getMonth() + action.step, 1) : today;
+            this.sentMonth = false;
+            return true;
+          }
+          case "addTask": {
+            const due = core2.parseLocalDate(action.dueDate);
+            if (action.dueDate && (!due || core2.formatLocalDate(due) !== action.dueDate)) {
+              throw new Error("Invalid task date");
+            }
+            await this.setData(core2.createTask(this.getData(), { title: action.title, dueDate: action.dueDate || null }));
+            return true;
+          }
+          case "completeTask": {
+            const data = this.getData();
+            if (typeof action.completed === "boolean" && data.tasks.some((task) => task.id === action.taskId)) {
+              await this.setData(core2.completeTask(data, action.taskId, action.completed));
+            }
+            return true;
+          }
+          case "openMain":
+            this.destroyPanel();
+            await this.openMain(typeof action.taskId === "string" ? action.taskId : null);
+            return true;
+          case "openSettings":
+            this.destroyPanel();
+            await this.openSettings();
+            return true;
+          default:
+            return false;
         }
       }
       destroyPanel() {
@@ -31819,6 +32185,8 @@ var require_mac_focus_menu = __commonJS({
         this.ready = false;
         this.sentData = null;
         this.lastState = "";
+        this.sentMonth = false;
+        this.month = null;
         if (win && !win.isDestroyed()) win.destroy();
       }
       close() {
@@ -31881,7 +32249,21 @@ var DailyFlowPlugin = class extends Plugin {
           new Notice("\u684C\u9762\u8BA1\u65F6\u663E\u793A\u672A\u80FD\u6253\u5F00\uFF0C\u4E13\u6CE8\u4ECD\u5728\u7EE7\u7EED\u3002\u8BF7\u68C0\u67E5 Obsidian \u684C\u9762\u7248\u672C\u3002");
         }
       };
-      this.desktopFocus = Platform.isMacOS ? new MacFocusMenu(options) : new DesktopFocusDisplay({ ...options, getIcon });
+      this.desktopFocus = Platform.isMacOS ? new MacFocusMenu({
+        ...options,
+        setData: async (data) => {
+          await this.setDailyData(data);
+          for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)) {
+            if (leaf.view instanceof DailyFlowView && leaf.view.section !== "focus") leaf.view.render();
+          }
+        },
+        openMain: (taskId) => this.openFromMacMenu(taskId),
+        openSettings: async () => {
+          await this.openFromMacMenu();
+          this.app.setting.open();
+          this.app.setting.openTabById(this.manifest.id);
+        }
+      }) : new DesktopFocusDisplay({ ...options, getIcon });
       if (Platform.isWin) {
         this.addCommand({
           id: "reopen-focus-window",
@@ -31933,6 +32315,21 @@ var DailyFlowPlugin = class extends Plugin {
     const leaf = leaves[0] || this.app.workspace.getLeaf(true);
     await leaf.setViewState({ type: VIEW_TYPE_DAILY_FLOW, active: true });
     this.app.workspace.revealLeaf(leaf);
+    return leaf;
+  }
+  async openFromMacMenu(taskId) {
+    const leaf = await this.activateView();
+    const win = leaf.view.containerEl.ownerDocument.defaultView;
+    const browserWindow = (win.electron || win.require("electron")).remote.getCurrentWindow();
+    if (browserWindow.isMinimized()) browserWindow.restore();
+    browserWindow.show();
+    browserWindow.focus();
+    const task = this.data.tasks.find((item) => item.id === taskId);
+    if (task) {
+      leaf.view.section = "tasks";
+      leaf.view.taskFilter = "inbox";
+      leaf.view.openTaskDetail(task);
+    }
   }
   async setDailyData(data) {
     const previous = this.data;
