@@ -24238,7 +24238,7 @@ var require_dist10 = __commonJS({
         });
       }
     };
-    var Element2 = class {
+    var Element = class {
       /**
       @internal
       */
@@ -24286,7 +24286,7 @@ var require_dist10 = __commonJS({
       }
     };
     function elt(type, from, to, children) {
-      return new Element2(type, from, to, children);
+      return new Element(type, from, to, children);
     }
     var EmphasisUnderscore = { resolve: "Emphasis", mark: "EmphasisMark" };
     var EmphasisAsterisk = { resolve: "Emphasis", mark: "EmphasisMark" };
@@ -24632,7 +24632,7 @@ var require_dist10 = __commonJS({
           if (open.type.mark)
             content.push(this.elt(open.type.mark, start, open.to));
           for (let k = j + 1; k < i; k++) {
-            if (this.parts[k] instanceof Element2)
+            if (this.parts[k] instanceof Element)
               content.push(this.parts[k]);
             this.parts[k] = null;
           }
@@ -24649,7 +24649,7 @@ var require_dist10 = __commonJS({
         let result = [];
         for (let i = from; i < this.parts.length; i++) {
           let part = this.parts[i];
-          if (part instanceof Element2)
+          if (part instanceof Element)
             result.push(part);
         }
         return result;
@@ -24716,8 +24716,8 @@ var require_dist10 = __commonJS({
           eI++;
         if (eI < elts.length && elts[eI].from < mark.from) {
           let e = elts[eI];
-          if (e instanceof Element2)
-            elts[eI] = new Element2(e.type, e.from, e.to, injectMarks(e.children, [mark]));
+          if (e instanceof Element)
+            elts[eI] = new Element(e.type, e.from, e.to, injectMarks(e.children, [mark]));
         } else {
           elts.splice(eI++, 0, mark);
         }
@@ -25143,7 +25143,7 @@ var require_dist10 = __commonJS({
     };
     exports2.Autolink = Autolink;
     exports2.BlockContext = BlockContext;
-    exports2.Element = Element2;
+    exports2.Element = Element;
     exports2.Emoji = Emoji;
     exports2.GFM = GFM;
     exports2.InlineContext = InlineContext;
@@ -26962,7 +26962,7 @@ var require_dist12 = __commonJS({
     var IncompleteTag = 14;
     var IncompleteCloseTag = 15;
     var commentContent$1 = 59;
-    var Element2 = 21;
+    var Element = 21;
     var TagName = 23;
     var Attribute = 24;
     var AttributeName = 25;
@@ -27089,7 +27089,7 @@ var require_dist12 = __commonJS({
         return startTagTerms.indexOf(term) > -1 ? new ElementContext(tagNameAfter(input, 1) || "", context) : context;
       },
       reduce(context, term) {
-        return term == Element2 && context ? context.parent : context;
+        return term == Element && context ? context.parent : context;
       },
       reuse(context, node, stack, input) {
         let type = node.type.id;
@@ -27253,7 +27253,7 @@ var require_dist12 = __commonJS({
         if (id == ScriptText) return maybeNest(node, input, script);
         if (id == StyleText) return maybeNest(node, input, style);
         if (id == TextareaText) return maybeNest(node, input, textarea);
-        if (id == Element2 && other.length) {
+        if (id == Element && other.length) {
           let n = node.node, open = n.firstChild, tagName = open && findTagName(open, input), attrs2;
           if (tagName) for (let tag of other) {
             if (tag.tag == tagName && (!tag.attrs || tag.attrs(attrs2 || (attrs2 = getAttrs(open, input))))) {
@@ -31981,9 +31981,6 @@ var DailyFlowView = class extends ItemView {
     this.weekAllDayHeight = null;
     this.activeTaskDetailId = null;
     this.activeTaskComposer = null;
-    this.detailDatePickerOpen = false;
-    this.detailMenuOpen = false;
-    this.detailPickerAnchorDate = /* @__PURE__ */ new Date();
     this.activeImagePreview = null;
     this.imagePreviewScale = 1;
     this.imagePreviewOffset = { x: 0, y: 0 };
@@ -32009,9 +32006,11 @@ var DailyFlowView = class extends ItemView {
     this.render();
   }
   async onClose() {
+    this.closeFloatingPopup?.();
     this.destroyActiveMarkdownEditor();
   }
   render() {
+    this.closeFloatingPopup?.();
     this.rememberTaskListScrollPosition();
     this.destroyActiveMarkdownEditor();
     const root = this.containerEl.children[1];
@@ -32022,10 +32021,6 @@ var DailyFlowView = class extends ItemView {
     shell.appendChild(this.renderMiddle());
     const main = createEl("main", "daily-flow-main");
     main.addClass(`is-${this.section}`);
-    main.addEventListener("click", (event) => {
-      const target = event.target instanceof Element ? event.target : null;
-      this.dismissTaskMenusForTarget(target);
-    });
     shell.appendChild(main);
     if (this.section === "calendar") {
       this.renderCalendar(main);
@@ -32035,7 +32030,7 @@ var DailyFlowView = class extends ItemView {
       this.renderTasks(main);
     }
     this.renderTaskComposer(main);
-    this.renderTaskContextMenu(main);
+    this.renderTaskContextMenu();
     this.renderImagePreview(main);
   }
   destroyActiveMarkdownEditor() {
@@ -32394,13 +32389,7 @@ var DailyFlowView = class extends ItemView {
     }
     date.addEventListener("click", () => this.openTaskDetail(task));
     const timer = createButton("\u25CE", "\u4E13\u6CE8\u6B64\u4EFB\u52A1", false);
-    timer.addEventListener("click", () => {
-      this.section = "focus";
-      if (!this.plugin.focusTimer.snapshot().activeFocus) {
-        this.focusTaskId = task.id;
-      }
-      this.render();
-    });
+    timer.addEventListener("click", () => this.startFocusForTask(task.id));
     row.appendChild(checkbox);
     row.appendChild(body);
     row.appendChild(date);
@@ -32537,13 +32526,13 @@ var DailyFlowView = class extends ItemView {
   openTaskContextMenu(task, event) {
     event.preventDefault();
     event.stopPropagation();
+    this.closeFloatingPopup?.();
     this.contextMenuTaskId = task.id;
     this.contextMenuPosition = { x: event.clientX, y: event.clientY };
     this.activeTaskDetailId = task.id;
-    this.detailMenuOpen = false;
     this.render();
   }
-  renderTaskContextMenu(container) {
+  renderTaskContextMenu() {
     if (!this.contextMenuTaskId || !this.contextMenuPosition) {
       return;
     }
@@ -32553,8 +32542,6 @@ var DailyFlowView = class extends ItemView {
       return;
     }
     const menu = createEl("div", "daily-flow-task-context-menu");
-    menu.style.left = `${this.contextMenuPosition.x}px`;
-    menu.style.top = `${this.contextMenuPosition.y}px`;
     menu.addEventListener("click", (event) => event.stopPropagation());
     const closeMenu = () => {
       this.contextMenuTaskId = null;
@@ -32567,7 +32554,10 @@ var DailyFlowView = class extends ItemView {
       ["sun", "\u8BBE\u4E3A\u4ECA\u5929", () => this.setTaskDueDate(task, core.formatLocalDate(/* @__PURE__ */ new Date()))],
       ["sunrise", "\u8BBE\u4E3A\u660E\u5929", () => this.setTaskDueDate(task, core.formatLocalDate(core.addDays(/* @__PURE__ */ new Date(), 1)))],
       ["calendar-plus", "\u8BBE\u4E3A\u4E03\u5929\u540E", () => this.setTaskDueDate(task, core.formatLocalDate(core.addDays(/* @__PURE__ */ new Date(), 7)))],
-      ["calendar-days", "\u81EA\u5B9A\u4E49\u65E5\u671F", () => this.openCustomDateInput(task, menu)],
+      ["calendar-days", "\u81EA\u5B9A\u4E49\u65E5\u671F", (event) => {
+        const anchor = event.currentTarget.getBoundingClientRect();
+        this.renderDetailDatePicker(anchor, task.dueDate, (value) => this.setTaskDueDate(task, value));
+      }],
       ["calendar-x", "\u6E05\u9664\u65E5\u671F", () => this.setTaskDueDate(task, null)]
     ];
     for (const [icon, label, action] of dateActions) {
@@ -32619,62 +32609,68 @@ var DailyFlowView = class extends ItemView {
         this.activeTaskDetailId = null;
       }
     });
-    container.appendChild(menu);
-    this.positionTaskContextMenu(menu);
-  }
-  dismissTaskMenusForTarget(target) {
-    if (!target) {
-      return false;
-    }
-    let dismissed = false;
-    if (this.contextMenuTaskId && !target.closest(".daily-flow-task-context-menu")) {
+    const { x, y } = this.contextMenuPosition;
+    this.showFloatingPopup(menu, { left: x, right: x, top: y, bottom: y }, false, () => {
       this.contextMenuTaskId = null;
       this.contextMenuPosition = null;
-      this.containerEl.querySelector(".daily-flow-task-context-menu")?.remove();
-      dismissed = true;
-    }
-    if (this.detailMenuOpen && !target.closest(".daily-flow-detail-menu") && !target.closest(".daily-flow-detail-more")) {
-      this.detailMenuOpen = false;
-      this.containerEl.querySelector(".daily-flow-detail-menu")?.remove();
-      dismissed = true;
-    }
-    return dismissed;
+    });
   }
-  positionTaskContextMenu(menu) {
-    if (!this.contextMenuPosition) {
-      return;
-    }
-    const margin = 12;
-    const rect = menu.getBoundingClientRect();
-    const viewportWidth = window.innerWidth || document.documentElement.clientWidth;
-    const viewportHeight = window.innerHeight || document.documentElement.clientHeight;
-    let left = this.contextMenuPosition.x;
-    let top = this.contextMenuPosition.y;
-    if (left + rect.width + margin > viewportWidth) {
-      left = viewportWidth - rect.width - margin;
-    }
-    if (top + rect.height + margin > viewportHeight) {
-      top = this.contextMenuPosition.y - rect.height;
-    }
-    left = Math.max(margin, Math.min(left, viewportWidth - rect.width - margin));
-    top = Math.max(margin, Math.min(top, viewportHeight - rect.height - margin));
-    menu.style.left = `${Math.round(left)}px`;
-    menu.style.top = `${Math.round(top)}px`;
+  showFloatingPopup(panel, anchor, alignEnd = false, onClose) {
+    const toggleOff = this.popupAnchor === anchor;
+    this.closeFloatingPopup?.();
+    if (toggleOff) return;
+    const main = this.containerEl.querySelector(".daily-flow-main");
+    const doc = main.ownerDocument;
+    main.appendChild(panel);
+    panel.classList.add("daily-flow-floating-popup");
+    const place = () => {
+      const frame = main.getBoundingClientRect();
+      const rect = typeof anchor === "function" ? anchor() : anchor.getBoundingClientRect?.() || anchor;
+      if (!rect) return;
+      const gap = 6;
+      const x = (alignEnd ? rect.right - panel.offsetWidth : rect.left) - frame.left;
+      const below = rect.bottom - frame.top + gap;
+      const above = rect.top - frame.top - gap - panel.offsetHeight;
+      const y = below + panel.offsetHeight <= main.clientHeight - gap ? below : above;
+      const clamp = (value, max) => Math.max(gap, Math.min(value, max - gap));
+      panel.style.left = `${main.scrollLeft + clamp(x, main.clientWidth - panel.offsetWidth)}px`;
+      panel.style.top = `${main.scrollTop + clamp(y, main.clientHeight - panel.offsetHeight)}px`;
+    };
+    const outside = (event) => {
+      if (!panel.contains(event.target) && !anchor.contains?.(event.target)) close();
+    };
+    const escape = (event) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      anchor.focus?.();
+    };
+    const observer = new ResizeObserver(place);
+    const close = () => {
+      observer.disconnect();
+      doc.removeEventListener("pointerdown", outside, true);
+      doc.removeEventListener("keydown", escape, true);
+      doc.removeEventListener("scroll", place, true);
+      panel.remove();
+      this.popupAnchor = null;
+      this.closeFloatingPopup = null;
+      onClose?.();
+    };
+    this.popupAnchor = anchor;
+    this.closeFloatingPopup = close;
+    doc.addEventListener("pointerdown", outside, true);
+    doc.addEventListener("keydown", escape, true);
+    doc.addEventListener("scroll", place, true);
+    observer.observe(main);
+    observer.observe(panel);
+    if (typeof anchor !== "function") place();
   }
   async setTaskDueDate(task, dueDate) {
     await this.plugin.setDailyData(core.updateTask(this.plugin.data, task.id, { dueDate }));
     this.contextMenuTaskId = null;
     this.contextMenuPosition = null;
     this.render();
-  }
-  openCustomDateInput(task, menu) {
-    const input = createEl("input", "daily-flow-context-date-input");
-    input.type = "date";
-    input.value = task.dueDate || core.formatLocalDate(/* @__PURE__ */ new Date());
-    input.addEventListener("change", () => this.setTaskDueDate(task, input.value || null));
-    menu.appendChild(input);
-    input.showPicker?.();
-    input.focus();
   }
   taskDateLabel(task) {
     if (!task.dueDate) {
@@ -33109,8 +33105,6 @@ var DailyFlowView = class extends ItemView {
       subtasks: []
     };
     this.activeTaskDetailId = null;
-    this.detailDatePickerOpen = false;
-    this.detailMenuOpen = false;
     this.render();
   }
   renderTaskComposer(main) {
@@ -33127,26 +33121,15 @@ var DailyFlowView = class extends ItemView {
     const card = createEl("section", "daily-flow-modal-card");
     card.addEventListener("click", (event) => event.stopPropagation());
     const header = createEl("div", "daily-flow-modal-header");
-    const dateInput = createEl("input", "daily-flow-modal-date-input");
-    dateInput.type = "date";
-    dateInput.value = draft.dueDate || core.formatLocalDate(/* @__PURE__ */ new Date());
     const dateButton = createEl("button", "daily-flow-modal-date");
-    const dateLabel = createEl("span", "", formatChineseDate(dateInput.value));
+    const dateLabel = createEl("span", "", formatChineseDate(draft.dueDate));
     dateButton.append(createTickTickIcon("calendar-days"), dateLabel);
     dateButton.type = "button";
-    dateButton.addEventListener("click", () => {
-      if (typeof dateInput.showPicker === "function") {
-        dateInput.showPicker();
-      } else {
-        dateInput.focus();
-      }
-    });
-    dateInput.addEventListener("change", () => {
-      draft.dueDate = dateInput.value || null;
-      dateLabel.textContent = formatChineseDate(draft.dueDate);
-    });
+    dateButton.addEventListener("click", () => this.renderDetailDatePicker(dateButton, draft.dueDate, (value) => {
+      draft.dueDate = value;
+      dateLabel.textContent = value ? formatChineseDate(value) : "\u65E0\u65E5\u671F";
+    }));
     header.appendChild(dateButton);
-    header.appendChild(dateInput);
     header.appendChild(createTickTickIcon("flag"));
     card.appendChild(header);
     const body = createEl("div", "daily-flow-modal-body");
@@ -33235,9 +33218,6 @@ var DailyFlowView = class extends ItemView {
     if (this.section === "tasks") {
       this.pendingInlineTaskTitleFocusId = task.id;
     }
-    this.detailDatePickerOpen = false;
-    this.detailMenuOpen = false;
-    this.detailPickerAnchorDate = core.parseLocalDate(task.dueDate) || /* @__PURE__ */ new Date();
     this.render();
   }
   renderTaskDetail(container, presentation = "popover") {
@@ -33247,7 +33227,6 @@ var DailyFlowView = class extends ItemView {
     const task = this.plugin.data.tasks.find((item) => item.id === this.activeTaskDetailId);
     if (!task) {
       this.activeTaskDetailId = null;
-      this.detailDatePickerOpen = false;
       return;
     }
     const layer = presentation === "popover" ? createEl("div", "daily-flow-detail-layer") : null;
@@ -33255,24 +33234,13 @@ var DailyFlowView = class extends ItemView {
       layer.addEventListener("click", (event) => {
         if (event.target === layer) {
           this.activeTaskDetailId = null;
-          this.detailDatePickerOpen = false;
-          this.detailMenuOpen = false;
           this.render();
         }
       });
     }
     const card = createEl("section", "daily-flow-detail-card");
     card.addClass(`is-${presentation}`);
-    card.addEventListener("click", (event) => {
-      event.stopPropagation();
-      const target = event.target instanceof Element ? event.target : null;
-      if (this.detailDatePickerOpen && target && !target.closest(".daily-flow-detail-date-picker") && !target.closest(".daily-flow-detail-date")) {
-        this.detailDatePickerOpen = false;
-        this.render();
-        return;
-      }
-      this.dismissTaskMenusForTarget(target);
-    });
+    card.addEventListener("click", (event) => event.stopPropagation());
     const header = createEl("div", "daily-flow-detail-header");
     if (presentation === "panel") {
       const back = createButton("\u2039", "\u8FD4\u56DE\u4EFB\u52A1\u5217\u8868", false);
@@ -33301,19 +33269,14 @@ var DailyFlowView = class extends ItemView {
     if (task.dueDate && task.dueDate < core.formatLocalDate(/* @__PURE__ */ new Date()) && !task.completed) {
       date.addClass("is-overdue");
     }
-    date.addEventListener("click", (event) => {
-      this.dismissTaskMenusForTarget(event.target instanceof Element ? event.target : null);
-      this.detailDatePickerOpen = !this.detailDatePickerOpen;
-      this.detailMenuOpen = false;
-      this.detailPickerAnchorDate = core.parseLocalDate(task.dueDate) || this.detailPickerAnchorDate || /* @__PURE__ */ new Date();
-      this.render();
-    });
+    date.addEventListener("click", () => this.renderDetailDatePicker(
+      date,
+      task.dueDate,
+      (value) => this.setTaskDueDate(task, value)
+    ));
     header.appendChild(date);
     header.appendChild(createEl("span", "daily-flow-detail-flag", "\u2690"));
     card.appendChild(header);
-    if (this.detailDatePickerOpen) {
-      card.appendChild(this.renderDetailDatePicker(task));
-    }
     const titleRow = createEl("div", "daily-flow-detail-title-row");
     const title = createEl("input", "daily-flow-detail-title");
     title.type = "text";
@@ -33356,17 +33319,11 @@ var DailyFlowView = class extends ItemView {
     tools.appendChild(createEl("button", "daily-flow-detail-tool", "A"));
     tools.appendChild(createEl("button", "daily-flow-detail-tool", "\u25A3"));
     const more = createEl("button", "daily-flow-detail-tool daily-flow-detail-more", "\u2026");
-    more.addEventListener("click", () => {
-      this.detailMenuOpen = !this.detailMenuOpen;
-      this.detailDatePickerOpen = false;
-      this.render();
-    });
+    more.setAttribute("aria-label", "\u66F4\u591A\u64CD\u4F5C");
+    more.addEventListener("click", () => this.showFloatingPopup(this.renderDetailMenu(task), more, true));
     tools.appendChild(more);
     footer.appendChild(tools);
     card.appendChild(footer);
-    if (this.detailMenuOpen) {
-      card.appendChild(this.renderDetailMenu(task));
-    }
     if (layer) {
       layer.appendChild(card);
       container.appendChild(layer);
@@ -33393,7 +33350,11 @@ var DailyFlowView = class extends ItemView {
   renderTaskMarkdownBody(task, toggle, onChange) {
     const wrapper = createEl("div", "daily-flow-detail-md-wrapper daily-flow-task-content-editor");
     const body = createEl("div", "daily-flow-detail-md-body");
-    const checklist = renderComposerChecklist(task.subtasks, (subtasks) => onChange({ subtasks }));
+    const checklist = renderComposerChecklist(
+      task.subtasks,
+      (subtasks) => onChange({ subtasks }),
+      () => setMode(false, { subtasks: [] })
+    );
     wrapper.append(body, checklist);
     const hint = new Compartment();
     let checklistMode = task.checklistMode ?? task.subtasks.length > 0;
@@ -33415,17 +33376,18 @@ var DailyFlowView = class extends ItemView {
       toggle.title = label;
     };
     showMode();
-    toggle.addEventListener("click", () => {
-      checklistMode = !checklistMode;
+    const setMode = (enabled, changes = {}) => {
+      checklistMode = enabled;
       showMode();
       editor.dispatch({ effects: hint.reconfigure(modeHint()) });
-      onChange({ checklistMode });
+      onChange({ ...changes, checklistMode });
       if (checklistMode) {
         checklist.querySelector('input[type="text"]').focus();
       } else {
         editor.focus();
       }
-    });
+    };
+    toggle.addEventListener("click", () => setMode(!checklistMode));
     return wrapper;
   }
   renderCodeMirrorSlashMenu(wrapper, view, commands) {
@@ -33440,7 +33402,6 @@ var DailyFlowView = class extends ItemView {
       return;
     }
     const menu = createEl("div", "daily-flow-slash-menu");
-    positionCodeMirrorSlashMenu(menu, wrapper, view, trigger.end);
     for (const command of options) {
       const item = createEl("button", "daily-flow-slash-item");
       item.type = "button";
@@ -33457,28 +33418,30 @@ var DailyFlowView = class extends ItemView {
       });
       menu.appendChild(item);
     }
-    wrapper.appendChild(menu);
+    this.showFloatingPopup(menu, () => view.coordsAtPos(trigger.end), false, () => {
+      this.slashWrapper = null;
+    });
+    this.slashWrapper = wrapper;
   }
   clearSlashCommandMenu(wrapper) {
-    wrapper?.querySelector(".daily-flow-slash-menu")?.remove();
+    if (this.slashWrapper === wrapper) this.closeFloatingPopup?.();
   }
   renderDetailMenu(task) {
     const menu = createEl("div", "daily-flow-detail-menu");
     const items = [
-      ["\u2612", "\u653E\u5F03", null],
-      ["\u25C7", "\u6807\u7B7E", null],
-      ["\u2315", "\u4E0A\u4F20\u9644\u4EF6", () => this.uploadAttachment(task)],
-      ["\u25CE", "\u5F00\u59CB\u4E13\u6CE8", () => this.startFocusForTask(task.id), true],
-      ["\u25A6", "\u4EFB\u52A1\u52A8\u6001", null],
-      ["T", "\u4FDD\u5B58\u4E3A\u6A21\u677F", null],
-      ["\u25A2", "\u521B\u5EFA\u526F\u672C", null],
-      ["\u21AA", "\u590D\u5236\u94FE\u63A5", null],
-      ["\u25B1", "\u6253\u5F00\u4FBF\u7B7E", null],
-      ["\u25A4", "\u6253\u5370", null],
-      ["\u232B", "\u5220\u9664", async () => {
+      ["archive-x", "\u653E\u5F03", null],
+      ["tag", "\u6807\u7B7E", null],
+      ["paperclip", "\u4E0A\u4F20\u9644\u4EF6", () => this.uploadAttachment(task)],
+      ["target", "\u5F00\u59CB\u4E13\u6CE8", () => this.startFocusForTask(task.id), true],
+      ["activity", "\u4EFB\u52A1\u52A8\u6001", null],
+      ["layout-template", "\u4FDD\u5B58\u4E3A\u6A21\u677F", null],
+      ["copy", "\u521B\u5EFA\u526F\u672C", null],
+      ["link", "\u590D\u5236\u94FE\u63A5", null],
+      ["sticky-note", "\u6253\u5F00\u4FBF\u7B7E", null],
+      ["printer", "\u6253\u5370", null],
+      ["trash", "\u5220\u9664", async () => {
         await this.plugin.setDailyData(core.deleteTask(this.plugin.data, task.id));
         this.activeTaskDetailId = null;
-        this.detailMenuOpen = false;
         this.render();
       }]
     ];
@@ -33486,14 +33449,19 @@ var DailyFlowView = class extends ItemView {
       const item = createEl("button", "daily-flow-detail-menu-item");
       if (!action) {
         item.addClass("is-placeholder");
+        item.disabled = true;
       }
-      item.appendChild(createEl("span", "daily-flow-detail-menu-icon", icon));
+      const glyph = getIcon(icon);
+      if (glyph) item.appendChild(glyph);
       item.appendChild(createEl("span", "", label));
       if (hasArrow) {
         item.appendChild(createEl("span", "daily-flow-detail-menu-arrow", "\u203A"));
       }
       if (action) {
-        item.addEventListener("click", action);
+        item.addEventListener("click", () => {
+          this.closeFloatingPopup?.();
+          return action();
+        });
       }
       menu.appendChild(item);
     }
@@ -33518,7 +33486,6 @@ var DailyFlowView = class extends ItemView {
       await this.plugin.setDailyData(core.updateTask(this.plugin.data, task.id, {
         attachments: [...task.attachments, attachment]
       }));
-      this.detailMenuOpen = false;
       this.render();
     });
     input.click();
@@ -33531,7 +33498,6 @@ var DailyFlowView = class extends ItemView {
     this.activeImagePreview = attachment;
     this.imagePreviewScale = 1;
     this.imagePreviewOffset = { x: 0, y: 0 };
-    this.detailMenuOpen = false;
     this.render();
   }
   closeImagePreview() {
@@ -33634,81 +33600,77 @@ var DailyFlowView = class extends ItemView {
     layer.appendChild(card);
     container.appendChild(layer);
   }
-  startFocusForTask(taskId) {
-    this.activeTaskDetailId = null;
-    this.detailMenuOpen = false;
-    this.section = "focus";
-    if (this.plugin.focusTimer.snapshot().activeFocus) {
-      this.render();
-      return;
+  async startFocusForTask(taskId) {
+    const task = this.plugin.data.tasks.find((item) => item.id === taskId);
+    if (!task) return;
+    const timer = this.plugin.focusTimer;
+    const { activeFocus } = timer.snapshot();
+    try {
+      if (activeFocus) {
+        if (activeFocus.taskId !== task.id) {
+          await timer.bindTask(task, activeFocus, (title, duration) => askFocusCredit(this.containerEl.ownerDocument, title, duration, (listener) => timer.subscribe(listener)));
+        }
+      } else {
+        await timer.start({ mode: "pomodoro", taskId, taskTitle: task.title });
+        this.focusMode = "pomodoro";
+        this.focusTaskId = taskId;
+        new Notice(`\u5DF2\u5F00\u59CB\u756A\u8304\u8BA1\u65F6 \xB7 ${task.title}`);
+      }
+    } catch {
+      new Notice("\u4E13\u6CE8\u8BA1\u65F6\u672A\u66F4\u65B0\uFF0C\u8BF7\u91CD\u8BD5\u3002");
     }
-    this.focusTaskId = taskId;
-    this.startFocus().catch(() => {
-    });
   }
-  renderDetailDatePicker(task) {
+  renderDetailDatePicker(anchor, dueDate, onSelect) {
     const picker = createEl("div", "daily-flow-detail-date-picker");
-    const tabs = createEl("div", "daily-flow-date-picker-tabs");
-    tabs.appendChild(createEl("span", "is-active", "\u65E5\u671F"));
-    picker.appendChild(tabs);
-    const monthHeader = createEl("div", "daily-flow-date-picker-header");
-    monthHeader.appendChild(createEl("strong", "", `${this.detailPickerAnchorDate.getFullYear()}-${String(this.detailPickerAnchorDate.getMonth() + 1).padStart(2, "0")}`));
-    const controls = createEl("div", "daily-flow-date-picker-controls");
-    const previous = createEl("button", "daily-flow-date-picker-nav", "\u2039");
-    previous.addEventListener("click", () => {
-      const next2 = new Date(this.detailPickerAnchorDate);
-      next2.setMonth(next2.getMonth() - 1);
-      this.detailPickerAnchorDate = next2;
-      this.render();
-    });
-    const next = createEl("button", "daily-flow-date-picker-nav", "\u203A");
-    next.addEventListener("click", () => {
-      const nextMonth = new Date(this.detailPickerAnchorDate);
-      nextMonth.setMonth(nextMonth.getMonth() + 1);
-      this.detailPickerAnchorDate = nextMonth;
-      this.render();
-    });
-    controls.appendChild(previous);
-    controls.appendChild(next);
-    monthHeader.appendChild(controls);
-    picker.appendChild(monthHeader);
-    const grid = createEl("div", "daily-flow-date-picker-grid");
-    for (const day of ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]) {
-      grid.appendChild(createEl("span", "daily-flow-date-picker-weekday", day));
-    }
-    const cells = core.getMonthGrid(
-      this.detailPickerAnchorDate.getFullYear(),
-      this.detailPickerAnchorDate.getMonth(),
-      this.plugin.data.settings.weekStartsOn
-    );
-    for (const cell of cells) {
-      const day = createEl("button", "daily-flow-date-picker-day");
-      day.textContent = String(Number(cell.date.slice(8, 10)));
-      if (!cell.inMonth) {
-        day.addClass("is-muted");
+    picker.setAttribute("aria-label", "\u9009\u62E9\u65E5\u671F");
+    let month = core.parseLocalDate(dueDate) || /* @__PURE__ */ new Date();
+    const draw = () => {
+      picker.replaceChildren();
+      const header = createEl("div", "daily-flow-date-picker-header");
+      header.appendChild(createEl("strong", "", `${month.getFullYear()}\u5E74${month.getMonth() + 1}\u6708`));
+      const controls = createEl("div", "daily-flow-date-picker-controls");
+      for (const [step, label, icon] of [[-1, "\u4E0A\u4E2A\u6708", "chevron-left"], [1, "\u4E0B\u4E2A\u6708", "chevron-right"]]) {
+        const button = createEl("button", "daily-flow-date-picker-nav");
+        button.appendChild(getIcon(icon));
+        button.setAttribute("aria-label", label);
+        button.addEventListener("click", () => {
+          month = new Date(month.getFullYear(), month.getMonth() + step, 1);
+          draw();
+          picker.querySelector(`[aria-label="${label}"]`)?.focus();
+        });
+        controls.appendChild(button);
       }
-      if (task.dueDate === cell.date) {
-        day.addClass("is-selected");
+      header.appendChild(controls);
+      const grid = createEl("div", "daily-flow-date-picker-grid");
+      for (const label of this.weekdayLabels()) {
+        grid.appendChild(createEl("span", "daily-flow-date-picker-weekday", label.slice(-1)));
       }
-      day.addEventListener("click", async () => {
-        await this.plugin.setDailyData(core.updateTask(this.plugin.data, task.id, { dueDate: cell.date }));
-        this.detailDatePickerOpen = false;
-        this.detailPickerAnchorDate = core.parseLocalDate(cell.date) || this.detailPickerAnchorDate;
-        this.render();
-      });
-      grid.appendChild(day);
-    }
-    picker.appendChild(grid);
-    const actions = createEl("div", "daily-flow-date-picker-actions");
-    const clear = createEl("button", "daily-flow-date-picker-clear", "\u6E05\u9664");
-    clear.addEventListener("click", async () => {
-      await this.plugin.setDailyData(core.updateTask(this.plugin.data, task.id, { dueDate: null }));
-      this.detailDatePickerOpen = false;
-      this.render();
-    });
-    actions.appendChild(clear);
-    picker.appendChild(actions);
-    return picker;
+      const select = async (date) => {
+        this.closeFloatingPopup?.();
+        try {
+          await onSelect(date);
+        } catch {
+          new Notice("\u65E5\u671F\u672A\u4FDD\u5B58\uFF0C\u8BF7\u91CD\u8BD5\u3002");
+        }
+      };
+      for (const cell of core.getMonthGrid(month.getFullYear(), month.getMonth(), this.plugin.data.settings.weekStartsOn)) {
+        const day = createEl("button", "daily-flow-date-picker-day", String(Number(cell.date.slice(8))));
+        day.setAttribute("aria-label", cell.date);
+        day.setAttribute("aria-pressed", String(cell.date === dueDate));
+        day.classList.toggle("is-muted", !cell.inMonth);
+        day.classList.toggle("is-selected", cell.date === dueDate);
+        if (core.isToday(cell.date)) day.setAttribute("aria-current", "date");
+        day.addEventListener("click", () => select(cell.date));
+        grid.appendChild(day);
+      }
+      const actions = createEl("div", "daily-flow-date-picker-actions");
+      const clear = createEl("button", "daily-flow-date-picker-clear", "\u6E05\u9664\u65E5\u671F");
+      clear.addEventListener("click", () => select(null));
+      actions.appendChild(clear);
+      picker.append(header, grid, actions);
+    };
+    draw();
+    this.showFloatingPopup(picker, anchor);
   }
   taskDetailDateLabel(task) {
     if (!task.dueDate) {
@@ -33861,8 +33823,6 @@ var DailyFlowView = class extends ItemView {
   openMonthDayList(date) {
     this.activeMonthDayListDate = date;
     this.activeTaskDetailId = null;
-    this.detailDatePickerOpen = false;
-    this.detailMenuOpen = false;
     this.render();
   }
   closeMonthDayList() {
@@ -33904,7 +33864,7 @@ var DailyFlowView = class extends ItemView {
     const cardWidth = card.offsetWidth;
     const maxLeft = Math.max(8, main.clientWidth - cardWidth - 8);
     const left = Math.min(maxLeft, Math.max(8, sourceRect.left - mainRect.left + 10));
-    const top = Math.max(6, sourceRect.top - mainRect.top + 4);
+    const top = Math.max(6, Math.min(sourceRect.top - mainRect.top + 4, main.clientHeight - card.offsetHeight - 6));
     card.style.left = `${Math.round(left)}px`;
     card.style.top = `${Math.round(top)}px`;
   }
@@ -33999,7 +33959,7 @@ var DailyFlowView = class extends ItemView {
     return `${prefix(started)} - ${prefix(ended)}`;
   }
 };
-function renderComposerChecklist(items, onChange) {
+function renderComposerChecklist(items, onChange, onEmpty) {
   const list = createEl("div", "daily-flow-modal-subtasks");
   const rows = items.map((item) => ({ ...item }));
   if (!rows.length) rows.push({ title: "", completed: false });
@@ -34057,12 +34017,20 @@ function renderComposerChecklist(items, onChange) {
       if (event.key === "Enter") {
         event.preventDefault();
         insertLines(["", ""]);
-      } else if (event.key === "Backspace" && !field.value && row.previousElementSibling) {
+      } else if (event.key === "Backspace" && !field.value) {
         event.preventDefault();
-        row.previousElementSibling.lastElementChild.focus();
+        const neighbor = row.previousElementSibling || row.nextElementSibling;
         rows.splice(rows.indexOf(item), 1);
         row.remove();
-        update();
+        if (neighbor) {
+          update();
+          neighbor.lastElementChild.focus();
+        } else {
+          onEmpty();
+          const blank = { title: "", completed: false };
+          rows.push(blank);
+          addRow(blank);
+        }
       }
     });
     field.addEventListener("paste", (event) => {
@@ -34492,18 +34460,6 @@ function getCodeMirrorSlashTrigger(view) {
     end: cursor,
     query: match[1]
   };
-}
-function positionCodeMirrorSlashMenu(menu, wrapper, view, position) {
-  const wrapperRect = wrapper.getBoundingClientRect();
-  const coords = view.coordsAtPos(position);
-  if (!coords) {
-    menu.style.top = "28px";
-    menu.style.left = "0";
-    return;
-  }
-  const left = Math.max(0, Math.min(coords.left - wrapperRect.left, wrapperRect.width - 300));
-  menu.style.top = `${coords.bottom - wrapperRect.top + 6}px`;
-  menu.style.left = `${left}px`;
 }
 function formatSlashCommandsInput(commands) {
   return commands.map((command) => `${command.label} | ${command.insertText.replace(/\n/g, "\\n")}`).join("\n");

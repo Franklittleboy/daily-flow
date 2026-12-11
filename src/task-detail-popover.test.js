@@ -34,11 +34,9 @@ test("task columns keep navigation, headers, title, and footer outside scrolling
 });
 
 test("task menus close on outside pointer input without closing on menu input", () => {
-  assert.match(source, /dismissTaskMenusForTarget\(target\)/);
-  assert.match(source, /dismissTaskMenusForTarget\(target\)\s*{/);
-  assert.match(source, /target\.closest\("\.daily-flow-task-context-menu"\)/);
-  assert.match(source, /target\.closest\("\.daily-flow-detail-menu"\)/);
-  assert.match(source, /target\.closest\("\.daily-flow-detail-more"\)/);
+  assert.match(source, /doc\.addEventListener\("pointerdown", outside, true\)/);
+  assert.match(source, /!panel\.contains\(event\.target\) && !anchor\.contains\?\.\(event\.target\)/);
+  assert.match(source, /closeFloatingPopup\?\.\(\)/);
 });
 
 test("task markdown lists support indentation and collapsible nested items", () => {
