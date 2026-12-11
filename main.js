@@ -34240,6 +34240,26 @@ var DailyFlowView = class extends ItemView {
           new Notice("\u65E5\u671F\u672A\u4FDD\u5B58\uFF0C\u8BF7\u91CD\u8BD5\u3002");
         }
       };
+      const shortcuts = createEl("div", "daily-flow-date-shortcuts");
+      const today = /* @__PURE__ */ new Date();
+      const nextMonth = new Date(today.getFullYear(), today.getMonth() + 2, 0);
+      nextMonth.setDate(Math.min(today.getDate(), nextMonth.getDate()));
+      for (const [label, icon, value] of [
+        ["\u4ECA\u5929", "sun", today],
+        ["\u660E\u5929", "sunrise", core.addDays(today, 1)],
+        ["\u4E0B\u5468\uFF087\u5929\u540E\uFF09", "calendar", core.addDays(today, 7)],
+        ["\u4E0B\u4E2A\u6708\u4ECA\u5929", "moon", nextMonth]
+      ]) {
+        const date = core.formatLocalDate(value);
+        const button = createEl("button", "daily-flow-date-shortcut");
+        button.type = "button";
+        button.setAttribute("aria-label", label);
+        button.title = `${label} \xB7 ${date}`;
+        button.appendChild(getIcon(icon));
+        if (icon === "calendar") button.appendChild(createEl("span", "", "+7"));
+        button.addEventListener("click", () => select(date));
+        shortcuts.appendChild(button);
+      }
       for (const cell of core.getMonthGrid(month.getFullYear(), month.getMonth(), this.plugin.data.settings.weekStartsOn)) {
         const day = createEl("button", "daily-flow-date-picker-day", String(Number(cell.date.slice(8))));
         day.setAttribute("aria-label", cell.date);
@@ -34254,7 +34274,7 @@ var DailyFlowView = class extends ItemView {
       const clear = createEl("button", "daily-flow-date-picker-clear", "\u6E05\u9664\u65E5\u671F");
       clear.addEventListener("click", () => select(null));
       actions.appendChild(clear);
-      picker.append(header, grid, actions);
+      picker.append(shortcuts, header, grid, actions);
     };
     draw();
     this.showFloatingPopup(picker, anchor);
