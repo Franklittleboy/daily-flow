@@ -12,10 +12,18 @@ This section overrides any older preview wording later in this file.
 ## Current Baseline
 
 - Project: DailyFlow Obsidian plugin.
-- Current release and default baseline for parallel feature work: tag `0.8.1`.
+- Current release and default baseline for parallel feature work: tag `0.9.0`.
 - Do not push to GitHub or create a GitHub Release until Frank explicitly says the feature batch is finished.
 - Local Obsidian plugin directory:
   `/Users/frank/Library/CloudStorage/OneDrive-个人/5 others/ob/.obsidian/plugins/daily-flow/`
+
+## 0.9.0 Changes
+
+See [the 0.9.0 release notes](../release-notes/0.9.0.md) for the macOS menu bar, in-place task focus, checklist deletion, and calendar and popup fixes.
+
+- `feature/focus-page` added the macOS menu bar pages in `ff56238`. Its acceptance tests are in `src/focus-page.test.js`.
+- `feature/task-detail-popover` fixed the five task and calendar interactions in `32155f9`. Its acceptance tests are in `src/task-detail-popover.test.js`.
+- The two branches shared `src/obsidian-plugin.js` and the generated `main.js`. The integrated plugin uses both changes.
 
 ## 0.8.1 Changes
 
