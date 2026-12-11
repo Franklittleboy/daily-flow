@@ -266,6 +266,21 @@ class DailyFlowView extends ItemView {
     const title = createEl("div", "daily-flow-middle-title", "DailyFlow");
     middle.appendChild(title);
 
+    if (Platform.isMobile) {
+      const toggle = createButton("", "展开页面导航", false);
+      toggle.addClass("daily-flow-mobile-nav-toggle");
+      toggle.appendChild(getIcon("layout-grid"));
+      toggle.setAttribute("aria-expanded", "false");
+      toggle.addEventListener("click", () => {
+        const expanded = middle.classList.toggle("is-expanded");
+        const label = expanded ? "收起页面导航" : "展开页面导航";
+        toggle.setAttribute("aria-expanded", String(expanded));
+        toggle.setAttribute("aria-label", label);
+        toggle.title = label;
+      });
+      middle.appendChild(toggle);
+    }
+
     const navItems = [
       ["tasks", "任务", "check-square"],
       ["calendar", "日历", "calendar-days"],

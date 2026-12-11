@@ -2544,24 +2544,42 @@
   --mobile-page: color-mix(in srgb, var(--background-primary) 94%, #6685a1);
   --mobile-edge: max(12px, env(safe-area-inset-left), env(safe-area-inset-right));
   position: relative;
-  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   background: var(--mobile-page);
-  padding: 0 0 env(safe-area-inset-bottom);
+  --mobile-bottom: env(safe-area-inset-bottom, 0px);
+  box-sizing: border-box;
+  padding: 0 0 var(--mobile-bottom);
+}
+.is-phone:is(.is-floating-nav, .auto-full-screen):not(.is-hidden-nav) .daily-flow-mobile {
+  --mobile-bottom: max(env(safe-area-inset-bottom, 0px), var(--view-bottom-spacing, 0px),
+    calc(var(--navbar-height, 48px) + var(--navbar-bottom-offset, 12px) - var(--keyboard-height, 0px)));
 }
 .daily-flow-mobile .daily-flow-main { grid-area: 1 / 1; }
 .daily-flow-mobile .daily-flow-middle {
-  grid-area: 2 / 1;
+  position: absolute;
+  grid-area: auto;
+  left: var(--mobile-edge);
+  bottom: calc(var(--mobile-bottom) + 8px);
+  z-index: 2;
   flex-direction: row;
-  justify-content: space-around;
-  gap: 0;
-  margin: 6px var(--mobile-edge) 8px;
-  padding: 4px;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
   border: 1px solid var(--daily-flow-line-strong);
-  border-radius: 32px;
-  background: var(--background-primary);
+  border-radius: 24px;
+  background: color-mix(in srgb, var(--background-primary) 76%, transparent);
 }
+.daily-flow-mobile .daily-flow-middle.is-expanded { background: var(--background-primary); }
+.daily-flow-mobile .daily-flow-mobile-nav-toggle {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  background: transparent;
+  color: var(--text-muted);
+}
+.daily-flow-mobile .daily-flow-middle:not(.is-expanded) .daily-flow-nav-item { display: none; }
 .daily-flow-mobile .daily-flow-nav-item {
-  width: 29%;
+  width: 44px;
   height: 44px;
   border-radius: 24px;
   color: var(--text-normal);
@@ -2570,7 +2588,7 @@
   color: var(--daily-flow-accent);
   background: var(--daily-flow-soft);
 }
-.daily-flow-mobile:has(.daily-flow-composer-layer, .daily-flow-detail-card, .daily-flow-image-preview-layer) .daily-flow-middle {
+.daily-flow-mobile:has(.daily-flow-composer-layer, .daily-flow-detail-card, .daily-flow-image-preview-layer, .daily-flow-task-board:not(.is-sidebar-collapsed)) .daily-flow-middle {
   display: none;
 }
 .daily-flow-mobile .daily-flow-header,

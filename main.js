@@ -32443,6 +32443,20 @@ var DailyFlowView = class extends ItemView {
     const middle = createEl("aside", "daily-flow-middle");
     const title = createEl("div", "daily-flow-middle-title", "DailyFlow");
     middle.appendChild(title);
+    if (Platform.isMobile) {
+      const toggle = createButton("", "\u5C55\u5F00\u9875\u9762\u5BFC\u822A", false);
+      toggle.addClass("daily-flow-mobile-nav-toggle");
+      toggle.appendChild(getIcon("layout-grid"));
+      toggle.setAttribute("aria-expanded", "false");
+      toggle.addEventListener("click", () => {
+        const expanded = middle.classList.toggle("is-expanded");
+        const label = expanded ? "\u6536\u8D77\u9875\u9762\u5BFC\u822A" : "\u5C55\u5F00\u9875\u9762\u5BFC\u822A";
+        toggle.setAttribute("aria-expanded", String(expanded));
+        toggle.setAttribute("aria-label", label);
+        toggle.title = label;
+      });
+      middle.appendChild(toggle);
+    }
     const navItems = [
       ["tasks", "\u4EFB\u52A1", "check-square"],
       ["calendar", "\u65E5\u5386", "calendar-days"],
