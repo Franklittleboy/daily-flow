@@ -30453,6 +30453,18 @@ var require_core = __commonJS({
         dataUrl: typeof attachment.dataUrl === "string" ? attachment.dataUrl : ""
       };
     }
+    function scheduleFields(date, schedule) {
+      const clock = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+      if (!parseLocalDate(date) || !schedule || !clock.test(schedule.start)) return {};
+      const end = schedule.end || "";
+      if (end && (!clock.test(end) || end <= schedule.start)) return {};
+      return { schedule: {
+        start: schedule.start,
+        end,
+        zone: schedule.zone || Intl.DateTimeFormat().resolvedOptions().timeZone,
+        key: schedule.key || createId("schedule")
+      } };
+    }
     function normalizeTask(task) {
       if (!task || typeof task !== "object" || typeof task.title !== "string") {
         return null;
@@ -30462,6 +30474,7 @@ var require_core = __commonJS({
         id: typeof task.id === "string" && task.id ? task.id : createId("task"),
         title: task.title.trim(),
         dueDate: typeof task.dueDate === "string" ? task.dueDate : null,
+        ...scheduleFields(task.dueDate, task.schedule),
         completed: Boolean(task.completed),
         note: typeof task.note === "string" ? task.note : "",
         kind: task.kind === "note" ? "note" : "task",
@@ -30577,6 +30590,7 @@ var require_core = __commonJS({
         id: createId("task"),
         title,
         dueDate: typeof input.dueDate === "string" ? input.dueDate : null,
+        ...scheduleFields(input.dueDate, input.schedule),
         completed: false,
         ...typeof input.checklistMode === "boolean" ? { checklistMode: input.checklistMode } : {},
         note: typeof input.note === "string" ? input.note : "",
@@ -30616,12 +30630,18 @@ var require_core = __commonJS({
         attachments: Object.hasOwn(changes, "attachments") && Array.isArray(changes.attachments) ? changes.attachments.map(normalizeAttachment).filter(Boolean) : next.tasks[index].attachments,
         updatedAt: (/* @__PURE__ */ new Date()).toISOString()
       };
+      const edited = next.tasks[index];
+      if (Object.hasOwn(changes, "schedule") || !edited.dueDate) {
+        delete edited.schedule;
+        Object.assign(edited, scheduleFields(edited.dueDate, changes.schedule));
+      }
       return next;
     }
     function completeTask(data, taskId, completed = true) {
       const next = cloneData(data);
       const task = next.tasks.find((item) => item.id === taskId);
       if (task) {
+        if (task.completed && !completed && task.schedule) task.schedule.key = createId("schedule");
         task.completed = Boolean(completed);
         task.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
       }
@@ -33042,7 +33062,7 @@ var DailyFlowView = class extends ItemView {
       ["calendar-plus", "\u8BBE\u4E3A\u4E03\u5929\u540E", () => this.setTaskDueDate(task, core.formatLocalDate(core.addDays(/* @__PURE__ */ new Date(), 7)))],
       ["calendar-days", "\u81EA\u5B9A\u4E49\u65E5\u671F", (event) => {
         const anchor = event.currentTarget.getBoundingClientRect();
-        this.renderDetailDatePicker(anchor, task.dueDate, (value) => this.setTaskDueDate(task, value));
+        this.renderDetailDatePicker(anchor, task.dueDate, (value, schedule) => this.setTaskDueDate(task, value, schedule), task.schedule);
       }],
       ["calendar-x", "\u6E05\u9664\u65E5\u671F", () => this.setTaskDueDate(task, null)]
     ];
@@ -33152,8 +33172,8 @@ var DailyFlowView = class extends ItemView {
     observer.observe(panel);
     if (typeof anchor !== "function") place();
   }
-  async setTaskDueDate(task, dueDate) {
-    await this.plugin.setDailyData(core.updateTask(this.plugin.data, task.id, { dueDate }));
+  async setTaskDueDate(task, dueDate, schedule = task.schedule) {
+    await this.plugin.setDailyData(core.updateTask(this.plugin.data, task.id, { dueDate, schedule }));
     this.contextMenuTaskId = null;
     this.contextMenuPosition = null;
     this.render();
@@ -33718,13 +33738,14 @@ var DailyFlowView = class extends ItemView {
     card.addEventListener("click", (event) => event.stopPropagation());
     const header = createEl("div", "daily-flow-modal-header");
     const dateButton = createEl("button", "daily-flow-modal-date");
-    const dateLabel = createEl("span", "", formatChineseDate(draft.dueDate));
+    const dateLabel = createEl("span", "", formatChineseDate(draft.dueDate) + scheduleLabel(draft.schedule));
     dateButton.append(createTickTickIcon("calendar-days"), dateLabel);
     dateButton.type = "button";
-    dateButton.addEventListener("click", () => this.renderDetailDatePicker(dateButton, draft.dueDate, (value) => {
+    dateButton.addEventListener("click", () => this.renderDetailDatePicker(dateButton, draft.dueDate, (value, schedule) => {
+      draft.schedule = schedule;
       draft.dueDate = value;
-      dateLabel.textContent = value ? formatChineseDate(value) : "\u65E0\u65E5\u671F";
-    }));
+      dateLabel.textContent = value ? formatChineseDate(value) + scheduleLabel(schedule) : "\u65E0\u65E5\u671F";
+    }, draft.schedule));
     header.appendChild(dateButton);
     header.appendChild(createTickTickIcon("flag"));
     card.appendChild(header);
@@ -33797,6 +33818,7 @@ var DailyFlowView = class extends ItemView {
       await this.plugin.setDailyData(core.createTask(this.plugin.data, {
         title,
         dueDate: draft.dueDate || null,
+        schedule: draft.schedule,
         note: draft.note,
         subtasks: draft.subtasks,
         checklistMode: draft.checklistMode
@@ -33866,14 +33888,15 @@ var DailyFlowView = class extends ItemView {
     }
     const date = createEl("button", "daily-flow-detail-date");
     date.appendChild(createTickTickIcon("calendar-days"));
-    date.appendChild(createEl("span", "daily-flow-detail-date-text", this.taskDetailDateLabel(task)));
+    date.appendChild(createEl("span", "daily-flow-detail-date-text", this.taskDetailDateLabel(task) + scheduleLabel(task.schedule)));
     if (task.dueDate && task.dueDate < core.formatLocalDate(/* @__PURE__ */ new Date()) && !task.completed) {
       date.addClass("is-overdue");
     }
     date.addEventListener("click", () => this.renderDetailDatePicker(
       date,
       task.dueDate,
-      (value) => this.setTaskDueDate(task, value)
+      (value, schedule) => this.setTaskDueDate(task, value, schedule),
+      task.schedule
     ));
     header.appendChild(date);
     header.appendChild(createEl("span", "daily-flow-detail-flag", "\u2690"));
@@ -34221,7 +34244,9 @@ var DailyFlowView = class extends ItemView {
       new Notice("\u4E13\u6CE8\u8BA1\u65F6\u672A\u66F4\u65B0\uFF0C\u8BF7\u91CD\u8BD5\u3002");
     }
   }
-  renderDetailDatePicker(anchor, dueDate, onSelect) {
+  renderDetailDatePicker(anchor, dueDate, onSelect, schedule) {
+    let start = schedule?.start || "";
+    let end = schedule?.end || "";
     const picker = createEl("div", "daily-flow-detail-date-picker");
     picker.setAttribute("aria-label", "\u9009\u62E9\u65E5\u671F");
     let month = core.parseLocalDate(dueDate) || /* @__PURE__ */ new Date();
@@ -34247,9 +34272,19 @@ var DailyFlowView = class extends ItemView {
         grid.appendChild(createEl("span", "daily-flow-date-picker-weekday", label.slice(-1)));
       }
       const select = async (date) => {
+        if (date && end && (!start || end <= start)) {
+          new Notice("\u8BF7\u5148\u8BBE\u5B9A\u5F00\u59CB\u65F6\u95F4\uFF0C\u7ED3\u675F\u65F6\u95F4\u987B\u665A\u4E8E\u5F00\u59CB\u65F6\u95F4\u3002");
+          return;
+        }
+        const timing = date && start ? {
+          ...schedule,
+          start,
+          end,
+          zone: schedule?.zone || Intl.DateTimeFormat().resolvedOptions().timeZone
+        } : null;
         this.closeFloatingPopup?.();
         try {
-          await onSelect(date);
+          await onSelect(date, timing);
         } catch {
           new Notice("\u65E5\u671F\u672A\u4FDD\u5B58\uFF0C\u8BF7\u91CD\u8BD5\u3002");
         }
@@ -34288,7 +34323,27 @@ var DailyFlowView = class extends ItemView {
       const clear = createEl("button", "daily-flow-date-picker-clear", "\u6E05\u9664\u65E5\u671F");
       clear.addEventListener("click", () => select(null));
       actions.appendChild(clear);
-      picker.append(shortcuts, header, grid, actions);
+      const times = createEl("div", "daily-flow-date-times");
+      for (const [label, value, change] of [
+        ["\u5F00\u59CB", start, (value2) => {
+          start = value2;
+        }],
+        ["\u7ED3\u675F", end, (value2) => {
+          end = value2;
+        }]
+      ]) {
+        const field = createEl("label", "", label);
+        const input = createEl("input");
+        input.type = "time";
+        input.value = value;
+        input.addEventListener("input", () => change(input.value));
+        field.appendChild(input);
+        times.appendChild(field);
+      }
+      const apply = createEl("button", "daily-flow-date-picker-clear", dueDate ? "\u4FDD\u5B58\u65F6\u95F4" : "\u5E94\u7528\u5230\u4ECA\u5929");
+      apply.addEventListener("click", () => select(dueDate || core.formatLocalDate(/* @__PURE__ */ new Date())));
+      actions.appendChild(apply);
+      picker.append(shortcuts, header, grid, times, actions);
     };
     draw();
     this.showFloatingPopup(picker, anchor);
@@ -35103,6 +35158,10 @@ function parseSlashCommandsInput(value) {
       insertText: rawInsertText.replace(/\\n/g, "\n")
     };
   }).filter(Boolean);
+}
+function scheduleLabel(schedule) {
+  if (!schedule) return "";
+  return " " + schedule.start + (schedule.end ? "\u2013" + schedule.end : "");
 }
 var DailyFlowSettingTab = class extends PluginSettingTab {
   constructor(app, plugin) {

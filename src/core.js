@@ -261,6 +261,15 @@ function normalizeAttachment(attachment) {
   };
 }
 
+function scheduleFields(date, schedule) {
+  const clock = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+  if (!parseLocalDate(date) || !schedule || !clock.test(schedule.start)) return {};
+  const end = schedule.end || "";
+  if (end && (!clock.test(end) || end <= schedule.start)) return {};
+  return { schedule: { start: schedule.start, end, zone: schedule.zone || Intl.DateTimeFormat().resolvedOptions().timeZone,
+    key: schedule.key || createId("schedule") } };
+}
+
 function normalizeTask(task) {
   if (!task || typeof task !== "object" || typeof task.title !== "string") {
     return null;
@@ -270,6 +279,7 @@ function normalizeTask(task) {
     id: typeof task.id === "string" && task.id ? task.id : createId("task"),
     title: task.title.trim(),
     dueDate: typeof task.dueDate === "string" ? task.dueDate : null,
+    ...scheduleFields(task.dueDate, task.schedule),
     completed: Boolean(task.completed),
     note: typeof task.note === "string" ? task.note : "",
     kind: task.kind === "note" ? "note" : "task",
@@ -405,6 +415,7 @@ function createTask(data, input) {
     id: createId("task"),
     title,
     dueDate: typeof input.dueDate === "string" ? input.dueDate : null,
+    ...scheduleFields(input.dueDate, input.schedule),
     completed: false,
     ...(typeof input.checklistMode === "boolean" ? { checklistMode: input.checklistMode } : {}),
     note: typeof input.note === "string" ? input.note : "",
@@ -449,6 +460,11 @@ function updateTask(data, taskId, changes) {
       : next.tasks[index].attachments,
     updatedAt: new Date().toISOString()
   };
+  const edited = next.tasks[index];
+  if (Object.hasOwn(changes, "schedule") || !edited.dueDate) {
+    delete edited.schedule;
+    Object.assign(edited, scheduleFields(edited.dueDate, changes.schedule));
+  }
   return next;
 }
 
@@ -456,6 +472,7 @@ function completeTask(data, taskId, completed = true) {
   const next = cloneData(data);
   const task = next.tasks.find((item) => item.id === taskId);
   if (task) {
+    if (task.completed && !completed && task.schedule) task.schedule.key = createId("schedule");
     task.completed = Boolean(completed);
     task.updatedAt = new Date().toISOString();
   }
