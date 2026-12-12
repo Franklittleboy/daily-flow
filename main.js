@@ -30868,7 +30868,6 @@ var require_google_calendar = __commonJS({
         summary: task.title,
         start: { dateTime: begin, timeZone: zone },
         end: { dateTime: finish, timeZone: zone },
-        endTimeUnspecified: !end,
         reminders: { useDefault: false, overrides: [{ method: "popup", minutes: 5 }] },
         extendedProperties: { private: { dailyFlowTask: task.id } }
       };
@@ -31050,6 +31049,18 @@ var require_google_calendar = __commonJS({
       }
       parseClient(json) {
         return parseClient(json);
+      }
+      check(response) {
+        if (response.status !== 400) return super.check(response);
+        let error;
+        try {
+          error = response.json?.error;
+        } catch {
+        }
+        const detail = error?.errors?.[0];
+        const message = detail?.message || error?.message;
+        const description = [detail?.reason, message].filter((value) => typeof value === "string" && value.trim()).join(" \xB7 ").replace(/\s+/g, " ").slice(0, 200);
+        throw new Error("Google \u65E5\u5386\u62D2\u7EDD\u4E86\u8BF7\u6C42\uFF08400\uFF09" + (description ? " \xB7 " + description : "\u3002"));
       }
       async send(id, taskId, event) {
         const path = "/" + id;

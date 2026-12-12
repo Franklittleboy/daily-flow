@@ -14,14 +14,43 @@ test("primary calendar has a single five minute popup for a range and for a cloc
   assert.deepEqual(range.start, { dateTime: "2026-12-31T10:00:00", timeZone: "Asia/Shanghai" });
   assert.equal(range.end.dateTime, "2026-12-31T10:30:00");
   const point = eventFor({ ...task, schedule: { ...task.schedule, start: "23:59", end: "" } });
-  assert.equal(point.endTimeUnspecified, true);
-  assert.equal(point.end.dateTime, "2027-01-01T00:00:00");
+  assert.equal(Object.hasOwn(point, "endTimeUnspecified"), false);
+  assert.deepEqual(point.end, { dateTime: "2027-01-01T00:00:00", timeZone: "Asia/Shanghai" });
+  assert.deepEqual(point.reminders, range.reminders);
 });
 
 test("only a Google desktop client is accepted", () => {
   const client = { client_id: "test.apps.googleusercontent.com", client_secret: "fixture" };
   assert.deepEqual(parseClient({ installed: client }), client);
   assert.throws(() => parseClient({ web: client }));
+});
+
+test("Google rejects a sync with the API reason and retries the same timed task", async () => {
+  const storage = new Map([["daily-flow-google-connected", true]]);
+  const timed = { ...task, schedule: { ...task.schedule, end: "" } };
+  const plugin = { data: { tasks: [timed] }, app: {
+    loadLocalStorage: key => storage.get(key), saveLocalStorage: (key, value) => storage.set(key, value)
+  } };
+  const inserts = [];
+  const calendar = new GoogleCalendar(plugin, async ({ method, body }) => {
+    if (method === "GET") return { status: 404 };
+    assert.equal(method, "POST");
+    const event = JSON.parse(body);
+    assert.deepEqual(event.end, { dateTime: "2026-12-31T10:01:00", timeZone: "Asia/Shanghai" });
+    assert.equal(Object.hasOwn(event, "endTimeUnspecified"), false);
+    inserts.push(event.id);
+    return inserts.length === 1
+      ? { status: 400, json: { error: { errors: [{ reason: "invalid", message: "Invalid start time." }] } } }
+      : { status: 200 };
+  });
+  calendar.token = "test";
+  calendar.expires = Infinity;
+  await calendar.sync();
+  assert.match(calendar.status, /400.*invalid.*Invalid start time/);
+  await calendar.sync();
+  assert.equal(calendar.status, "已同步到主日历");
+  assert.equal(inserts.length, 2);
+  assert.equal(inserts[0], inserts[1]);
 });
 
 test("calendar reconciliation retries an ambiguous insert after restart and keeps unrelated events", async () => {
