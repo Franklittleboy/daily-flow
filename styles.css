@@ -2381,6 +2381,7 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   box-shadow: 0 1px 4px var(--daily-flow-line);
 }
 .daily-flow-root .daily-flow-trend button.daily-flow-trend-latest { color: var(--daily-flow-accent); }
+.daily-flow-root .daily-flow-trend button[hidden] { display: none; }
 .daily-flow-root .daily-flow-trend-scale button { font-size: 19px; }
 .daily-flow-root .daily-flow-trend-scale button:disabled { opacity: 0.35; }
 .daily-flow-trend-scale span { min-width: 42px; text-align: center; font-size: 13px; }
