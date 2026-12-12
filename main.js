@@ -30868,7 +30868,6 @@ var require_google_calendar = __commonJS({
         summary: task.title,
         start: { dateTime: begin, timeZone: zone },
         end: { dateTime: finish, timeZone: zone },
-        endTimeUnspecified: !end,
         reminders: { useDefault: false, overrides: [{ method: "popup", minutes: 5 }] },
         extendedProperties: { private: { dailyFlowTask: task.id } }
       };
@@ -30917,7 +30916,7 @@ var require_google_calendar = __commonJS({
       }
       async connect() {
         if (this.login || this.running) throw new Error("\u8BF7\u7B49\u5F85\u5F53\u524D\u64CD\u4F5C\u7ED3\u675F\u3002");
-        const { client } = this.secrets();
+        const { client = this.defaultClient } = this.secrets();
         if (!client) throw new Error("\u8BF7\u5148\u914D\u7F6E " + this.provider.name + " \u684C\u9762\u5BA2\u6237\u7AEF\u3002");
         this.login = new AbortController();
         try {
@@ -31044,11 +31043,24 @@ var require_google_calendar = __commonJS({
       }
     };
     var GoogleCalendar2 = class extends CalendarSync {
-      constructor(plugin, request) {
+      constructor(plugin, request, defaultClient) {
         super(plugin, request, GOOGLE, EVENTS);
+        this.defaultClient = defaultClient;
       }
       parseClient(json) {
         return parseClient(json);
+      }
+      check(response) {
+        if (response.status !== 400) return super.check(response);
+        let error;
+        try {
+          error = response.json?.error;
+        } catch {
+        }
+        const detail = error?.errors?.[0];
+        const message = detail?.message || error?.message;
+        const description = [detail?.reason, message].filter((value) => typeof value === "string" && value.trim()).join(" \xB7 ").replace(/\s+/g, " ").slice(0, 200);
+        throw new Error("Google \u65E5\u5386\u62D2\u7EDD\u4E86\u8BF7\u6C42\uFF08400\uFF09" + (description ? " \xB7 " + description : "\u3002"));
       }
       async send(id, taskId, event) {
         const path = "/" + id;
@@ -32940,7 +32952,8 @@ var DailyFlowPlugin = class extends Plugin {
       callback: () => this.activateView()
     });
     if (Platform.isDesktopApp && (Platform.isWin || Platform.isMacOS)) {
-      this.calendars = [new GoogleCalendar(this, requestUrl), new OutlookCalendar(this, requestUrl)];
+      const googleClient = false ? null : null;
+      this.calendars = [new GoogleCalendar(this, requestUrl, googleClient), new OutlookCalendar(this, requestUrl)];
       this.registerInterval(window.setInterval(() => this.syncCalendars(), 6e4));
       this.syncCalendars();
     }
@@ -35851,7 +35864,9 @@ var DailyFlowSettingTab = class extends PluginSettingTab {
         if (configured) setting.setDesc("\u5BA2\u6237\u7AEF ID \u5DF2\u4FDD\u5B58\u3002\u70B9\u51FB\u300C\u8FDE\u63A5 Outlook \u65E5\u5386\u300D\uFF0C\u5728\u6D4F\u89C8\u5668\u4E2D\u767B\u5F55 Microsoft \u8D26\u53F7\u3002");
       }
       setting.addButton((b) => b.setButtonText("\u8FDE\u63A5 " + name + " \u65E5\u5386").setDisabled(name === "Outlook" && !configured).setCta().onClick(() => run(() => calendar.connect())));
-      if (!configured) {
+      if (!configured && calendar.defaultClient) {
+        setting.setDesc("\u5BA2\u6237\u7AEF\u5DF2\u914D\u7F6E\u3002\u70B9\u51FB\u300C\u8FDE\u63A5 Google \u65E5\u5386\u300D\uFF0C\u5728\u6D4F\u89C8\u5668\u4E2D\u767B\u5F55 Google \u8D26\u53F7\u3002");
+      } else if (!configured) {
         setting.setDesc(name === "Google" ? "\u9996\u6B21\u5BFC\u5165\u5DF2\u542F\u7528 Calendar API \u7684\u684C\u9762 OAuth \u5BA2\u6237\u7AEF JSON\u3002" : "\u9996\u6B21\u586B\u5199 Microsoft Entra \u7684\u684C\u9762\u5E94\u7528 ID\u3002\u56DE\u8C03\u5730\u5740\u4E3A http://localhost/callback\uFF0C\u59D4\u6258\u6743\u9650\u4E3A Calendars.ReadWrite\u3002");
       }
     } else {

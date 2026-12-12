@@ -25,6 +25,8 @@ See [the 0.9.4 release notes](../release-notes/0.9.4.md) for Outlook primary cal
 
 See [the 0.9.3 release notes](../release-notes/0.9.3.md) for task times and Google primary calendar sync. The authorization callback and event writes were verified with simulated responses. Live Google authorization on Windows and iPhone lock-screen notifications remain to be verified.
 
+Personal preview builds can use `DAILYFLOW_GOOGLE_CLIENT_JSON=<absolute path to Google desktop client JSON>` when running `scripts/refresh-preview.mjs --full --copy`. This bundles the client configuration for direct desktop sign-in. Keep the source JSON and the personalized `main.js` out of Git, and rebuild the preview worktree without that variable after copying.
+
 ## 0.9.2 Changes
 
 See [the 0.9.2 release notes](../release-notes/0.9.2.md) for date shortcuts, collapsible mobile navigation, and the mobile day agenda.

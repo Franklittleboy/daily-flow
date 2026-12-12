@@ -8,7 +8,7 @@ function eventFor(task) {
   const finish = end ? task.dueDate + "T" + end + ":00"
     : new Date(Date.parse(begin + "Z") + 60000).toISOString().slice(0, 19);
   return { summary: task.title, start: { dateTime: begin, timeZone: zone },
-    end: { dateTime: finish, timeZone: zone }, endTimeUnspecified: !end,
+    end: { dateTime: finish, timeZone: zone },
     reminders: { useDefault: false, overrides: [{ method: "popup", minutes: 5 }] },
     extendedProperties: { private: { dailyFlowTask: task.id } } };
 }
@@ -54,7 +54,7 @@ class CalendarSync {
   }
   async connect() {
     if (this.login || this.running) throw new Error("请等待当前操作结束。");
-    const { client } = this.secrets();
+    const { client = this.defaultClient } = this.secrets();
     if (!client) throw new Error("请先配置 " + this.provider.name + " 桌面客户端。");
     this.login = new AbortController();
     try {
@@ -159,8 +159,22 @@ class CalendarSync {
   }
 }
 class GoogleCalendar extends CalendarSync {
-  constructor(plugin, request) { super(plugin, request, GOOGLE, EVENTS); }
+  constructor(plugin, request, defaultClient) {
+    super(plugin, request, GOOGLE, EVENTS);
+    this.defaultClient = defaultClient;
+  }
   parseClient(json) { return parseClient(json); }
+  check(response) {
+    if (response.status !== 400) return super.check(response);
+    let error;
+    try { error = response.json?.error; } catch { /* Google may return a non-JSON response. */ }
+    const detail = error?.errors?.[0];
+    const message = detail?.message || error?.message;
+    const description = [detail?.reason, message]
+      .filter(value => typeof value === "string" && value.trim())
+      .join(" · ").replace(/\s+/g, " ").slice(0, 200);
+    throw new Error("Google 日历拒绝了请求（400）" + (description ? " · " + description : "。"));
+  }
   async send(id, taskId, event) {
     const path = "/" + id;
     const existing = await this.call("GET", path);

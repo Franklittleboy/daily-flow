@@ -116,7 +116,8 @@ class DailyFlowPlugin extends Plugin {
     });
 
     if (Platform.isDesktopApp && (Platform.isWin || Platform.isMacOS)) {
-      this.calendars = [new GoogleCalendar(this, requestUrl), new OutlookCalendar(this, requestUrl)];
+      const googleClient = typeof DAILYFLOW_GOOGLE_DESKTOP_CLIENT === "undefined" ? null : DAILYFLOW_GOOGLE_DESKTOP_CLIENT;
+      this.calendars = [new GoogleCalendar(this, requestUrl, googleClient), new OutlookCalendar(this, requestUrl)];
       this.registerInterval(window.setInterval(() => this.syncCalendars(), 60000));
       this.syncCalendars();
     }
@@ -3266,7 +3267,9 @@ class DailyFlowSettingTab extends PluginSettingTab {
         if (configured) setting.setDesc("客户端 ID 已保存。点击「连接 Outlook 日历」，在浏览器中登录 Microsoft 账号。");
       }
       setting.addButton(b => b.setButtonText("连接 " + name + " 日历").setDisabled(name === "Outlook" && !configured).setCta().onClick(() => run(() => calendar.connect())));
-      if (!configured) {
+      if (!configured && calendar.defaultClient) {
+        setting.setDesc("客户端已配置。点击「连接 Google 日历」，在浏览器中登录 Google 账号。");
+      } else if (!configured) {
         setting.setDesc(name === "Google" ? "首次导入已启用 Calendar API 的桌面 OAuth 客户端 JSON。"
           : "首次填写 Microsoft Entra 的桌面应用 ID。回调地址为 http://localhost/callback，委托权限为 Calendars.ReadWrite。");
       }
