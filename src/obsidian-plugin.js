@@ -53,12 +53,7 @@ class DailyFlowPlugin extends Plugin {
       this.desktopFocus = Platform.isMacOS
         ? new MacFocusMenu({
           ...options,
-          setData: async data => {
-            await this.setDailyData(data);
-            for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)) {
-              if (leaf.view instanceof DailyFlowView && leaf.view.section !== "focus") leaf.view.render();
-            }
-          },
+          setData: data => this.setDesktopTaskData(data),
           openMain: taskId => this.openDesktopTask(taskId),
           openSettings: async () => {
             await this.openDesktopTask();
@@ -81,8 +76,13 @@ class DailyFlowPlugin extends Plugin {
       this.desktopReminders = new DesktopTaskReminders({
         app: this.app, getElectron: options.getElectron,
         openTask: taskId => this.openDesktopTask(taskId),
+        completeTask: taskId => this.setDesktopTaskData(core.completeTask(this.data, taskId, true)),
         fallback: task => new Notice("待办即将开始 · " + task.schedule.start + " " + task.title, 10000),
-        onError: error => console.warn("DailyFlow desktop task reminder", error)
+        onError: error => console.warn("DailyFlow desktop task reminder", error),
+        onSaveError: error => {
+          console.warn("DailyFlow task completion", error);
+          new Notice("未能保存待办的完成状态，请再试一次。");
+        }
       });
       this.registerDomEvent(window, "unload", () => {
         this.desktopFocus?.close();
@@ -164,6 +164,13 @@ class DailyFlowPlugin extends Plugin {
 
   syncCalendars() {
     this.calendars?.forEach(calendar => calendar.sync());
+  }
+
+  async setDesktopTaskData(data) {
+    await this.setDailyData(data);
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)) {
+      if (leaf.view instanceof DailyFlowView && leaf.view.section !== "focus") leaf.view.render();
+    }
   }
 
   async setDailyData(data) {
