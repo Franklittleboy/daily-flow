@@ -2764,6 +2764,14 @@
 }
 .daily-flow-mobile .daily-flow-day-number { font-size: 13px; height: 18px; min-height: 0; }
 .daily-flow-mobile .daily-flow-lunar { font-size: 10px; }
+.daily-flow-mobile .daily-flow-date-line:has(.daily-flow-pomodoro-count) .daily-flow-lunar { display: none; }
+.daily-flow-mobile .daily-flow-main.is-calendar .daily-flow-date-line .daily-flow-pomodoro-count {
+  margin: 0;
+  font-size: 10px;
+  gap: 1px;
+}
+.daily-flow-mobile .daily-flow-date-line .daily-flow-pomodoro-count img { width: 10px; height: 10px; }
+.daily-flow-mobile .is-today .daily-flow-date-line .daily-flow-pomodoro-count { color: white; }
 .daily-flow-mobile .is-today .daily-flow-date-line {
   flex: 0 0 34px;
   margin: auto;
@@ -2809,6 +2817,11 @@
 .daily-flow-mobile .is-history-open .daily-flow-focus-timer { display: block; flex: none; min-height: 0; }
 .daily-flow-mobile .is-history-open .daily-flow-focus-timer > :not(header) { display: none; }
 .daily-flow-mobile .is-history-open .daily-flow-focus-overview { display: block; }
+.daily-flow-mobile .is-history-open .daily-flow-focus-overview:has(.daily-flow-pomodoro-grid) {
+  padding: 18px var(--mobile-edge) 68px;
+}
+.daily-flow-mobile .daily-flow-pomodoro-bar button { width: 40px; height: 40px; }
+.daily-flow-mobile .daily-flow-pomodoro-grid { gap: 3px; }
 
 .daily-flow-date-times {
   display: flex;
