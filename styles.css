@@ -935,6 +935,24 @@
   min-width: 0;
 }
 
+.daily-flow-shell:not(.daily-flow-mobile) .daily-flow-main.is-calendar [data-pomodoro-date] {
+  align-items: center;
+  justify-content: flex-start;
+  gap: 3px;
+}
+
+.daily-flow-main.is-calendar [data-pomodoro-date] .daily-flow-pomodoro-count {
+  margin-left: auto;
+}
+
+.daily-flow-day-top:has(.daily-flow-pomodoro-count) {
+  gap: 2px;
+}
+
+.daily-flow-day-top:has(.daily-flow-pomodoro-count) .daily-flow-day-add {
+  padding-inline: 2px;
+}
+
 .daily-flow-day-number {
   display: inline-grid;
   place-items: center;
@@ -2483,7 +2501,7 @@
 
 .mod-macos .daily-flow-root .is-calendar .daily-flow-week-date {
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   padding-inline: 0;
 }
 

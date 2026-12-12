@@ -92,7 +92,7 @@ class DailyFlowPlugin extends Plugin {
     }
     this.focusTimer.subscribe((_snapshot, completedFocus) => {
       if (completedFocus) this.desktopFocus?.pomodoroFinished?.(completedFocus);
-      this.refreshFocusViews();
+      this.refreshFocusViews({ pomodoroCompleted: Boolean(completedFocus) });
     });
     // Desktop Node timers keep the readout ticking when Chromium throttles hidden pages.
     const timers = this.desktopFocus && typeof window.require === "function" ? window.require("timers") : window;
@@ -190,12 +190,14 @@ class DailyFlowPlugin extends Plugin {
     if (this.focusTimer) this.focusTimer.defaultFocusMinutes = this.data.settings.defaultFocusMinutes;
   }
 
-  refreshFocusViews({ timerOnly = false } = {}) {
+  refreshFocusViews({ timerOnly = false, pomodoroCompleted = false } = {}) {
     this.desktopFocus?.update(this.focusTimer.snapshot());
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)) {
-      if (!(leaf.view instanceof DailyFlowView) || leaf.view.section !== "focus") {
-        continue;
+      if (!(leaf.view instanceof DailyFlowView)) continue;
+      if (pomodoroCompleted && leaf.view.section === "calendar") {
+        leaf.view.updateCalendarPomodoros();
       }
+      if (leaf.view.section !== "focus") continue;
       if (timerOnly) {
         const time = leaf.view.containerEl.querySelector(".daily-flow-focus-time");
         if (time) leaf.view.updateFocusClock(time);
@@ -1149,8 +1151,17 @@ class DailyFlowView extends ItemView {
     } else {
       this.renderWeek(main);
     }
+    this.updateCalendarPomodoros();
     this.renderMonthDayList(main);
     this.renderTaskDetail(main, "popover");
+  }
+
+  updateCalendarPomodoros() {
+    const { byDate } = core.countPomodoros(this.plugin.data.focusSessions);
+    for (const line of this.containerEl.querySelectorAll("[data-pomodoro-date]")) {
+      line.querySelector(".daily-flow-pomodoro-count")?.remove();
+      appendPomodoroCount(line, byDate.get(line.dataset.pomodoroDate));
+    }
   }
 
   renderMonth(main) {
@@ -1188,6 +1199,7 @@ class DailyFlowView extends ItemView {
 
       const dayTop = createEl("div", "daily-flow-day-top");
       const dateLine = createEl("div", "daily-flow-date-line");
+      dateLine.dataset.pomodoroDate = cell.date;
       const dayNumber = createEl("button", "daily-flow-day-number", String(Number(cell.date.slice(8, 10))));
       const selectDay = () => {
         if (Platform.isMobile) {
@@ -1369,6 +1381,7 @@ class DailyFlowView extends ItemView {
           column.addClass("is-today");
         }
         const title = createEl("button", "daily-flow-week-date");
+        title.dataset.pomodoroDate = date;
         title.appendChild(createEl("span", "daily-flow-week-day-number", String(Number(date.slice(8, 10)))));
         const lunar = core.formatLunarDay(date);
         if (lunar) {

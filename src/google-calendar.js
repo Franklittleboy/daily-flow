@@ -144,6 +144,8 @@ class CalendarSync {
       for (const [id, entry] of Object.entries(this.ledger)) {
         if (this.closed || !this.enabled) return;
         if (desired.has(id)) continue;
+        // A task file may still be in transit. Only an explicit deletion can remove a missing task's event.
+        if (this.plugin.store && !this.plugin.store.hasTaskRecord(entry.taskId)) continue;
         try {
           await this.send(id, entry.taskId, null);
           delete this.ledger[id];

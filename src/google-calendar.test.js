@@ -19,6 +19,21 @@ test("primary calendar has a single five minute popup for a range and for a cloc
   assert.deepEqual(point.reminders, range.reminders);
 });
 
+test("calendar cleanup waits for a synced task file or an explicit deletion", async () => {
+  const plugin = {
+    data: { tasks: [] },
+    app: { loadLocalStorage: key => key.endsWith("-connected"), saveLocalStorage() {} },
+    store: { hasTaskRecord: id => id === "deleted" }
+  };
+  const calendar = new GoogleCalendar(plugin, () => {});
+  calendar.ledger = { a: { taskId: "pending" }, b: { taskId: "deleted" } };
+  const sent = [];
+  calendar.send = async (...args) => sent.push(args);
+  await calendar.sync();
+  assert.deepEqual(sent, [["b", "deleted", null]]);
+  assert.deepEqual(Object.keys(calendar.ledger), ["a"]);
+});
+
 test("only a Google desktop client is accepted", () => {
   const client = { client_id: "test.apps.googleusercontent.com", client_secret: "fixture" };
   assert.deepEqual(parseClient({ installed: client }), client);
