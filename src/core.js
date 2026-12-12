@@ -598,6 +598,7 @@ module.exports = {
   formatLocalDate,
   parseLocalDate,
   addDays,
+  daysBetween,
   isToday,
   isWithinNextDays,
   startOfWeek,

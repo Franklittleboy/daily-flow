@@ -5,6 +5,7 @@ const { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } = r
 const { Decoration, EditorView, ViewPlugin, WidgetType, keymap, placeholder } = require("@codemirror/view");
 const core = require("./core");
 const tomatoIcon = require("./focus-tomato");
+const { renderFocusTrend } = require("./focus-trend");
 const { GoogleCalendar, OutlookCalendar } = require("./google-calendar");
 const {
   FocusTimerController,
@@ -438,7 +439,11 @@ class DailyFlowView extends ItemView {
           this.calendarSessionFresh = true;
           this.closeMonthDayList();
         }
-        if (section === "focus" && this.section !== "focus") this.pomodoroMonth = new Date();
+        if (section === "focus" && this.section !== "focus") {
+          this.focusPanel = "month";
+          this.pomodoroMonth = new Date();
+          this.focusTrend = null;
+        }
         this.section = section;
         if (Platform.isMobile) {
           this.taskSidebarOpen = false;
@@ -1735,17 +1740,27 @@ class DailyFlowView extends ItemView {
   renderFocusHistory(byDate) {
     const section = createEl("section", "daily-flow-focus-history");
     const header = createEl("div", "daily-flow-focus-history-header");
-    header.appendChild(createEl("h3", "", this.pomodoroMonth ? "番茄统计" : "专注记录"));
-    const toggle = createEl("button", "daily-flow-history-toggle", this.pomodoroMonth ? "专注记录" : "番茄统计");
-    toggle.addEventListener("click", () => {
-      this.pomodoroMonth = this.pomodoroMonth ? null : new Date();
-      const next = this.renderFocusHistory(byDate);
-      section.replaceWith(next);
-      next.querySelector(".daily-flow-history-toggle").focus({ preventScroll: true });
-    });
-    header.appendChild(toggle);
+    const panel = this.focusPanel || "month";
+    for (const [id, label] of [["month", "番茄统计"], ["trend", "专注趋势"], ["records", "专注记录"]]) {
+      const button = createEl("button", "daily-flow-history-toggle", label);
+      button.setAttribute("aria-pressed", String(panel === id));
+      button.addEventListener("click", () => {
+        if (panel === id) return;
+        this.focusPanel = id;
+        const next = this.renderFocusHistory(byDate);
+        section.replaceWith(next);
+        next.querySelector('.daily-flow-history-toggle[aria-pressed="true"]').focus({ preventScroll: true });
+      });
+      header.appendChild(button);
+    }
     section.appendChild(header);
-    if (this.pomodoroMonth) {
+    if (panel === "trend") {
+      this.focusTrend ??= { unit: "day", day: { size: 7, offset: 0 }, week: { size: 8, offset: 0 } };
+      renderFocusTrend(section, this.plugin.data, this.focusTrend, createEl);
+      return section;
+    }
+    if (panel === "month") {
+      this.pomodoroMonth ??= new Date();
       this.renderPomodoroMonth(section, byDate);
       return section;
     }

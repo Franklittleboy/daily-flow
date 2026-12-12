@@ -2311,27 +2311,110 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 22px;
-}
-
-.daily-flow-focus-history-header h3 {
-  margin: 0;
-  font-size: 18px;
+  gap: 6px;
+  border-bottom: 1px solid var(--daily-flow-line);
+  margin-bottom: 16px;
 }
 
 .daily-flow-root .daily-flow-history-toggle {
-  min-height: 32px;
-  padding: 0 10px;
+  min-height: 36px;
+  padding: 0 2px 6px;
   border: 0;
-  border-radius: 7px;
-  color: var(--daily-flow-accent);
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  color: var(--text-muted);
   background: transparent;
-  font: 500 14px var(--font-interface);
+  font: 500 15px var(--font-interface);
 }
 
-.daily-flow-root .daily-flow-history-toggle:hover {
-  background: var(--daily-flow-accent-soft);
+.daily-flow-root .daily-flow-history-toggle:hover,
+.daily-flow-root .daily-flow-history-toggle[aria-pressed="true"] { color: var(--daily-flow-accent); }
+.daily-flow-root .daily-flow-history-toggle[aria-pressed="true"] {
+  border-color: currentColor;
+  font-weight: 600;
+}
+
+.daily-flow-trend {
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+}
+.daily-flow-trend-row, .daily-flow-trend-units, .daily-flow-trend-scale {
+  display: flex;
+  align-items: center;
+}
+.daily-flow-trend-row { justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.daily-flow-trend-range { margin-top: 4px; color: var(--text-muted); font-size: 12px; }
+.daily-flow-trend-units { border-radius: 9px; padding: 3px; background: var(--daily-flow-soft); }
+.daily-flow-root .daily-flow-trend button {
+  min-width: 36px;
+  height: 30px;
+  padding: 0 6px;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  color: var(--text-muted);
+  font: 500 14px var(--font-interface);
+}
+.daily-flow-root .daily-flow-trend button:not(:disabled):hover { background: var(--daily-flow-accent-soft); }
+.daily-flow-root .daily-flow-trend button[aria-pressed="true"] {
+  color: var(--daily-flow-accent);
+  background: var(--background-primary);
+  box-shadow: 0 1px 4px var(--daily-flow-line);
+}
+.daily-flow-root .daily-flow-trend button.daily-flow-trend-latest { color: var(--daily-flow-accent); }
+.daily-flow-root .daily-flow-trend-scale button { font-size: 19px; }
+.daily-flow-root .daily-flow-trend-scale button:disabled { opacity: 0.35; }
+.daily-flow-trend-scale span { min-width: 42px; text-align: center; font-size: 13px; }
+.daily-flow-trend-detail { min-height: 24px; text-align: center; font-size: 13px; }
+.daily-flow-trend-chart {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  margin: 20px 0 6px;
+  --plot-height: 156px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.daily-flow-trend-axis {
+  height: calc(var(--plot-height) + 14px);
+  margin-top: -7px;
+  padding-right: 7px;
+  line-height: 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: right;
+}
+.daily-flow-trend-plot {
+  overflow: hidden;
+  cursor: grab;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  background: linear-gradient(var(--daily-flow-line) 1px, transparent 1px) 0 0 / 100% calc(var(--plot-height) / 4);
+}
+.daily-flow-trend-plot:active { cursor: grabbing; }
+.daily-flow-trend-track {
+  position: relative;
+  display: flex;
+  height: var(--plot-height);
+  margin-bottom: 28px;
+  pointer-events: none;
+}
+.daily-flow-trend-slot { flex: 1; display: flex; align-items: end; justify-content: center; }
+.daily-flow-trend-fill {
+  width: min(60%, 34px);
+  background: var(--daily-flow-accent);
+  opacity: 0.76;
+  border-radius: 4px 4px 0 0;
+}
+.daily-flow-trend-slot.is-latest .daily-flow-trend-fill,
+.daily-flow-trend-slot.is-picked .daily-flow-trend-fill { opacity: 1; }
+.daily-flow-trend-slot.is-picked { background: var(--daily-flow-accent-soft); border-radius: 5px; }
+.daily-flow-trend-tick {
+  position: absolute;
+  top: calc(100% + 6px);
+  white-space: nowrap;
+  transform: translateX(-50%);
 }
 
 .daily-flow-pomodoro-bar {

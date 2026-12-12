@@ -5,6 +5,56 @@ const test = require("node:test");
 
 const source = readFileSync(path.resolve(__dirname, "obsidian-plugin.js"), "utf8");
 const styles = readFileSync(path.resolve(__dirname, "../styles.css"), "utf8");
+const { trendSeries, trendWindow, zoomRange } = require("./focus-trend");
+
+test("trend includes partial time, empty days, and only recorded local dates", () => {
+  const now = new Date(2027, 0, 3, 9);
+  const sessions = [
+    { startedAt: new Date(2026, 11, 27, 23, 50), actualMinutes: 10 },
+    { startedAt: new Date(2026, 11, 28, 0, 1), actualMinutes: 20, completed: false },
+    { startedAt: now, actualMinutes: 25, completed: true },
+    { startedAt: now, actualMinutes: 11, mode: "stopwatch" },
+    { startedAt: new Date(2027, 0, 4), actualMinutes: 55 },
+    { startedAt: "invalid", actualMinutes: 20 }
+  ];
+  const series = trendSeries(sessions, "day", "monday", now);
+  const latest = trendWindow(series, 7, -3);
+  assert.deepEqual(latest.bars.map(b => b.minutes), [20, 0, 0, 0, 0, 0, 36]);
+  assert.equal(latest.average, 8);
+  assert.equal(latest.offset, 0);
+  const earliest = trendWindow(series, 7, 100);
+  assert.equal(earliest.offset, 1);
+  assert.equal(earliest.bars[0].minutes, 10);
+  assert.equal(trendWindow(trendSeries([], "day"), 30, 8).average, 0);
+});
+
+test("weekly trend ends on the last complete week and follows week start across years", () => {
+  const now = new Date(2027, 0, 4);
+  const sessions = [2, 3, 4].map(day => ({ startedAt: new Date(2027, 0, day), actualMinutes: day * 10 }));
+  for (const [weekStart, total, end] of [["monday", 50, 3], ["sunday", 20, 2]]) {
+    const view = trendWindow(trendSeries(sessions, "week", weekStart, now), 8, 0);
+    assert.equal(view.bars.length, 8);
+    assert.equal(view.bars.at(-1).minutes, total);
+    assert.equal(view.bars.at(-1).end.getDate(), end);
+    assert.equal(view.bars.at(-1).start.getFullYear(), 2026);
+    assert.equal(view.average, Math.round(total / 8));
+  }
+});
+
+test("zoom preserves the date under the gesture within half a slot and respects scale limits", () => {
+  for (const [unit, levels] of [["day", [7, 14, 30]], ["week", [4, 8, 12]]]) {
+    let current = { size: levels[0], offset: 60 };
+    assert.deepEqual(zoomRange(unit, current, -1, 0), current);
+    for (const size of levels.slice(1)) {
+      const next = zoomRange(unit, current, 1, 0.25);
+      assert.equal(next.size, size);
+      assert.ok(Math.abs(next.offset + size * 0.75 - current.offset - current.size * 0.75) <= 0.5);
+      current = next;
+    }
+    assert.deepEqual(zoomRange(unit, current, 1, 1), current);
+    assert.equal(zoomRange(unit, current, -1, 1).offset, current.offset);
+  }
+});
 
 test("daily counts include complete countdowns once on their local end date", () => {
   const core = require("./core");
