@@ -12,10 +12,14 @@ This section overrides any older preview wording later in this file.
 ## Current Baseline
 
 - Project: DailyFlow Obsidian plugin.
-- Current release and default baseline for parallel feature work: tag `0.9.4`.
+- Current release and default baseline for parallel feature work: tag `0.9.5`.
 - Do not push to GitHub or create a GitHub Release until Frank explicitly says the feature batch is finished.
 - Local Obsidian plugin directory:
   `/Users/frank/Library/CloudStorage/OneDrive-个人/5 others/ob/.obsidian/plugins/daily-flow/`
+
+## 0.9.5 Changes
+
+See [the 0.9.5 release notes](../release-notes/0.9.5.md) for persistent desktop task reminders and Google Calendar request fixes. macOS Obsidian verified showing a reminder, opening the task, completing it from the checkbox, saving its status, and dismissing a reminder without completing the task. Windows desktop reminder behavior and live Google Calendar writes still need verification.
 
 ## 0.9.4 Changes
 
