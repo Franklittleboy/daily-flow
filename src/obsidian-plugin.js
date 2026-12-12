@@ -339,6 +339,7 @@ class DailyFlowView extends ItemView {
           this.calendarSessionFresh = true;
           this.closeMonthDayList();
         }
+        if (section === "focus" && this.section !== "focus") this.pomodoroMonth = new Date();
         this.section = section;
         if (Platform.isMobile) {
           this.taskSidebarOpen = false;
@@ -1540,12 +1541,9 @@ class DailyFlowView extends ItemView {
     timerPane.appendChild(controls);
 
     const history = createEl("aside", "daily-flow-focus-overview");
-    const todayKey = core.formatLocalDate(new Date());
-    const todays = this.plugin.data.focusSessions.filter((session) => core.formatLocalDate(new Date(session.startedAt)) === todayKey);
-    const totalMinutes = this.plugin.data.focusSessions.reduce((sum, session) => sum + session.actualMinutes, 0);
-    const { byDate, total } = core.countPomodoros(this.plugin.data.focusSessions);
-    history.appendChild(this.renderStatCards(byDate.get(todayKey) || 0, todays.reduce((sum, session) => sum + session.actualMinutes, 0), total, totalMinutes));
-    history.appendChild(this.renderFocusHistory(byDate));
+    const overview = core.focusOverview(this.plugin.data.focusSessions);
+    history.appendChild(this.renderStatCards(overview));
+    history.appendChild(this.renderFocusHistory(overview.byDate));
 
     if (Platform.isMobile && this.mobileFocusHistory) layout.addClass("is-history-open");
     layout.appendChild(timerPane);
@@ -1574,7 +1572,7 @@ class DailyFlowView extends ItemView {
     }
     header.appendChild(tabs);
     if (Platform.isMobile) {
-      const history = createButton("", this.mobileFocusHistory ? "返回计时" : "专注记录", false);
+      const history = createButton("", this.mobileFocusHistory ? "返回计时" : "专注概览", false);
       history.appendChild(getIcon(this.mobileFocusHistory ? "arrow-left" : "history"));
       history.addEventListener("click", () => {
         this.mobileFocusHistory = !this.mobileFocusHistory;
@@ -1607,13 +1605,13 @@ class DailyFlowView extends ItemView {
     return header;
   }
 
-  renderStatCards(todayCount, todayMinutes, totalCount, totalMinutes) {
+  renderStatCards({ todayCount, todayMinutes, weekCount, weekMinutes }) {
     const grid = createEl("div", "daily-flow-stats");
     const cards = [
       ["今日番茄", String(todayCount)],
       ["今日专注时长", `${todayMinutes} m`],
-      ["总番茄", String(totalCount)],
-      ["总专注时长", `${Math.floor(totalMinutes / 60)} h ${totalMinutes % 60} m`]
+      ["近 7 天番茄", String(weekCount)],
+      ["近 7 天专注时长", `${Math.floor(weekMinutes / 60)} h ${weekMinutes % 60} m`]
     ];
     for (const [label, value] of cards) {
       const card = createEl("div", "daily-flow-stat");

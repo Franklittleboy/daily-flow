@@ -30695,6 +30695,23 @@ var require_core = __commonJS({
       }
       return groups;
     }
+    function focusOverview(sessions, now = /* @__PURE__ */ new Date()) {
+      const today = formatLocalDate(now);
+      const first = formatLocalDate(addDays(now, -6));
+      const { byDate } = countPomodoros(sessions);
+      let weekCount = 0;
+      let todayMinutes = 0;
+      let weekMinutes = 0;
+      for (const [date, count] of byDate) {
+        if (date >= first && date <= today) weekCount += count;
+      }
+      for (const session of sessions) {
+        const date = formatLocalDate(new Date(session.startedAt));
+        if (date === today) todayMinutes += session.actualMinutes;
+        if (date >= first && date <= today) weekMinutes += session.actualMinutes;
+      }
+      return { byDate, todayCount: byDate.get(today) || 0, todayMinutes, weekCount, weekMinutes };
+    }
     function createFocusSession(data, input) {
       const next = cloneData(data);
       next.focusSessions.push({
@@ -30745,6 +30762,7 @@ var require_core = __commonJS({
       updateTask,
       completeTask,
       deleteTask,
+      focusOverview,
       getTodayTasks,
       getNextDaysTasks,
       groupInboxTasks,
@@ -33169,6 +33187,7 @@ var DailyFlowView = class extends ItemView {
           this.calendarSessionFresh = true;
           this.closeMonthDayList();
         }
+        if (section === "focus" && this.section !== "focus") this.pomodoroMonth = /* @__PURE__ */ new Date();
         this.section = section;
         if (Platform.isMobile) {
           this.taskSidebarOpen = false;
@@ -34276,12 +34295,9 @@ var DailyFlowView = class extends ItemView {
     timerPane.appendChild(ring);
     timerPane.appendChild(controls);
     const history2 = createEl("aside", "daily-flow-focus-overview");
-    const todayKey = core.formatLocalDate(/* @__PURE__ */ new Date());
-    const todays = this.plugin.data.focusSessions.filter((session) => core.formatLocalDate(new Date(session.startedAt)) === todayKey);
-    const totalMinutes = this.plugin.data.focusSessions.reduce((sum, session) => sum + session.actualMinutes, 0);
-    const { byDate, total } = core.countPomodoros(this.plugin.data.focusSessions);
-    history2.appendChild(this.renderStatCards(byDate.get(todayKey) || 0, todays.reduce((sum, session) => sum + session.actualMinutes, 0), total, totalMinutes));
-    history2.appendChild(this.renderFocusHistory(byDate));
+    const overview = core.focusOverview(this.plugin.data.focusSessions);
+    history2.appendChild(this.renderStatCards(overview));
+    history2.appendChild(this.renderFocusHistory(overview.byDate));
     if (Platform.isMobile && this.mobileFocusHistory) layout.addClass("is-history-open");
     layout.appendChild(timerPane);
     layout.appendChild(history2);
@@ -34307,7 +34323,7 @@ var DailyFlowView = class extends ItemView {
     }
     header.appendChild(tabs);
     if (Platform.isMobile) {
-      const history2 = createButton("", this.mobileFocusHistory ? "\u8FD4\u56DE\u8BA1\u65F6" : "\u4E13\u6CE8\u8BB0\u5F55", false);
+      const history2 = createButton("", this.mobileFocusHistory ? "\u8FD4\u56DE\u8BA1\u65F6" : "\u4E13\u6CE8\u6982\u89C8", false);
       history2.appendChild(getIcon(this.mobileFocusHistory ? "arrow-left" : "history"));
       history2.addEventListener("click", () => {
         this.mobileFocusHistory = !this.mobileFocusHistory;
@@ -34338,13 +34354,13 @@ var DailyFlowView = class extends ItemView {
     header.appendChild(actions);
     return header;
   }
-  renderStatCards(todayCount, todayMinutes, totalCount, totalMinutes) {
+  renderStatCards({ todayCount, todayMinutes, weekCount, weekMinutes }) {
     const grid = createEl("div", "daily-flow-stats");
     const cards = [
       ["\u4ECA\u65E5\u756A\u8304", String(todayCount)],
       ["\u4ECA\u65E5\u4E13\u6CE8\u65F6\u957F", `${todayMinutes} m`],
-      ["\u603B\u756A\u8304", String(totalCount)],
-      ["\u603B\u4E13\u6CE8\u65F6\u957F", `${Math.floor(totalMinutes / 60)} h ${totalMinutes % 60} m`]
+      ["\u8FD1 7 \u5929\u756A\u8304", String(weekCount)],
+      ["\u8FD1 7 \u5929\u4E13\u6CE8\u65F6\u957F", `${Math.floor(weekMinutes / 60)} h ${weekMinutes % 60} m`]
     ];
     for (const [label, value] of cards) {
       const card = createEl("div", "daily-flow-stat");

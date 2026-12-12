@@ -537,6 +537,25 @@ function groupInboxTasks(tasks, now = new Date()) {
   return groups;
 }
 
+function focusOverview(sessions, now = new Date()) {
+  const today = formatLocalDate(now);
+  const first = formatLocalDate(addDays(now, -6));
+  const { byDate } = countPomodoros(sessions);
+  let weekCount = 0;
+  let todayMinutes = 0;
+  let weekMinutes = 0;
+  for (const [date, count] of byDate) {
+    if (date >= first && date <= today) weekCount += count;
+  }
+  // History attributes time to the start day, and tomatoes to the completion day.
+  for (const session of sessions) {
+    const date = formatLocalDate(new Date(session.startedAt));
+    if (date === today) todayMinutes += session.actualMinutes;
+    if (date >= first && date <= today) weekMinutes += session.actualMinutes;
+  }
+  return { byDate, todayCount: byDate.get(today) || 0, todayMinutes, weekCount, weekMinutes };
+}
+
 function createFocusSession(data, input) {
   const next = cloneData(data);
   next.focusSessions.push({
@@ -591,6 +610,7 @@ module.exports = {
   updateTask,
   completeTask,
   deleteTask,
+  focusOverview,
   getTodayTasks,
   getNextDaysTasks,
   groupInboxTasks,

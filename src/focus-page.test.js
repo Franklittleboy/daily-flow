@@ -26,6 +26,25 @@ test("daily counts include complete countdowns once on their local end date", ()
   assert.deepEqual([...byDate], [["2027-01-01", 2]]);
 });
 
+test("overview includes partial and stopwatch minutes across seven local dates without trimming the calendar", () => {
+  const core = require("./core");
+  const now = new Date(2027, 0, 2, 12);
+  function session(offset, actualMinutes, completed = true, mode = "pomodoro") {
+    const start = core.addDays(now, offset);
+    return { startedAt: start.toISOString(), endedAt: new Date(+start + actualMinutes * 60000).toISOString(),
+      completed, mode, actualMinutes };
+  }
+  const { byDate, ...stats } = core.focusOverview([
+    session(-7, 25), session(-6, 45), session(0, 25), session(0, 8, false),
+    session(0, 12, false, "stopwatch"), session(1, 25),
+    { ...session(-1, 25), endedAt: new Date(2027, 0, 2, 0, 10).toISOString(),
+      startedAt: new Date(2027, 0, 1, 23, 45).toISOString() }
+  ], now);
+  assert.deepEqual(stats, { todayCount: 2, todayMinutes: 45, weekCount: 3, weekMinutes: 115 });
+  assert.equal(byDate.get("2026-12-26"), 1);
+  assert.equal(core.focusOverview([], now).weekMinutes, 0);
+});
+
 test("focus page keeps accepted layout, task binding, and active-time accounting", () => {
   assert.match(source, /番茄专注/);
   assert.match(source, /daily-flow-focus-task-binding/);
