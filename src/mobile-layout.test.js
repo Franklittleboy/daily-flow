@@ -7,6 +7,7 @@ const styles = readFileSync(path.resolve(__dirname, "../styles.css"), "utf8");
 
 test("mobile trend controls have touch targets and clear the floating navigation", () => {
   assert.match(styles, /\.daily-flow-mobile \.daily-flow-trend button\s*{[^}]*min-height: 44px/);
+  assert.match(styles, /\.daily-flow-mobile \.daily-flow-trend-expanded\s*{[^}]*68px/);
   assert.match(styles, /\.is-history-open \.daily-flow-focus-overview:has\([^)]*\.daily-flow-trend\)\s*{[^}]*68px/);
 });
 

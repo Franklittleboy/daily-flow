@@ -2934,6 +2934,13 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   min-width: 44px;
 }
 .daily-flow-mobile .daily-flow-trend-chart { --plot-height: 140px; }
+.daily-flow-mobile .daily-flow-trend-expanded {
+  padding: 18px var(--mobile-edge) 68px;
+}
+.daily-flow-mobile .daily-flow-trend-expanded .daily-flow-trend-chart {
+  --plot-height: max(140px, calc(100cqh - 202px));
+}
+.daily-flow-mobile .daily-flow-trend-expanded strong { font-size: 15px; }
 .daily-flow-mobile .is-history-open .daily-flow-stats { margin-bottom: 22px; }
 .daily-flow-mobile .daily-flow-pomodoro-bar button { width: 40px; height: 40px; }
 .daily-flow-mobile .daily-flow-pomodoro-grid { gap: 3px; }
