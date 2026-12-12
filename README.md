@@ -1,6 +1,8 @@
 # DailyFlow
 
-DailyFlow is a local-first Obsidian plugin for tasks, calendar planning, and focus sessions. It is inspired by the daily planning flow of task apps while keeping data inside the plugin's local Obsidian data store.
+DailyFlow is a local-first Obsidian plugin for tasks, calendar planning, and focus sessions. It stores tasks, focus records, and attachments in the vault's `DailyFlow/` folder.
+
+**Before upgrading to 0.10.0**, back up the vault and plugin folder. This release does not convert tasks or focus history from older `data.json` files. If those files still hold your records, keep using the previous version until the records have been converted separately. See the [upgrade notes](release-notes/0.10.0.md).
 
 ## First Release Features
 

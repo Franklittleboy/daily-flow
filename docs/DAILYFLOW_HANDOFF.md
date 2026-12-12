@@ -12,10 +12,14 @@ This section overrides any older preview wording later in this file.
 ## Current Baseline
 
 - Project: DailyFlow Obsidian plugin.
-- Current release and default baseline for parallel feature work: tag `0.9.6`.
+- Current release and default baseline for parallel feature work: tag `0.10.0`.
 - Do not push to GitHub or create a GitHub Release until Frank explicitly says the feature batch is finished.
 - Local Obsidian plugin directory:
   `/Users/frank/Library/CloudStorage/OneDrive-个人/5 others/ob/.obsidian/plugins/daily-flow/`
+
+## 0.10.0 Changes
+
+See the [0.10.0 release notes](../release-notes/0.10.0.md) for vault storage, readable filenames, calendar counts, and the seven-day focus overview. Existing single-file data requires separate conversion. macOS Obsidian verified the renamed records, the default monthly overview, and switching to history. Windows, iPhone, and multi-device sync still need verification.
 
 ## 0.9.6 Changes
 
