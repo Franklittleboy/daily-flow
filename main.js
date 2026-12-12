@@ -31049,6 +31049,7 @@ var require_google_calendar = __commonJS({
           for (const [id, entry] of Object.entries(this.ledger)) {
             if (this.closed || !this.enabled) return;
             if (desired.has(id)) continue;
+            if (this.plugin.store && !this.plugin.store.hasTaskRecord(entry.taskId)) continue;
             try {
               await this.send(id, entry.taskId, null);
               delete this.ledger[id];
