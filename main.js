@@ -32875,6 +32875,232 @@ var require_mac_focus_menu = __commonJS({
   }
 });
 
+// src/vault-store.js
+var require_vault_store = __commonJS({
+  "src/vault-store.js"(exports2, module2) {
+    var core2 = require_core();
+    var ROOT = "DailyFlow";
+    var MARKER2 = ROOT + "/storage.json";
+    var ACTIVE = "daily-flow-active-focus";
+    var TASKS = ROOT + "/Tasks/";
+    var FOCUS = ROOT + "/Focus/";
+    var ATTACHMENTS2 = ROOT + "/Attachments/";
+    function fileLabel(value, fallback) {
+      const clean = (value || "").normalize("NFC").replace(/[\\/:*?"<>|#\[\]^\x00-\x1f]+/g, " ").replace(/\s+/g, " ").trim();
+      return Array.from(clean).slice(0, 48).join("").replace(/[. ]+$/, "") || fallback;
+    }
+    function recordName(key, item, tasks) {
+      const task = key === "tasks";
+      const start = new Date(task ? item.createdAt : item.startedAt);
+      if (!Number.isFinite(start.getTime())) throw Error("\u8BB0\u5F55\u65E5\u671F\u65E0\u6548");
+      const date = core2.formatLocalDate(start);
+      if (task) return TASKS + date + " " + fileLabel(item.title, "\u65E0\u6807\u9898") + ".md";
+      const time = [start.getHours(), start.getMinutes(), start.getSeconds()].map((n) => String(n).padStart(2, "0")).join("-");
+      const title = tasks.find((t) => t.id === item.taskId)?.title || item.allocations?.[0]?.taskTitle;
+      return FOCUS + date.replace("-", "/") + "/" + date + " " + time + " " + fileLabel(title, "\u81EA\u7531\u4E13\u6CE8") + ".json";
+    }
+    function isRecord2(path) {
+      return path.startsWith(TASKS) && path.endsWith(".md") || path.startsWith(FOCUS) && path.endsWith(".json");
+    }
+    function same(a, b) {
+      return JSON.stringify(a) === JSON.stringify(b);
+    }
+    function splitConfig(settings) {
+      return { storageVersion: 1, settings };
+    }
+    var VaultStore2 = class {
+      constructor(plugin, yaml) {
+        this.plugin = plugin;
+        this.app = plugin.app;
+        this.vault = plugin.app.vault;
+        this.yaml = yaml;
+        this.records = /* @__PURE__ */ new Map();
+        this.paths = { tasks: /* @__PURE__ */ new Map(), focusSessions: /* @__PURE__ */ new Map() };
+      }
+      hasTaskRecord(id) {
+        return this.paths.tasks.has(id);
+      }
+      async availablePath(name) {
+        const dot = name.lastIndexOf(".");
+        let path = name;
+        let suffix = 2;
+        while (this.records.has(path) || await this.vault.adapter.exists(path)) {
+          path = name.slice(0, dot) + " (" + suffix++ + ")" + name.slice(dot);
+        }
+        return path;
+      }
+      async ensureFolder(path) {
+        if (!this.vault.getAbstractFileByPath(path)) await this.vault.createFolder(path);
+      }
+      async create(path, text) {
+        await this.ensureFolder(path.slice(0, path.lastIndexOf("/")));
+        const file = await this.vault.create(path, text);
+        if (await this.vault.read(file) !== text) throw Error("\u5199\u5165\u6821\u9A8C\u5931\u8D25 " + path);
+      }
+      async saveAttachment(name, bytes) {
+        const extension = name.match(/\.[a-z0-9]{1,10}$/i)?.[0] || "";
+        const label = fileLabel(name.slice(0, name.length - extension.length), "\u9644\u4EF6");
+        const path = await this.availablePath(ATTACHMENTS2 + core2.formatLocalDate(/* @__PURE__ */ new Date()) + " " + label + (extension || ".bin"));
+        await this.ensureFolder(ATTACHMENTS2.slice(0, -1));
+        const file = await this.vault.createBinary(path, bytes);
+        const saved = new Uint8Array(await this.vault.readBinary(file));
+        if (saved.length !== bytes.byteLength || !new Uint8Array(bytes).every((byte, i) => byte === saved[i])) {
+          throw Error("\u9644\u4EF6\u6821\u9A8C\u5931\u8D25 " + path);
+        }
+        return path;
+      }
+      serializeTask(task, order, extra = {}) {
+        const { note, ...fields } = task;
+        const metadata = { ...extra, ...fields, dailyFlowOrder: order };
+        return "---\n" + this.yaml.stringifyYaml(metadata).trimEnd() + "\n---\n" + note;
+      }
+      parse(path, text) {
+        if (path.startsWith(FOCUS)) {
+          const session = JSON.parse(text);
+          if (typeof session?.id !== "string" || !session.id || !Number.isFinite(Date.parse(session.startedAt)) || !Number.isFinite(Date.parse(session.endedAt))) throw Error("\u4E13\u6CE8\u6587\u4EF6\u683C\u5F0F\u9519\u8BEF " + path);
+          return { text, session };
+        }
+        const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
+        const fields = match && this.yaml.parseYaml(match[1]);
+        if (typeof fields?.id !== "string" || !fields.id) throw Error("\u5F85\u529E\u6587\u4EF6\u7F3A\u5C11 ID " + path);
+        if (fields.dailyFlowDeleted === true) return { text, deleted: fields.id };
+        const { dailyFlowOrder: order, ...task } = fields;
+        if (typeof task.title !== "string") throw Error("\u5F85\u529E\u7F3A\u5C11\u6807\u9898 " + path);
+        task.note = text.slice(match[0].length);
+        const extra = { ...fields };
+        for (const key of Object.keys(core2.normalizeData({ tasks: [task] }).tasks[0])) delete extra[key];
+        delete extra.dailyFlowOrder;
+        return { text, task, order, extra };
+      }
+      // The vault index can still be empty during plugin startup.
+      async recordPaths() {
+        const adapter = this.vault.adapter;
+        const paths = [];
+        const pending = [TASKS.slice(0, -1), FOCUS.slice(0, -1)];
+        while (pending.length) {
+          const folder = pending.pop();
+          if (!await adapter.exists(folder)) continue;
+          const listing = await adapter.list(folder);
+          paths.push(...listing.files.filter(isRecord2));
+          pending.push(...listing.folders.filter((path) => /^DailyFlow\/Focus\/\d{4}(\/\d{2}-\d{2})?$/.test(path)));
+        }
+        return paths;
+      }
+      async open(config) {
+        const adapter = this.vault.adapter;
+        if (config?.storageVersion && config.storageVersion !== 1) throw Error("\u8BF7\u5347\u7EA7 DailyFlow\u3002");
+        if (!await adapter.exists(MARKER2)) {
+          if (config?.storageVersion || config?.tasks?.length || config?.focusSessions?.length || await adapter.exists(ROOT)) {
+            throw Error("\u8BF7\u68C0\u67E5\u4ED3\u5E93\u4E2D\u7684 DailyFlow \u6587\u4EF6\u5939\u5E76\u7B49\u5F85\u6570\u636E\u540C\u6B65\u5B8C\u6210\u3002");
+          }
+          await adapter.mkdir(ROOT);
+          await adapter.write(MARKER2, JSON.stringify({ version: 1 }));
+        }
+        return this.read(config);
+      }
+      async read(config, changed) {
+        const adapter = this.vault.adapter;
+        if (!await adapter.exists(MARKER2) || JSON.parse(await adapter.read(MARKER2)).version !== 1) {
+          throw Error("\u8BF7\u7B49\u5F85 DailyFlow \u6587\u4EF6\u5939\u540C\u6B65\u5B8C\u6210\u540E\u91CD\u65B0\u52A0\u8F7D\u63D2\u4EF6\u3002");
+        }
+        const records = /* @__PURE__ */ new Map();
+        const tasks = [];
+        const focusSessions = [];
+        const paths = changed ? [...changed].filter(isRecord2) : await this.recordPaths();
+        if (changed) {
+          for (const [path, record] of this.records) {
+            if (!changed.has(path)) records.set(path, record);
+          }
+        }
+        for (let start = 0; start < paths.length; start += 16) {
+          const batch = paths.slice(start, start + 16);
+          await Promise.all(batch.map(async (path) => {
+            if (changed && !await adapter.exists(path)) return;
+            records.set(path, this.parse(path, await adapter.read(path)));
+          }));
+        }
+        const index = { tasks: /* @__PURE__ */ new Map(), focusSessions: /* @__PURE__ */ new Map() };
+        for (const [path, record] of records) {
+          const files = record.session ? index.focusSessions : index.tasks;
+          const id = record.deleted || record.task?.id || record.session.id;
+          if (files.has(id)) throw Error("\u8BB0\u5F55 ID \u91CD\u590D\uFF0C\u8BF7\u68C0\u67E5 " + files.get(id) + " \u548C " + path);
+          files.set(id, path);
+          if (record.deleted) continue;
+          if (record.task) tasks.push(record);
+          else focusSessions.push(record.session);
+        }
+        tasks.sort((a, b) => a.order - b.order || a.task.id.localeCompare(b.task.id));
+        focusSessions.sort((a, b) => Date.parse(a.endedAt) - Date.parse(b.endedAt) || a.id.localeCompare(b.id));
+        let activeFocus = this.app.loadLocalStorage(ACTIVE);
+        if (activeFocus && focusSessions.some((s) => s.id === activeFocus.sessionId)) activeFocus = null;
+        const data = core2.normalizeData({ ...config, activeFocus, tasks: tasks.map((r) => r.task), focusSessions });
+        if (data.focusSessions.length !== focusSessions.length) throw Error("\u4E13\u6CE8\u8BB0\u5F55\u683C\u5F0F\u9519\u8BEF\uFF0C\u8BF7\u68C0\u67E5 DailyFlow/Focus\u3002");
+        this.records = records;
+        this.paths = index;
+        return data;
+      }
+      async writeRecord(path, text) {
+        const previous = this.records.get(path);
+        const file = this.vault.getAbstractFileByPath(path);
+        const record = this.parse(path, text);
+        const conflict = Error("\u6587\u4EF6\u5DF2\u88AB\u5176\u4ED6\u8BBE\u5907\u4FEE\u6539 " + path);
+        try {
+          if (previous) {
+            if (!file) throw conflict;
+            await this.vault.process(file, (current) => {
+              if (current !== previous.text && current !== text) throw conflict;
+              return text;
+            });
+          } else if (file) {
+            if (await this.vault.read(file) !== text) throw conflict;
+          } else {
+            await this.create(path, text);
+          }
+        } catch (error) {
+          if (error !== conflict) throw error;
+          const copy = ROOT + "/Conflicts/" + Date.now() + "-" + path.split("/").pop();
+          await this.create(copy, text);
+          throw Error("\u68C0\u6D4B\u5230\u540C\u65F6\u7F16\u8F91\uFF0C\u5DF2\u4FDD\u7559\u672C\u6B21\u4FEE\u6539\u81F3 " + copy);
+        }
+        this.records.set(path, record);
+      }
+      async save(previous, next) {
+        for (const key of ["focusSessions", "tasks"]) {
+          const files = this.paths[key];
+          const old = new Map(previous[key].map((item) => [item.id, item]));
+          for (const [index, item] of next[key].entries()) {
+            const original = old.get(item.id);
+            old.delete(item.id);
+            if (same(original, item)) continue;
+            const path = files.get(item.id) || await this.availablePath(recordName(key, item, next.tasks));
+            if (key === "focusSessions") {
+              await this.writeRecord(path, JSON.stringify(item, null, 2));
+            } else {
+              const record = this.records.get(path);
+              const before = next.tasks[index - 1];
+              const after = next.tasks[index + 1];
+              const left = before && this.records.get(files.get(before.id))?.order;
+              const right = after && this.records.get(files.get(after.id))?.order;
+              const order = record?.order ?? (right == null ? (left ?? -1) + 1 : ((left ?? right - 2) + right) / 2);
+              await this.writeRecord(path, this.serializeTask(item, order, record?.extra));
+            }
+            files.set(item.id, path);
+          }
+          if (key === "tasks") {
+            for (const id of old.keys()) {
+              const deleted = this.yaml.stringifyYaml({ id, dailyFlowDeleted: true });
+              await this.writeRecord(files.get(id), "---\n" + deleted.trimEnd() + "\n---\n");
+            }
+          }
+        }
+        if (!same(previous.settings, next.settings)) await this.plugin.saveData(splitConfig(next.settings));
+        if (!same(previous.activeFocus, next.activeFocus)) this.app.saveLocalStorage(ACTIVE, next.activeFocus);
+      }
+    };
+    module2.exports = { VaultStore: VaultStore2, MARKER: MARKER2, ATTACHMENTS: ATTACHMENTS2, isRecord: isRecord2 };
+  }
+});
+
 // src/obsidian-plugin.js
 var { requestUrl, getIcon, ItemView, Menu, Notice, Platform, Plugin, PluginSettingTab, Setting } = require("obsidian");
 var { history, historyKeymap, defaultKeymap, indentWithTab } = require_dist8();
@@ -32892,6 +33118,8 @@ var { askFocusCredit } = require_focus_credit_dialog();
 var { DesktopFocusDisplay } = require_desktop_focus_display();
 var { DesktopTaskReminders } = require_desktop_task_reminders();
 var { MacFocusMenu } = require_mac_focus_menu();
+var { VaultStore, MARKER, ATTACHMENTS, isRecord } = require_vault_store();
+var { parseYaml, stringifyYaml } = require("obsidian");
 var VIEW_TYPE_DAILY_FLOW = "daily-flow-view";
 var IMAGE_ATTACHMENT_EXTENSIONS = /* @__PURE__ */ new Set(["avif", "bmp", "gif", "heic", "heif", "jpeg", "jpg", "png", "webp"]);
 var TASK_NAV_PANE_MIN_WIDTH = 240;
@@ -32900,21 +33128,27 @@ var TASK_LIST_PANE_MIN_WIDTH = 360;
 var TASK_LIST_PANE_MAX_WIDTH = 760;
 var DailyFlowPlugin = class extends Plugin {
   async onload() {
-    this.data = core.normalizeData(await this.loadData());
+    this.stopped = false;
+    this.pendingSave = Promise.resolve();
+    const config = await this.loadData();
+    this.store = new VaultStore(this, { parseYaml, stringifyYaml });
+    try {
+      this.data = await this.store.open(config);
+    } catch (error) {
+      new Notice("DailyFlow \u6570\u636E\u52A0\u8F7D\u5931\u8D25\u3002" + error.message, 1e4);
+      throw error;
+    }
+    this.saved = this.data;
+    this.app.workspace.onLayoutReady(() => {
+      if (!this.stopped) this.watchDataFolder();
+    });
     this.focusTimer = new FocusTimerController({
       activeFocus: this.data.activeFocus,
       defaultFocusMinutes: this.data.settings.defaultFocusMinutes,
       persistActiveFocus: async (activeFocus, session) => {
         const data = session ? core.createFocusSession(this.data, session) : this.data;
-        const next = core.normalizeData({ ...data, activeFocus });
-        const previous = this.data;
-        this.data = next;
-        try {
-          await this.saveData(next);
-        } catch (error) {
-          if (this.data === next) this.data = previous;
-          throw error;
-        }
+        if (session) data.focusSessions.at(-1).id = this.data.activeFocus.sessionId;
+        await this.persist(core.normalizeData({ ...data, activeFocus }));
       }
     });
     if (Platform.isDesktopApp && (Platform.isMacOS || Platform.isWin)) {
@@ -32971,13 +33205,17 @@ var DailyFlowPlugin = class extends Plugin {
       this.refreshFocusViews({ pomodoroCompleted: Boolean(completedFocus) });
     });
     const timers = this.desktopFocus && typeof window.require === "function" ? window.require("timers") : window;
-    const interval = timers.setInterval(() => {
+    const tick = () => {
       this.focusTimer.tick(/* @__PURE__ */ new Date()).catch(() => {
       });
       this.refreshFocusViews({ timerOnly: true });
-    }, 1e3);
-    this.register(() => timers.clearInterval(interval));
-    await this.focusTimer.tick(/* @__PURE__ */ new Date());
+    };
+    this.app.workspace.onLayoutReady(() => {
+      if (this.stopped) return;
+      const interval = timers.setInterval(tick, 1e3);
+      this.register(() => timers.clearInterval(interval));
+      tick();
+    });
     this.desktopFocus?.update(this.focusTimer.snapshot());
     this.registerView(VIEW_TYPE_DAILY_FLOW, (leaf) => new DailyFlowView(leaf, this));
     this.addRibbonIcon("calendar-check", "Open DailyFlow", () => {
@@ -33002,6 +33240,7 @@ var DailyFlowPlugin = class extends Plugin {
     }
   }
   onunload() {
+    this.stopped = true;
     this.calendars?.forEach((calendar) => calendar.close());
     this.desktopReminders?.close();
     this.desktopFocus?.close();
@@ -33035,22 +33274,101 @@ var DailyFlowPlugin = class extends Plugin {
   syncCalendars() {
     this.calendars?.forEach((calendar) => calendar.sync());
   }
+  showDataFolder(show) {
+    document.body.classList.toggle("daily-flow-hide-data", !show);
+  }
+  watchDataFolder() {
+    this.showDataFolder(this.app.loadLocalStorage("daily-flow-show-data") === true);
+    this.changedPaths = /* @__PURE__ */ new Set();
+    const changed = (path) => {
+      if (isRecord(path) || path.startsWith(ATTACHMENTS) || path === MARKER) {
+        this.changedPaths.add(path);
+        this.scheduleReload();
+      }
+    };
+    const vault = this.app.vault;
+    for (const event of ["create", "modify", "delete"]) {
+      this.registerEvent(vault.on(event, (file) => changed(file.path)));
+    }
+    this.registerEvent(vault.on("rename", (file, old) => {
+      changed(old);
+      changed(file.path);
+    }));
+    this.register(() => {
+      clearTimeout(this.reloadTimer);
+      this.showDataFolder(true);
+    });
+  }
+  scheduleReload() {
+    clearTimeout(this.reloadTimer);
+    if (this.stopped) return;
+    this.reloadTimer = setTimeout(async () => {
+      if (document.activeElement?.closest(".daily-flow-root :is(input, textarea, [contenteditable=true])")) {
+        this.scheduleReload();
+        return;
+      }
+      const changed = this.changedPaths;
+      this.changedPaths = /* @__PURE__ */ new Set();
+      const reload = this.pendingSave.then(async () => {
+        const fresh = new VaultStore(this, { parseYaml, stringifyYaml });
+        fresh.records = this.store.records;
+        const data = await fresh.read(this.saved, changed.size ? changed : null);
+        if (this.stopped || this.pendingSave !== reload) {
+          for (const path of changed) this.changedPaths.add(path);
+          this.scheduleReload();
+          return;
+        }
+        this.store = fresh;
+        if (JSON.stringify(data) === JSON.stringify(this.data) && ![...changed].some((p) => p.startsWith(ATTACHMENTS))) return;
+        this.data = this.saved = data;
+        this.refreshDataViews();
+        this.desktopReminders?.check(data.tasks);
+        this.syncCalendars();
+      });
+      this.pendingSave = reload;
+      try {
+        await reload;
+      } catch (error) {
+        if (this.pendingSave === reload) this.pendingSave = Promise.resolve();
+        for (const path of changed) this.changedPaths.add(path);
+        new Notice("DailyFlow \u540C\u6B65\u6587\u4EF6\u8BFB\u53D6\u5931\u8D25\u3002" + error.message, 1e4);
+      }
+    }, 450);
+  }
+  refreshDataViews() {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)) {
+      if (leaf.view instanceof DailyFlowView) leaf.view.render();
+    }
+    this.desktopFocus?.update(this.focusTimer.snapshot());
+  }
   async setDesktopTaskData(data) {
     await this.setDailyData(data);
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)) {
       if (leaf.view instanceof DailyFlowView && leaf.view.section !== "focus") leaf.view.render();
     }
   }
-  async setDailyData(data) {
+  async persist(next) {
     const previous = this.data;
-    const next = core.normalizeData(data);
     this.data = next;
+    const write = this.pendingSave.then(async () => {
+      await this.store.save(previous, next);
+      this.saved = next;
+    });
+    this.pendingSave = write;
     try {
-      await this.saveData(next);
+      await write;
     } catch (error) {
-      if (this.data === next) this.data = previous;
+      if (this.pendingSave === write) {
+        this.pendingSave = Promise.resolve();
+        this.data = this.saved;
+        new Notice("DailyFlow \u4FDD\u5B58\u5931\u8D25\u3002" + error.message, 1e4);
+        this.scheduleReload();
+      }
       throw error;
     }
+  }
+  async setDailyData(data) {
+    await this.persist(core.normalizeData(data));
     this.syncCalendars();
     this.desktopReminders?.check(this.data.tasks);
     if (this.focusTimer) this.focusTimer.defaultFocusMinutes = this.data.settings.defaultFocusMinutes;
@@ -34708,7 +35026,12 @@ var DailyFlowView = class extends ItemView {
     content.appendChild(this.renderTaskMarkdownBody(task, checklistToggle, (changes) => {
       void this.saveTaskDetailContent(task.id, changes);
     }));
-    content.appendChild(renderAttachments(task.attachments, (attachment) => this.openImagePreview(attachment)));
+    const attachments = task.attachments.map((attachment) => {
+      if (!attachment.path.startsWith(ATTACHMENTS)) return attachment;
+      const file = this.app.vault.getAbstractFileByPath(attachment.path);
+      return file ? { ...attachment, path: this.app.vault.getResourcePath(file) } : attachment;
+    });
+    content.appendChild(renderAttachments(attachments, (attachment) => this.openImagePreview(attachment)));
     card.appendChild(content);
     const footer = createEl("div", "daily-flow-detail-footer");
     footer.appendChild(createEl("span", "daily-flow-detail-list", "\u25A3 \u6536\u96C6\u7BB1"));
@@ -34872,18 +35195,19 @@ var DailyFlowView = class extends ItemView {
       if (!file) {
         return;
       }
-      const attachment = {
-        name: file.name,
-        path: file.path || "",
-        mime: file.type || ""
-      };
-      if (isLikelyImageAttachment(file.name, file.type)) {
-        attachment.dataUrl = await readAttachmentFile(file);
+      try {
+        const id = "attachment-" + crypto.randomUUID();
+        const path = await this.plugin.store.saveAttachment(file.name, await file.arrayBuffer());
+        const attachment = { id, name: file.name, path, mime: file.type };
+        const latest = this.plugin.data.tasks.find((item) => item.id === task.id);
+        if (!latest) throw Error("\u5F85\u529E\u5DF2\u5220\u9664\u3002");
+        await this.plugin.setDailyData(core.updateTask(this.plugin.data, task.id, {
+          attachments: [...latest.attachments, attachment]
+        }));
+        this.render();
+      } catch (error) {
+        new Notice("\u9644\u4EF6\u4FDD\u5B58\u5931\u8D25\u3002" + error.message);
       }
-      await this.plugin.setDailyData(core.updateTask(this.plugin.data, task.id, {
-        attachments: [...task.attachments, attachment]
-      }));
-      this.render();
     });
     input.click();
   }
@@ -35600,20 +35924,6 @@ function isLikelyImageAttachment(name, mime = "") {
   const extension = value.split("?")[0].split("#")[0].split(".").pop()?.toLowerCase();
   return Boolean(extension && IMAGE_ATTACHMENT_EXTENSIONS.has(extension));
 }
-function readAttachmentFile(file) {
-  return new Promise((resolve) => {
-    if (typeof FileReader === "undefined") {
-      resolve("");
-      return;
-    }
-    const reader = new FileReader();
-    reader.addEventListener("load", () => {
-      resolve(typeof reader.result === "string" ? reader.result : "");
-    });
-    reader.addEventListener("error", () => resolve(""));
-    reader.readAsDataURL(file);
-  });
-}
 function clampTaskNavPaneWidth(width) {
   return Math.min(TASK_NAV_PANE_MAX_WIDTH, Math.max(TASK_NAV_PANE_MIN_WIDTH, Math.round(Number(width) || 320)));
 }
@@ -35999,6 +36309,10 @@ var DailyFlowSettingTab = class extends PluginSettingTab {
     containerEl.empty();
     containerEl.createEl("h2", { text: "DailyFlow" });
     this.plugin.calendars?.forEach((calendar) => this.showCalendar(containerEl, calendar));
+    new Setting(containerEl).setName("\u663E\u793A\u6570\u636E\u6587\u4EF6\u5939").setDesc("\u5728\u672C\u673A\u7684\u6587\u4EF6\u5217\u8868\u4E2D\u663E\u793A DailyFlow \u6587\u4EF6\u5939\u3002\u9690\u85CF\u65F6\u4ECD\u53EF\u641C\u7D22\u548C\u540C\u6B65\u3002").addToggle((toggle) => toggle.setValue(this.app.loadLocalStorage("daily-flow-show-data") === true).onChange((show) => {
+      this.app.saveLocalStorage("daily-flow-show-data", show);
+      this.plugin.showDataFolder(show);
+    }));
     new Setting(containerEl).setName("Default focus minutes").addText((text) => {
       text.inputEl.type = "number";
       text.setValue(String(this.plugin.data.settings.defaultFocusMinutes));

@@ -15,6 +15,8 @@ const { DesktopFocusDisplay } = require("./desktop-focus-display");
 const { DesktopTaskReminders } = require("./desktop-task-reminders");
 
 const { MacFocusMenu } = require("./mac-focus-menu");
+const { VaultStore, MARKER, ATTACHMENTS, isRecord } = require("./vault-store");
+const { parseYaml, stringifyYaml } = require("obsidian");
 
 const VIEW_TYPE_DAILY_FLOW = "daily-flow-view";
 const IMAGE_ATTACHMENT_EXTENSIONS = new Set(["avif", "bmp", "gif", "heic", "heif", "jpeg", "jpg", "png", "webp"]);
@@ -25,21 +27,27 @@ const TASK_LIST_PANE_MAX_WIDTH = 760;
 
 class DailyFlowPlugin extends Plugin {
   async onload() {
-    this.data = core.normalizeData(await this.loadData());
+    this.stopped = false;
+    this.pendingSave = Promise.resolve();
+    const config = await this.loadData();
+    this.store = new VaultStore(this, { parseYaml, stringifyYaml });
+    try {
+      this.data = await this.store.open(config);
+    } catch (error) {
+      new Notice("DailyFlow 数据加载失败。" + error.message, 10000);
+      throw error;
+    }
+    this.saved = this.data;
+    this.app.workspace.onLayoutReady(() => {
+      if (!this.stopped) this.watchDataFolder();
+    });
     this.focusTimer = new FocusTimerController({
       activeFocus: this.data.activeFocus,
       defaultFocusMinutes: this.data.settings.defaultFocusMinutes,
       persistActiveFocus: async (activeFocus, session) => {
         const data = session ? core.createFocusSession(this.data, session) : this.data;
-        const next = core.normalizeData({ ...data, activeFocus });
-        const previous = this.data;
-        this.data = next;
-        try {
-          await this.saveData(next);
-        } catch (error) {
-          if (this.data === next) this.data = previous;
-          throw error;
-        }
+        if (session) data.focusSessions.at(-1).id = this.data.activeFocus.sessionId;
+        await this.persist(core.normalizeData({ ...data, activeFocus }));
       }
     });
     if (Platform.isDesktopApp && (Platform.isMacOS || Platform.isWin)) {
@@ -96,12 +104,16 @@ class DailyFlowPlugin extends Plugin {
     });
     // Desktop Node timers keep the readout ticking when Chromium throttles hidden pages.
     const timers = this.desktopFocus && typeof window.require === "function" ? window.require("timers") : window;
-    const interval = timers.setInterval(() => {
+    const tick = () => {
       this.focusTimer.tick(new Date()).catch(() => {});
       this.refreshFocusViews({ timerOnly: true });
-    }, 1000);
-    this.register(() => timers.clearInterval(interval));
-    await this.focusTimer.tick(new Date());
+    };
+    this.app.workspace.onLayoutReady(() => {
+      if (this.stopped) return;
+      const interval = timers.setInterval(tick, 1000);
+      this.register(() => timers.clearInterval(interval));
+      tick();
+    });
     this.desktopFocus?.update(this.focusTimer.snapshot());
 
     this.registerView(VIEW_TYPE_DAILY_FLOW, (leaf) => new DailyFlowView(leaf, this));
@@ -131,6 +143,7 @@ class DailyFlowPlugin extends Plugin {
   }
 
   onunload() {
+    this.stopped = true;
     this.calendars?.forEach(calendar => calendar.close());
     this.desktopReminders?.close();
     this.desktopFocus?.close();
@@ -168,6 +181,77 @@ class DailyFlowPlugin extends Plugin {
     this.calendars?.forEach(calendar => calendar.sync());
   }
 
+  showDataFolder(show) {
+    document.body.classList.toggle("daily-flow-hide-data", !show);
+  }
+
+  watchDataFolder() {
+    this.showDataFolder(this.app.loadLocalStorage("daily-flow-show-data") === true);
+    this.changedPaths = new Set();
+    const changed = path => {
+      if (isRecord(path) || path.startsWith(ATTACHMENTS) || path === MARKER) {
+        this.changedPaths.add(path);
+        this.scheduleReload();
+      }
+    };
+    const vault = this.app.vault;
+    for (const event of ["create", "modify", "delete"]) {
+      this.registerEvent(vault.on(event, file => changed(file.path)));
+    }
+    this.registerEvent(vault.on("rename", (file, old) => {
+      changed(old);
+      changed(file.path);
+    }));
+    this.register(() => {
+      clearTimeout(this.reloadTimer);
+      this.showDataFolder(true);
+    });
+  }
+
+  scheduleReload() {
+    clearTimeout(this.reloadTimer);
+    if (this.stopped) return;
+    this.reloadTimer = setTimeout(async () => {
+      if (document.activeElement?.closest(".daily-flow-root :is(input, textarea, [contenteditable=true])")) {
+        this.scheduleReload();
+        return;
+      }
+      const changed = this.changedPaths;
+      this.changedPaths = new Set();
+      const reload = this.pendingSave.then(async () => {
+        const fresh = new VaultStore(this, { parseYaml, stringifyYaml });
+        fresh.records = this.store.records;
+        const data = await fresh.read(this.saved, changed.size ? changed : null);
+        if (this.stopped || this.pendingSave !== reload) {
+          for (const path of changed) this.changedPaths.add(path);
+          this.scheduleReload();
+          return;
+        }
+        this.store = fresh;
+        if (JSON.stringify(data) === JSON.stringify(this.data) && ![...changed].some(p => p.startsWith(ATTACHMENTS))) return;
+        this.data = this.saved = data;
+        this.refreshDataViews();
+        this.desktopReminders?.check(data.tasks);
+        this.syncCalendars();
+      });
+      this.pendingSave = reload;
+      try {
+        await reload;
+      } catch (error) {
+        if (this.pendingSave === reload) this.pendingSave = Promise.resolve();
+        for (const path of changed) this.changedPaths.add(path);
+        new Notice("DailyFlow 同步文件读取失败。" + error.message, 10000);
+      }
+    }, 450);
+  }
+
+  refreshDataViews() {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)) {
+      if (leaf.view instanceof DailyFlowView) leaf.view.render();
+    }
+    this.desktopFocus?.update(this.focusTimer.snapshot());
+  }
+
   async setDesktopTaskData(data) {
     await this.setDailyData(data);
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)) {
@@ -175,16 +259,29 @@ class DailyFlowPlugin extends Plugin {
     }
   }
 
-  async setDailyData(data) {
+  async persist(next) {
     const previous = this.data;
-    const next = core.normalizeData(data);
     this.data = next;
+    const write = this.pendingSave.then(async () => {
+      await this.store.save(previous, next);
+      this.saved = next;
+    });
+    this.pendingSave = write;
     try {
-      await this.saveData(next);
+      await write;
     } catch (error) {
-      if (this.data === next) this.data = previous;
+      if (this.pendingSave === write) {
+        this.pendingSave = Promise.resolve();
+        this.data = this.saved;
+        new Notice("DailyFlow 保存失败。" + error.message, 10000);
+        this.scheduleReload();
+      }
       throw error;
     }
+  }
+
+  async setDailyData(data) {
+    await this.persist(core.normalizeData(data));
     this.syncCalendars();
     this.desktopReminders?.check(this.data.tasks);
     if (this.focusTimer) this.focusTimer.defaultFocusMinutes = this.data.settings.defaultFocusMinutes;
@@ -1983,7 +2080,12 @@ class DailyFlowView extends ItemView {
       void this.saveTaskDetailContent(task.id, changes);
     }));
 
-    content.appendChild(renderAttachments(task.attachments, (attachment) => this.openImagePreview(attachment)));
+    const attachments = task.attachments.map(attachment => {
+      if (!attachment.path.startsWith(ATTACHMENTS)) return attachment;
+      const file = this.app.vault.getAbstractFileByPath(attachment.path);
+      return file ? { ...attachment, path: this.app.vault.getResourcePath(file) } : attachment;
+    });
+    content.appendChild(renderAttachments(attachments, (attachment) => this.openImagePreview(attachment)));
     card.appendChild(content);
 
     const footer = createEl("div", "daily-flow-detail-footer");
@@ -2158,18 +2260,19 @@ class DailyFlowView extends ItemView {
       if (!file) {
         return;
       }
-      const attachment = {
-        name: file.name,
-        path: file.path || "",
-        mime: file.type || ""
-      };
-      if (isLikelyImageAttachment(file.name, file.type)) {
-        attachment.dataUrl = await readAttachmentFile(file);
+      try {
+        const id = "attachment-" + crypto.randomUUID();
+        const path = await this.plugin.store.saveAttachment(file.name, await file.arrayBuffer());
+        const attachment = { id, name: file.name, path, mime: file.type };
+        const latest = this.plugin.data.tasks.find(item => item.id === task.id);
+        if (!latest) throw Error("待办已删除。");
+        await this.plugin.setDailyData(core.updateTask(this.plugin.data, task.id, {
+          attachments: [...latest.attachments, attachment]
+        }));
+        this.render();
+      } catch (error) {
+        new Notice("附件保存失败。" + error.message);
       }
-      await this.plugin.setDailyData(core.updateTask(this.plugin.data, task.id, {
-        attachments: [...task.attachments, attachment]
-      }));
-      this.render();
     });
     input.click();
   }
@@ -2927,21 +3030,6 @@ function isLikelyImageAttachment(name, mime = "") {
   return Boolean(extension && IMAGE_ATTACHMENT_EXTENSIONS.has(extension));
 }
 
-function readAttachmentFile(file) {
-  return new Promise((resolve) => {
-    if (typeof FileReader === "undefined") {
-      resolve("");
-      return;
-    }
-    const reader = new FileReader();
-    reader.addEventListener("load", () => {
-      resolve(typeof reader.result === "string" ? reader.result : "");
-    });
-    reader.addEventListener("error", () => resolve(""));
-    reader.readAsDataURL(file);
-  });
-}
-
 function clampTaskNavPaneWidth(width) {
   return Math.min(TASK_NAV_PANE_MAX_WIDTH, Math.max(TASK_NAV_PANE_MIN_WIDTH, Math.round(Number(width) || 320)));
 }
@@ -3372,6 +3460,15 @@ class DailyFlowSettingTab extends PluginSettingTab {
     containerEl.createEl("h2", { text: "DailyFlow" });
 
     this.plugin.calendars?.forEach(calendar => this.showCalendar(containerEl, calendar));
+
+    new Setting(containerEl)
+      .setName("显示数据文件夹")
+      .setDesc("在本机的文件列表中显示 DailyFlow 文件夹。隐藏时仍可搜索和同步。")
+      .addToggle(toggle => toggle.setValue(this.app.loadLocalStorage("daily-flow-show-data") === true)
+        .onChange(show => {
+          this.app.saveLocalStorage("daily-flow-show-data", show);
+          this.plugin.showDataFolder(show);
+        }));
 
     new Setting(containerEl)
       .setName("Default focus minutes")
