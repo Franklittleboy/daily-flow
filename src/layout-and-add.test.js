@@ -98,7 +98,7 @@ test("calendar task detail popover supports completion and date picking", () => 
   assert.match(source, /core\.completeTask\(this\.plugin\.data,\s*task\.id,\s*checkbox\.checked\)/);
   assert.match(source, /daily-flow-detail-date-picker/);
   assert.match(source, /renderDetailDatePicker\(date, task\.dueDate/);
-  assert.match(source, /value => this\.setTaskDueDate\(task, value\)/);
+  assert.match(source, /\(value, schedule\) => this\.setTaskDueDate\(task, value, schedule\)/);
   assert.match(styles, /\.daily-flow-detail-card\s*{[^}]*box-shadow:\s*0 18px 48px/s);
   assert.match(styles, /\.daily-flow-date-picker-grid\s*{[^}]*grid-template-columns:\s*repeat\(7,\s*minmax\(0,\s*1fr\)\)/s);
 });

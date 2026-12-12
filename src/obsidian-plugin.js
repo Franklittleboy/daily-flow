@@ -924,7 +924,7 @@ class DailyFlowView extends ItemView {
       ["calendar-plus", "设为七天后", () => this.setTaskDueDate(task, core.formatLocalDate(core.addDays(new Date(), 7)))],
       ["calendar-days", "自定义日期", event => {
         const anchor = event.currentTarget.getBoundingClientRect();
-        this.renderDetailDatePicker(anchor, task.dueDate, value => this.setTaskDueDate(task, value));
+        this.renderDetailDatePicker(anchor, task.dueDate, (value, schedule) => this.setTaskDueDate(task, value, schedule), task.schedule);
       }],
       ["calendar-x", "清除日期", () => this.setTaskDueDate(task, null)]
     ];
@@ -1040,8 +1040,8 @@ class DailyFlowView extends ItemView {
     if (typeof anchor !== "function") place();
   }
 
-  async setTaskDueDate(task, dueDate) {
-    await this.plugin.setDailyData(core.updateTask(this.plugin.data, task.id, { dueDate }));
+  async setTaskDueDate(task, dueDate, schedule = task.schedule) {
+    await this.plugin.setDailyData(core.updateTask(this.plugin.data, task.id, { dueDate, schedule }));
     this.contextMenuTaskId = null;
     this.contextMenuPosition = null;
     this.render();
@@ -1664,13 +1664,14 @@ class DailyFlowView extends ItemView {
 
     const header = createEl("div", "daily-flow-modal-header");
     const dateButton = createEl("button", "daily-flow-modal-date");
-    const dateLabel = createEl("span", "", formatChineseDate(draft.dueDate));
+    const dateLabel = createEl("span", "", formatChineseDate(draft.dueDate) + scheduleLabel(draft.schedule));
     dateButton.append(createTickTickIcon("calendar-days"), dateLabel);
     dateButton.type = "button";
-    dateButton.addEventListener("click", () => this.renderDetailDatePicker(dateButton, draft.dueDate, value => {
+    dateButton.addEventListener("click", () => this.renderDetailDatePicker(dateButton, draft.dueDate, (value, schedule) => {
+      draft.schedule = schedule;
       draft.dueDate = value;
-      dateLabel.textContent = value ? formatChineseDate(value) : "无日期";
-    }));
+      dateLabel.textContent = value ? formatChineseDate(value) + scheduleLabel(schedule) : "无日期";
+    }, draft.schedule));
     header.appendChild(dateButton);
     header.appendChild(createTickTickIcon("flag"));
     card.appendChild(header);
@@ -1748,6 +1749,7 @@ class DailyFlowView extends ItemView {
       await this.plugin.setDailyData(core.createTask(this.plugin.data, {
         title,
         dueDate: draft.dueDate || null,
+        schedule: draft.schedule,
         note: draft.note,
         subtasks: draft.subtasks,
         checklistMode: draft.checklistMode
@@ -1822,12 +1824,12 @@ class DailyFlowView extends ItemView {
     }
     const date = createEl("button", "daily-flow-detail-date");
     date.appendChild(createTickTickIcon("calendar-days"));
-    date.appendChild(createEl("span", "daily-flow-detail-date-text", this.taskDetailDateLabel(task)));
+    date.appendChild(createEl("span", "daily-flow-detail-date-text", this.taskDetailDateLabel(task) + scheduleLabel(task.schedule)));
     if (task.dueDate && task.dueDate < core.formatLocalDate(new Date()) && !task.completed) {
       date.addClass("is-overdue");
     }
     date.addEventListener("click", () => this.renderDetailDatePicker(date, task.dueDate,
-      value => this.setTaskDueDate(task, value)));
+      (value, schedule) => this.setTaskDueDate(task, value, schedule), task.schedule));
     header.appendChild(date);
     header.appendChild(createEl("span", "daily-flow-detail-flag", "⚐"));
     card.appendChild(header);
@@ -2201,7 +2203,9 @@ class DailyFlowView extends ItemView {
     }
   }
 
-  renderDetailDatePicker(anchor, dueDate, onSelect) {
+  renderDetailDatePicker(anchor, dueDate, onSelect, schedule) {
+    let start = schedule?.start || "";
+    let end = schedule?.end || "";
     const picker = createEl("div", "daily-flow-detail-date-picker");
     picker.setAttribute("aria-label", "选择日期");
     let month = core.parseLocalDate(dueDate) || new Date();
@@ -2227,9 +2231,15 @@ class DailyFlowView extends ItemView {
         grid.appendChild(createEl("span", "daily-flow-date-picker-weekday", label.slice(-1)));
       }
       const select = async date => {
+        if (date && end && (!start || end <= start)) {
+          new Notice("请先设定开始时间，结束时间须晚于开始时间。");
+          return;
+        }
+        const timing = date && start ? { ...schedule, start, end,
+          zone: schedule?.zone || Intl.DateTimeFormat().resolvedOptions().timeZone } : null;
         this.closeFloatingPopup?.();
         try {
-          await onSelect(date);
+          await onSelect(date, timing);
         } catch {
           new Notice("日期未保存，请重试。");
         }
@@ -2266,7 +2276,22 @@ class DailyFlowView extends ItemView {
       const clear = createEl("button", "daily-flow-date-picker-clear", "清除日期");
       clear.addEventListener("click", () => select(null));
       actions.appendChild(clear);
-      picker.append(shortcuts, header, grid, actions);
+      const times = createEl("div", "daily-flow-date-times");
+      for (const [label, value, change] of [
+        ["开始", start, value => { start = value; }], ["结束", end, value => { end = value; }]
+      ]) {
+        const field = createEl("label", "", label);
+        const input = createEl("input");
+        input.type = "time";
+        input.value = value;
+        input.addEventListener("input", () => change(input.value));
+        field.appendChild(input);
+        times.appendChild(field);
+      }
+      const apply = createEl("button", "daily-flow-date-picker-clear", dueDate ? "保存时间" : "应用到今天");
+      apply.addEventListener("click", () => select(dueDate || core.formatLocalDate(new Date())));
+      actions.appendChild(apply);
+      picker.append(shortcuts, header, grid, times, actions);
     };
     draw();
     this.showFloatingPopup(picker, anchor);
@@ -3166,6 +3191,11 @@ function parseSlashCommandsInput(value) {
       };
     })
     .filter(Boolean);
+}
+
+function scheduleLabel(schedule) {
+  if (!schedule) return "";
+  return " " + schedule.start + (schedule.end ? "–" + schedule.end : "");
 }
 
 class DailyFlowSettingTab extends PluginSettingTab {

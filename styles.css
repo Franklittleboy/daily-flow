@@ -2809,3 +2809,18 @@
 .daily-flow-mobile .is-history-open .daily-flow-focus-timer { display: block; flex: none; min-height: 0; }
 .daily-flow-mobile .is-history-open .daily-flow-focus-timer > :not(header) { display: none; }
 .daily-flow-mobile .is-history-open .daily-flow-focus-overview { display: block; }
+
+.daily-flow-date-times {
+  display: flex;
+  gap: 8px;
+  padding: 6px 0;
+}
+.daily-flow-date-times label {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+}
+.daily-flow-date-times input {
+  width: 100%;
+}
