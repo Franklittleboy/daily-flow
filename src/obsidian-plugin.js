@@ -2196,7 +2196,7 @@ class DailyFlowView extends ItemView {
       }
       try {
         const id = "attachment-" + crypto.randomUUID();
-        const path = await this.plugin.store.saveAttachment(id, file.name, await file.arrayBuffer());
+        const path = await this.plugin.store.saveAttachment(file.name, await file.arrayBuffer());
         const attachment = { id, name: file.name, path, mime: file.type };
         const latest = this.plugin.data.tasks.find(item => item.id === task.id);
         if (!latest) throw Error("待办已删除。");

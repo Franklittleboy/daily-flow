@@ -32849,18 +32849,19 @@ var require_vault_store = __commonJS({
     var TASKS = ROOT + "/Tasks/";
     var FOCUS = ROOT + "/Focus/";
     var ATTACHMENTS2 = ROOT + "/Attachments/";
-    function fileId(id) {
-      if (typeof id !== "string" || !id) throw Error("\u8BB0\u5F55\u7F3A\u5C11 ID");
-      if (/^[a-z0-9_-]+$/i.test(id) && !id.startsWith("encoded-")) return id;
-      return "encoded-" + Array.from(new TextEncoder().encode(id), (b) => b.toString(16).padStart(2, "0")).join("");
+    function fileLabel(value, fallback) {
+      const clean = (value || "").normalize("NFC").replace(/[\\/:*?"<>|#\[\]^\x00-\x1f]+/g, " ").replace(/\s+/g, " ").trim();
+      return Array.from(clean).slice(0, 48).join("").replace(/[. ]+$/, "") || fallback;
     }
-    function taskPath(id) {
-      return TASKS + fileId(id) + ".md";
-    }
-    function sessionPath(session) {
-      const date = session.startedAt.slice(0, 10);
-      if (!/^\d{4}-\d\d-\d\d$/.test(date)) throw Error("\u4E13\u6CE8\u8BB0\u5F55\u65E5\u671F\u65E0\u6548");
-      return FOCUS + date.replace("-", "/") + "/" + fileId(session.id) + ".json";
+    function recordName(key, item, tasks) {
+      const task = key === "tasks";
+      const start = new Date(task ? item.createdAt : item.startedAt);
+      if (!Number.isFinite(start.getTime())) throw Error("\u8BB0\u5F55\u65E5\u671F\u65E0\u6548");
+      const date = core2.formatLocalDate(start);
+      if (task) return TASKS + date + " " + fileLabel(item.title, "\u65E0\u6807\u9898") + ".md";
+      const time = [start.getHours(), start.getMinutes(), start.getSeconds()].map((n) => String(n).padStart(2, "0")).join("-");
+      const title = tasks.find((t) => t.id === item.taskId)?.title || item.allocations?.[0]?.taskTitle;
+      return FOCUS + date.replace("-", "/") + "/" + date + " " + time + " " + fileLabel(title, "\u81EA\u7531\u4E13\u6CE8") + ".json";
     }
     function isRecord2(path) {
       return path.startsWith(TASKS) && path.endsWith(".md") || path.startsWith(FOCUS) && path.endsWith(".json");
@@ -32878,9 +32879,19 @@ var require_vault_store = __commonJS({
         this.vault = plugin.app.vault;
         this.yaml = yaml;
         this.records = /* @__PURE__ */ new Map();
+        this.paths = { tasks: /* @__PURE__ */ new Map(), focusSessions: /* @__PURE__ */ new Map() };
       }
       hasTaskRecord(id) {
-        return !!id && this.records.has(taskPath(id));
+        return this.paths.tasks.has(id);
+      }
+      async availablePath(name) {
+        const dot = name.lastIndexOf(".");
+        let path = name;
+        let suffix = 2;
+        while (this.records.has(path) || await this.vault.adapter.exists(path)) {
+          path = name.slice(0, dot) + " (" + suffix++ + ")" + name.slice(dot);
+        }
+        return path;
       }
       async ensureFolder(path) {
         if (!this.vault.getAbstractFileByPath(path)) await this.vault.createFolder(path);
@@ -32890,11 +32901,12 @@ var require_vault_store = __commonJS({
         const file = await this.vault.create(path, text);
         if (await this.vault.read(file) !== text) throw Error("\u5199\u5165\u6821\u9A8C\u5931\u8D25 " + path);
       }
-      async saveAttachment(id, name, bytes) {
-        const extension = name.match(/\.[a-z0-9]{1,10}$/i)?.[0].toLowerCase() || ".bin";
-        const path = ATTACHMENTS2 + fileId(id) + extension;
+      async saveAttachment(name, bytes) {
+        const extension = name.match(/\.[a-z0-9]{1,10}$/i)?.[0] || "";
+        const label = fileLabel(name.slice(0, name.length - extension.length), "\u9644\u4EF6");
+        const path = await this.availablePath(ATTACHMENTS2 + core2.formatLocalDate(/* @__PURE__ */ new Date()) + " " + label + (extension || ".bin"));
         await this.ensureFolder(ATTACHMENTS2.slice(0, -1));
-        const file = this.vault.getAbstractFileByPath(path) || await this.vault.createBinary(path, bytes);
+        const file = await this.vault.createBinary(path, bytes);
         const saved = new Uint8Array(await this.vault.readBinary(file));
         if (saved.length !== bytes.byteLength || !new Uint8Array(bytes).every((byte, i) => byte === saved[i])) {
           throw Error("\u9644\u4EF6\u6821\u9A8C\u5931\u8D25 " + path);
@@ -32909,12 +32921,12 @@ var require_vault_store = __commonJS({
       parse(path, text) {
         if (path.startsWith(FOCUS)) {
           const session = JSON.parse(text);
-          if (sessionPath(session) !== path || !session.endedAt) throw Error("\u4E13\u6CE8\u6587\u4EF6\u683C\u5F0F\u6216\u540D\u79F0\u4E0D\u5339\u914D " + path);
+          if (typeof session?.id !== "string" || !session.id || !Number.isFinite(Date.parse(session.startedAt)) || !Number.isFinite(Date.parse(session.endedAt))) throw Error("\u4E13\u6CE8\u6587\u4EF6\u683C\u5F0F\u9519\u8BEF " + path);
           return { text, session };
         }
         const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
         const fields = match && this.yaml.parseYaml(match[1]);
-        if (!fields || taskPath(fields.id) !== path) throw Error("\u5F85\u529E\u6587\u4EF6\u683C\u5F0F\u6216\u540D\u79F0\u4E0D\u5339\u914D " + path);
+        if (typeof fields?.id !== "string" || !fields.id) throw Error("\u5F85\u529E\u6587\u4EF6\u7F3A\u5C11 ID " + path);
         if (fields.dailyFlowDeleted === true) return { text, deleted: fields.id };
         const { dailyFlowOrder: order, ...task } = fields;
         if (typeof task.title !== "string") throw Error("\u5F85\u529E\u7F3A\u5C11\u6807\u9898 " + path);
@@ -32971,7 +32983,12 @@ var require_vault_store = __commonJS({
             records.set(path, this.parse(path, await adapter.read(path)));
           }));
         }
-        for (const record of records.values()) {
+        const index = { tasks: /* @__PURE__ */ new Map(), focusSessions: /* @__PURE__ */ new Map() };
+        for (const [path, record] of records) {
+          const files = record.session ? index.focusSessions : index.tasks;
+          const id = record.deleted || record.task?.id || record.session.id;
+          if (files.has(id)) throw Error("\u8BB0\u5F55 ID \u91CD\u590D\uFF0C\u8BF7\u68C0\u67E5 " + files.get(id) + " \u548C " + path);
+          files.set(id, path);
           if (record.deleted) continue;
           if (record.task) tasks.push(record);
           else focusSessions.push(record.session);
@@ -32983,6 +33000,7 @@ var require_vault_store = __commonJS({
         const data = core2.normalizeData({ ...config, activeFocus, tasks: tasks.map((r) => r.task), focusSessions });
         if (data.focusSessions.length !== focusSessions.length) throw Error("\u4E13\u6CE8\u8BB0\u5F55\u683C\u5F0F\u9519\u8BEF\uFF0C\u8BF7\u68C0\u67E5 DailyFlow/Focus\u3002");
         this.records = records;
+        this.paths = index;
         return data;
       }
       async writeRecord(path, text) {
@@ -33011,29 +33029,31 @@ var require_vault_store = __commonJS({
         this.records.set(path, record);
       }
       async save(previous, next) {
-        for (const [key, pathFor] of [["focusSessions", sessionPath], ["tasks", (task) => taskPath(task.id)]]) {
+        for (const key of ["focusSessions", "tasks"]) {
+          const files = this.paths[key];
           const old = new Map(previous[key].map((item) => [item.id, item]));
           for (const [index, item] of next[key].entries()) {
             const original = old.get(item.id);
             old.delete(item.id);
             if (same(original, item)) continue;
-            const path = pathFor(item);
+            const path = files.get(item.id) || await this.availablePath(recordName(key, item, next.tasks));
             if (key === "focusSessions") {
               await this.writeRecord(path, JSON.stringify(item, null, 2));
             } else {
               const record = this.records.get(path);
               const before = next.tasks[index - 1];
               const after = next.tasks[index + 1];
-              const left = before && this.records.get(taskPath(before.id))?.order;
-              const right = after && this.records.get(taskPath(after.id))?.order;
+              const left = before && this.records.get(files.get(before.id))?.order;
+              const right = after && this.records.get(files.get(after.id))?.order;
               const order = record?.order ?? (right == null ? (left ?? -1) + 1 : ((left ?? right - 2) + right) / 2);
               await this.writeRecord(path, this.serializeTask(item, order, record?.extra));
             }
+            files.set(item.id, path);
           }
           if (key === "tasks") {
             for (const id of old.keys()) {
               const deleted = this.yaml.stringifyYaml({ id, dailyFlowDeleted: true });
-              await this.writeRecord(taskPath(id), "---\n" + deleted.trimEnd() + "\n---\n");
+              await this.writeRecord(files.get(id), "---\n" + deleted.trimEnd() + "\n---\n");
             }
           }
         }
@@ -35076,7 +35096,7 @@ var DailyFlowView = class extends ItemView {
       }
       try {
         const id = "attachment-" + crypto.randomUUID();
-        const path = await this.plugin.store.saveAttachment(id, file.name, await file.arrayBuffer());
+        const path = await this.plugin.store.saveAttachment(file.name, await file.arrayBuffer());
         const attachment = { id, name: file.name, path, mime: file.type };
         const latest = this.plugin.data.tasks.find((item) => item.id === task.id);
         if (!latest) throw Error("\u5F85\u529E\u5DF2\u5220\u9664\u3002");

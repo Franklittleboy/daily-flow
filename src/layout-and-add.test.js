@@ -156,7 +156,7 @@ test("task detail views show image attachment previews instead of only file name
   const source = readFileSync(path.resolve(__dirname, "obsidian-plugin.js"), "utf8");
   const styles = readFileSync(path.resolve(__dirname, "../styles.css"), "utf8");
 
-  assert.match(source, /saveAttachment\(id, file\.name, await file\.arrayBuffer\(\)\)/);
+  assert.match(source, /saveAttachment\(file\.name, await file\.arrayBuffer\(\)\)/);
   assert.match(source, /dataUrl/);
   assert.match(source, /renderAttachments\(attachments,\s*\(attachment\) => this\.openImagePreview\(attachment\)\)/);
   assert.match(source, /isImageAttachment\(attachment\)/);

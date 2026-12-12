@@ -55,7 +55,7 @@ async function fixture(t) {
   const raw = core.normalizeData({
     tasks: [
       { id: "first", title: "图片", note: "# 一\n---\n二", attachments: [
-        { id: "image", name: "photo.png", path: "DailyFlow/Attachments/image.png" }
+        { id: "image", name: "photo.png", path: "" }
       ] },
       { id: "second", title: "任务二", subtasks: [{ title: "子任务" }] }
     ],
@@ -68,15 +68,54 @@ async function fixture(t) {
 test("new vault saves each task, attachment and focus session independently and cold loads without the index", async t => {
   const { raw, vault, plugin, adapter, store, newStore } = await fixture(t);
   const empty = await store.open(null);
-  const path = await store.saveAttachment("image", "photo.png", Uint8Array.from([1, 2, 3]).buffer);
-  assert.equal(path, raw.tasks[0].attachments[0].path);
+  const path = await store.saveAttachment("photo.png", Uint8Array.from([1, 2, 3]).buffer);
+  assert.match(path, /^DailyFlow\/Attachments\/\d{4}-\d\d-\d\d photo\.png$/);
+  raw.tasks[0].attachments[0].path = path;
+  const second = await store.saveAttachment("photo.png", Uint8Array.from([4]).buffer);
+  assert.equal(second, path.replace(".png", " (2).png"));
+  assert.equal(await adapter.read(path), "\x01\x02\x03");
   await store.save(empty, raw);
   assert.deepEqual(await plugin.loadData(), { storageVersion: 1, settings: raw.settings });
   vault.getAbstractFileByPath = () => null;
   assert.deepEqual(await newStore().open(await plugin.loadData()), raw);
-  assert.equal(await adapter.exists("DailyFlow/Attachments/image.png"), true);
-  assert.doesNotMatch(await adapter.read("DailyFlow/Tasks/first.md"), /base64/);
-  assert.equal(await adapter.exists("DailyFlow/Focus/2026/12-12/focus1.json"), true);
+  const date = core.formatLocalDate(new Date(raw.tasks[0].createdAt));
+  assert.doesNotMatch(await adapter.read("DailyFlow/Tasks/" + date + " 图片.md"), /base64/);
+  assert.match(store.paths.focusSessions.get("focus1"), / \d\d-\d\d-\d\d 自由专注\.json$/);
+});
+
+test("local names handle forbidden characters, collisions and stable edits", async t => {
+  const { raw, store, adapter, plugin } = await fixture(t);
+  const start = new Date(2026, 0, 1, 0, 3, 7).toISOString();
+  for (const task of raw.tasks) Object.assign(task, { title: "项目 / A:*?|#[]<>...", createdAt: start });
+  Object.assign(raw.focusSessions[0], { startedAt: start, taskId: "first" });
+  raw.focusSessions.push({ ...raw.focusSessions[0], id: "focus2" });
+  await store.save(await store.open(null), raw);
+  const base = "DailyFlow/Tasks/2026-01-01 项目 A";
+  assert.equal(store.paths.tasks.get("first"), base + ".md");
+  assert.equal(store.paths.tasks.get("second"), base + " (2).md");
+  assert.equal(store.paths.focusSessions.get("focus2"), "DailyFlow/Focus/2026/01-01/2026-01-01 00-03-07 项目 A (2).json");
+  const edited = core.updateTask(raw, "first", { title: "新标题" });
+  await store.save(raw, edited);
+  assert.equal((await adapter.list("DailyFlow/Tasks")).files.length, 2);
+  assert.deepEqual(await store.read(await plugin.loadData()), edited);
+});
+
+test("legacy and manually named records stay editable, duplicate IDs block reload", async t => {
+  const { raw, vault, adapter, store, plugin } = await fixture(t);
+  await store.open(null);
+  await vault.createFolder("DailyFlow/Tasks");
+  const path = "DailyFlow/Tasks/first.md";
+  const text = store.serializeTask(raw.tasks[0], 0);
+  await vault.create(path, text);
+  const config = await plugin.loadData();
+  const original = await store.read(config);
+  const edited = core.updateTask(original, "first", { note: "保留" });
+  await store.save(original, edited);
+  assert.ok((await adapter.read(path)).endsWith("保留"));
+  const copy = "DailyFlow/Tasks/自定名字.md";
+  await vault.create(copy, text);
+  await assert.rejects(store.read(config, new Set([copy])), /ID 重复/);
+  assert.equal(store.paths.tasks.get("first"), path);
 });
 
 test("independent edits survive sync and simultaneous changes keep a recoverable copy", async t => {

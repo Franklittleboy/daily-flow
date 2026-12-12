@@ -7,20 +7,20 @@ const TASKS = ROOT + "/Tasks/";
 const FOCUS = ROOT + "/Focus/";
 const ATTACHMENTS = ROOT + "/Attachments/";
 
-function fileId(id) {
-  if (typeof id !== "string" || !id) throw Error("记录缺少 ID");
-  if (/^[a-z0-9_-]+$/i.test(id) && !id.startsWith("encoded-")) return id;
-  return "encoded-" + Array.from(new TextEncoder().encode(id), b => b.toString(16).padStart(2, "0")).join("");
+function fileLabel(value, fallback) {
+  const clean = (value || "").normalize("NFC").replace(/[\\/:*?"<>|#\[\]^\x00-\x1f]+/g, " ").replace(/\s+/g, " ").trim();
+  return Array.from(clean).slice(0, 48).join("").replace(/[. ]+$/, "") || fallback;
 }
 
-function taskPath(id) {
-  return TASKS + fileId(id) + ".md";
-}
-
-function sessionPath(session) {
-  const date = session.startedAt.slice(0, 10);
-  if (!/^\d{4}-\d\d-\d\d$/.test(date)) throw Error("专注记录日期无效");
-  return FOCUS + date.replace("-", "/") + "/" + fileId(session.id) + ".json";
+function recordName(key, item, tasks) {
+  const task = key === "tasks";
+  const start = new Date(task ? item.createdAt : item.startedAt);
+  if (!Number.isFinite(start.getTime())) throw Error("记录日期无效");
+  const date = core.formatLocalDate(start);
+  if (task) return TASKS + date + " " + fileLabel(item.title, "无标题") + ".md";
+  const time = [start.getHours(), start.getMinutes(), start.getSeconds()].map(n => String(n).padStart(2, "0")).join("-");
+  const title = tasks.find(t => t.id === item.taskId)?.title || item.allocations?.[0]?.taskTitle;
+  return FOCUS + date.replace("-", "/") + "/" + date + " " + time + " " + fileLabel(title, "自由专注") + ".json";
 }
 
 function isRecord(path) {
@@ -43,10 +43,21 @@ class VaultStore {
     this.vault = plugin.app.vault;
     this.yaml = yaml;
     this.records = new Map();
+    this.paths = { tasks: new Map(), focusSessions: new Map() };
   }
 
   hasTaskRecord(id) {
-    return !!id && this.records.has(taskPath(id));
+    return this.paths.tasks.has(id);
+  }
+
+  async availablePath(name) {
+    const dot = name.lastIndexOf(".");
+    let path = name;
+    let suffix = 2;
+    while (this.records.has(path) || await this.vault.adapter.exists(path)) {
+      path = name.slice(0, dot) + " (" + suffix++ + ")" + name.slice(dot);
+    }
+    return path;
   }
 
   async ensureFolder(path) {
@@ -59,11 +70,12 @@ class VaultStore {
     if (await this.vault.read(file) !== text) throw Error("写入校验失败 " + path);
   }
 
-  async saveAttachment(id, name, bytes) {
-    const extension = name.match(/\.[a-z0-9]{1,10}$/i)?.[0].toLowerCase() || ".bin";
-    const path = ATTACHMENTS + fileId(id) + extension;
+  async saveAttachment(name, bytes) {
+    const extension = name.match(/\.[a-z0-9]{1,10}$/i)?.[0] || "";
+    const label = fileLabel(name.slice(0, name.length - extension.length), "附件");
+    const path = await this.availablePath(ATTACHMENTS + core.formatLocalDate(new Date()) + " " + label + (extension || ".bin"));
     await this.ensureFolder(ATTACHMENTS.slice(0, -1));
-    const file = this.vault.getAbstractFileByPath(path) || await this.vault.createBinary(path, bytes);
+    const file = await this.vault.createBinary(path, bytes);
     const saved = new Uint8Array(await this.vault.readBinary(file));
     if (saved.length !== bytes.byteLength || !new Uint8Array(bytes).every((byte, i) => byte === saved[i])) {
       throw Error("附件校验失败 " + path);
@@ -80,12 +92,13 @@ class VaultStore {
   parse(path, text) {
     if (path.startsWith(FOCUS)) {
       const session = JSON.parse(text);
-      if (sessionPath(session) !== path || !session.endedAt) throw Error("专注文件格式或名称不匹配 " + path);
+      if (typeof session?.id !== "string" || !session.id || !Number.isFinite(Date.parse(session.startedAt)) ||
+          !Number.isFinite(Date.parse(session.endedAt))) throw Error("专注文件格式错误 " + path);
       return { text, session };
     }
     const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
     const fields = match && this.yaml.parseYaml(match[1]);
-    if (!fields || taskPath(fields.id) !== path) throw Error("待办文件格式或名称不匹配 " + path);
+    if (typeof fields?.id !== "string" || !fields.id) throw Error("待办文件缺少 ID " + path);
     if (fields.dailyFlowDeleted === true) return { text, deleted: fields.id };
     const { dailyFlowOrder: order, ...task } = fields;
     if (typeof task.title !== "string") throw Error("待办缺少标题 " + path);
@@ -145,7 +158,12 @@ class VaultStore {
         records.set(path, this.parse(path, await adapter.read(path)));
       }));
     }
-    for (const record of records.values()) {
+    const index = { tasks: new Map(), focusSessions: new Map() };
+    for (const [path, record] of records) {
+      const files = record.session ? index.focusSessions : index.tasks;
+      const id = record.deleted || record.task?.id || record.session.id;
+      if (files.has(id)) throw Error("记录 ID 重复，请检查 " + files.get(id) + " 和 " + path);
+      files.set(id, path);
       if (record.deleted) continue;
       if (record.task) tasks.push(record);
       else focusSessions.push(record.session);
@@ -157,6 +175,7 @@ class VaultStore {
     const data = core.normalizeData({ ...config, activeFocus, tasks: tasks.map(r => r.task), focusSessions });
     if (data.focusSessions.length !== focusSessions.length) throw Error("专注记录格式错误，请检查 DailyFlow/Focus。");
     this.records = records;
+    this.paths = index;
     return data;
   }
 
@@ -187,29 +206,31 @@ class VaultStore {
   }
 
   async save(previous, next) {
-    for (const [key, pathFor] of [["focusSessions", sessionPath], ["tasks", task => taskPath(task.id)]]) {
+    for (const key of ["focusSessions", "tasks"]) {
+      const files = this.paths[key];
       const old = new Map(previous[key].map(item => [item.id, item]));
       for (const [index, item] of next[key].entries()) {
         const original = old.get(item.id);
         old.delete(item.id);
         if (same(original, item)) continue;
-        const path = pathFor(item);
+        const path = files.get(item.id) || await this.availablePath(recordName(key, item, next.tasks));
         if (key === "focusSessions") {
           await this.writeRecord(path, JSON.stringify(item, null, 2));
         } else {
           const record = this.records.get(path);
           const before = next.tasks[index - 1];
           const after = next.tasks[index + 1];
-          const left = before && this.records.get(taskPath(before.id))?.order;
-          const right = after && this.records.get(taskPath(after.id))?.order;
+          const left = before && this.records.get(files.get(before.id))?.order;
+          const right = after && this.records.get(files.get(after.id))?.order;
           const order = record?.order ?? (right == null ? (left ?? -1) + 1 : ((left ?? right - 2) + right) / 2);
           await this.writeRecord(path, this.serializeTask(item, order, record?.extra));
         }
+        files.set(item.id, path);
       }
       if (key === "tasks") {
         for (const id of old.keys()) {
           const deleted = this.yaml.stringifyYaml({ id, dailyFlowDeleted: true });
-          await this.writeRecord(taskPath(id), "---\n" + deleted.trimEnd() + "\n---\n");
+          await this.writeRecord(files.get(id), "---\n" + deleted.trimEnd() + "\n---\n");
         }
       }
     }
