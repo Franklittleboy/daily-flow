@@ -31835,6 +31835,176 @@ var require_desktop_focus_display = __commonJS({
   }
 });
 
+// src/desktop-task-reminders.js
+var require_desktop_task_reminders = __commonJS({
+  "src/desktop-task-reminders.js"(exports2, module2) {
+    var MINUTE = 6e4;
+    var LEAD_MINUTES = 5;
+    var VISIBLE_MS = 3e4;
+    var STORAGE_KEY = "daily-flow-desktop-task-reminders";
+    function upcomingReminders(tasks, now) {
+      const windows = /* @__PURE__ */ new Map();
+      const minute = Math.floor(now / MINUTE) * MINUTE;
+      const upcoming = [];
+      for (const task of tasks) {
+        if (!task.schedule || !task.dueDate || task.completed || task.kind === "note") continue;
+        const { start, zone, key } = task.schedule;
+        if (!windows.has(zone)) {
+          let formatter;
+          try {
+            formatter = new Intl.DateTimeFormat("en-CA", {
+              timeZone: zone,
+              year: "numeric",
+              month: "2-digit",
+              day: "2-digit",
+              hour: "2-digit",
+              minute: "2-digit",
+              hourCycle: "h23"
+            });
+          } catch {
+            windows.set(zone, /* @__PURE__ */ new Map());
+            continue;
+          }
+          const window2 = /* @__PURE__ */ new Map();
+          for (let offset = 1; offset <= LEAD_MINUTES; offset++) {
+            const timestamp2 = minute + offset * MINUTE;
+            const parts = Object.fromEntries(formatter.formatToParts(timestamp2).map(({ type, value }) => [type, value]));
+            const clock = parts.year + "-" + parts.month + "-" + parts.day + "T" + parts.hour + ":" + parts.minute;
+            if (!window2.has(clock)) window2.set(clock, timestamp2);
+          }
+          windows.set(zone, window2);
+        }
+        const timestamp = windows.get(zone).get(task.dueDate + "T" + start);
+        if (timestamp === void 0) continue;
+        upcoming.push({ task, timestamp, key: JSON.stringify([task.id, key, task.dueDate, start, zone]) });
+      }
+      return upcoming.sort((left, right) => left.timestamp - right.timestamp);
+    }
+    function escapeText(text) {
+      return text.replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char]);
+    }
+    function reminderHtml(reminders) {
+      const buttons = reminders.map(({ task }, index) => {
+        const time = task.schedule.start;
+        return `<button class="task" data-index="${index}" title="\u6253\u5F00\u5F85\u529E"><time>${escapeText(time)}</time><span>${escapeText(task.title)}</span></button>`;
+      }).join("");
+      return `<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>DailyFlow \u5F85\u529E\u63D0\u9192</title><style>
+  :root { color-scheme: light dark; font: 14px system-ui, sans-serif; --accent: #365bcc; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 14px; color: #212537; background: #fff; }
+  header { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; font-weight: 650; }
+  header::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
+  .close { margin-left: auto; border: 0; border-radius: 6px; background: transparent; color: inherit; font-size: 20px; line-height: 24px; width: 30px; cursor: pointer; }
+  main { display: grid; gap: 6px; max-height: calc(100vh - 64px); overflow: auto; }
+  .task { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 43px; padding: 7px 10px; background: #f2f5ff; color: inherit; border: 0; border-radius: 8px; text-align: left; font: inherit; cursor: pointer; }
+  .task span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  time { color: var(--accent); font-weight: 650; font-variant-numeric: tabular-nums; }
+  .task:hover, .close:hover { background: #e4ebff; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  @media (prefers-color-scheme: dark) {
+    :root { --accent: #9ab2ff; }
+    body { background: #232631; color: #f4f5fa; }
+    .task { background: #31384c; }
+    .task:hover, .close:hover { background: #3a4562; }
+  }
+</style><body>
+<header>DailyFlow \xB7 \u5F85\u529E\u5373\u5C06\u5F00\u59CB<button class="close" aria-label="\u5173\u95ED\u63D0\u9192">\xD7</button></header>
+<main>${buttons}</main>
+<script>
+  window.reminderAction = new Promise(resolve => {
+    document.querySelector(".close").onclick = () => resolve(-1);
+    document.querySelectorAll(".task").forEach(button => {
+      button.onclick = () => resolve(Number(button.dataset.index));
+    });
+    document.addEventListener("keydown", event => { if (event.key === "Escape") resolve(-1); });
+  });
+</script></body></html>`;
+    }
+    var DesktopTaskReminders2 = class {
+      constructor({ app, getElectron, openTask, fallback, onError }) {
+        Object.assign(this, { app, getElectron, openTask, fallback, onError });
+        this.shown = new Map(app.loadLocalStorage(STORAGE_KEY) || []);
+        this.visible = [];
+      }
+      check(tasks, now = Date.now()) {
+        const upcoming = upcomingReminders(tasks, now);
+        const previous = new Set(this.visible.map((reminder) => reminder.key));
+        const stillVisible = now < this.hideAt ? upcoming.filter((reminder) => previous.has(reminder.key)) : [];
+        const fresh = upcoming.filter((reminder) => !this.shown.has(reminder.key));
+        if (!fresh.length && stillVisible.length === previous.size) return;
+        if (fresh.length) {
+          this.hideAt = now + VISIBLE_MS;
+          for (const [key, timestamp] of this.shown) {
+            if (timestamp < now - 24 * 60 * MINUTE) this.shown.delete(key);
+          }
+          for (const reminder of fresh) this.shown.set(reminder.key, reminder.timestamp);
+          this.app.saveLocalStorage(STORAGE_KEY, [...this.shown]);
+        }
+        this.close();
+        this.visible = [...stillVisible, ...fresh].sort((left, right) => left.timestamp - right.timestamp);
+        if (this.visible.length) this.show(this.visible, fresh);
+      }
+      async show(reminders, fresh) {
+        let win;
+        try {
+          const remote = this.getElectron().remote;
+          const screen = remote.screen;
+          const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+          const width = Math.min(356, workArea.width);
+          const height = Math.min(264, 62 + reminders.length * 49, workArea.height);
+          win = new remote.BrowserWindow({
+            x: workArea.x + Math.max(0, workArea.width - width - 16),
+            y: workArea.y + Math.min(16, workArea.height - height),
+            width,
+            height,
+            title: "DailyFlow \u5F85\u529E\u63D0\u9192",
+            frame: false,
+            resizable: false,
+            maximizable: false,
+            minimizable: false,
+            alwaysOnTop: true,
+            show: false,
+            skipTaskbar: true,
+            webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false }
+          });
+          this.win = win;
+          win.removeMenu();
+          if (process.platform === "darwin") {
+            win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+          }
+          win.once("closed", () => {
+            if (this.win === win) {
+              this.win = null;
+              this.visible = [];
+            }
+          });
+          await win.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(reminderHtml(reminders)));
+          if (this.win !== win) return;
+          win.showInactive();
+          const choice = await win.webContents.executeJavaScript("window.reminderAction");
+          if (this.win !== win) return;
+          this.close();
+          if (Number.isInteger(choice) && reminders[choice]) await this.openTask(reminders[choice].task.id);
+        } catch (error) {
+          if (win && this.win !== win) return;
+          this.close();
+          for (const { task } of fresh) this.fallback(task);
+          this.onError(error);
+        }
+      }
+      close() {
+        const win = this.win;
+        this.win = null;
+        this.visible = [];
+        if (win && !win.isDestroyed()) win.destroy();
+      }
+    };
+    module2.exports = { DesktopTaskReminders: DesktopTaskReminders2 };
+  }
+});
+
 // src/mac-agenda-panel.js
 var require_mac_agenda_panel = __commonJS({
   "src/mac-agenda-panel.js"(exports2, module2) {
@@ -32603,6 +32773,7 @@ var {
 } = require_focus_timer_controller();
 var { askFocusCredit } = require_focus_credit_dialog();
 var { DesktopFocusDisplay } = require_desktop_focus_display();
+var { DesktopTaskReminders } = require_desktop_task_reminders();
 var { MacFocusMenu } = require_mac_focus_menu();
 var VIEW_TYPE_DAILY_FLOW = "daily-flow-view";
 var IMAGE_ATTACHMENT_EXTENSIONS = /* @__PURE__ */ new Set(["avif", "bmp", "gif", "heic", "heif", "jpeg", "jpg", "png", "webp"]);
@@ -32647,9 +32818,9 @@ var DailyFlowPlugin = class extends Plugin {
             if (leaf.view instanceof DailyFlowView && leaf.view.section !== "focus") leaf.view.render();
           }
         },
-        openMain: (taskId) => this.openFromMacMenu(taskId),
+        openMain: (taskId) => this.openDesktopTask(taskId),
         openSettings: async () => {
-          await this.openFromMacMenu();
+          await this.openDesktopTask();
           this.app.setting.open();
           this.app.setting.openTabById(this.manifest.id);
         }
@@ -32666,7 +32837,17 @@ var DailyFlowPlugin = class extends Plugin {
           }
         });
       }
-      this.registerDomEvent(window, "unload", () => this.desktopFocus?.close());
+      this.desktopReminders = new DesktopTaskReminders({
+        app: this.app,
+        getElectron: options.getElectron,
+        openTask: (taskId) => this.openDesktopTask(taskId),
+        fallback: (task) => new Notice("\u5F85\u529E\u5373\u5C06\u5F00\u59CB \xB7 " + task.schedule.start + " " + task.title, 1e4),
+        onError: (error) => console.warn("DailyFlow desktop task reminder", error)
+      });
+      this.registerDomEvent(window, "unload", () => {
+        this.desktopFocus?.close();
+        this.desktopReminders?.close();
+      });
     }
     this.focusTimer.subscribe((_snapshot, completedFocus) => {
       if (completedFocus) this.desktopFocus?.pomodoroFinished?.(completedFocus);
@@ -32696,9 +32877,15 @@ var DailyFlowPlugin = class extends Plugin {
       this.syncCalendars();
     }
     this.addSettingTab(new DailyFlowSettingTab(this.app, this));
+    if (this.desktopReminders) {
+      const reminderInterval = timers.setInterval(() => this.desktopReminders.check(this.data.tasks), 5e3);
+      this.register(() => timers.clearInterval(reminderInterval));
+      this.desktopReminders.check(this.data.tasks);
+    }
   }
   onunload() {
     this.calendars?.forEach((calendar) => calendar.close());
+    this.desktopReminders?.close();
     this.desktopFocus?.close();
     this.desktopFocus = null;
     if (this.focusTimer) {
@@ -32713,7 +32900,7 @@ var DailyFlowPlugin = class extends Plugin {
     this.app.workspace.revealLeaf(leaf);
     return leaf;
   }
-  async openFromMacMenu(taskId) {
+  async openDesktopTask(taskId) {
     const leaf = await this.activateView();
     const win = leaf.view.containerEl.ownerDocument.defaultView;
     const browserWindow = (win.electron || win.require("electron")).remote.getCurrentWindow();
@@ -32741,6 +32928,7 @@ var DailyFlowPlugin = class extends Plugin {
       throw error;
     }
     this.syncCalendars();
+    this.desktopReminders?.check(this.data.tasks);
     if (this.focusTimer) this.focusTimer.defaultFocusMinutes = this.data.settings.defaultFocusMinutes;
   }
   refreshFocusViews({ timerOnly = false } = {}) {

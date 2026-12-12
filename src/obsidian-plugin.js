@@ -11,6 +11,7 @@ const {
 } = require("./focus-timer-controller");
 const { askFocusCredit } = require("./focus-credit-dialog");
 const { DesktopFocusDisplay } = require("./desktop-focus-display");
+const { DesktopTaskReminders } = require("./desktop-task-reminders");
 
 const { MacFocusMenu } = require("./mac-focus-menu");
 
@@ -58,9 +59,9 @@ class DailyFlowPlugin extends Plugin {
               if (leaf.view instanceof DailyFlowView && leaf.view.section !== "focus") leaf.view.render();
             }
           },
-          openMain: taskId => this.openFromMacMenu(taskId),
+          openMain: taskId => this.openDesktopTask(taskId),
           openSettings: async () => {
-            await this.openFromMacMenu();
+            await this.openDesktopTask();
             this.app.setting.open();
             this.app.setting.openTabById(this.manifest.id);
           }
@@ -77,7 +78,16 @@ class DailyFlowPlugin extends Plugin {
           }
         });
       }
-      this.registerDomEvent(window, "unload", () => this.desktopFocus?.close());
+      this.desktopReminders = new DesktopTaskReminders({
+        app: this.app, getElectron: options.getElectron,
+        openTask: taskId => this.openDesktopTask(taskId),
+        fallback: task => new Notice("待办即将开始 · " + task.schedule.start + " " + task.title, 10000),
+        onError: error => console.warn("DailyFlow desktop task reminder", error)
+      });
+      this.registerDomEvent(window, "unload", () => {
+        this.desktopFocus?.close();
+        this.desktopReminders?.close();
+      });
     }
     this.focusTimer.subscribe((_snapshot, completedFocus) => {
       if (completedFocus) this.desktopFocus?.pomodoroFinished?.(completedFocus);
@@ -111,10 +121,16 @@ class DailyFlowPlugin extends Plugin {
       this.syncCalendars();
     }
     this.addSettingTab(new DailyFlowSettingTab(this.app, this));
+    if (this.desktopReminders) {
+      const reminderInterval = timers.setInterval(() => this.desktopReminders.check(this.data.tasks), 5000);
+      this.register(() => timers.clearInterval(reminderInterval));
+      this.desktopReminders.check(this.data.tasks);
+    }
   }
 
   onunload() {
     this.calendars?.forEach(calendar => calendar.close());
+    this.desktopReminders?.close();
     this.desktopFocus?.close();
     this.desktopFocus = null;
     if (this.focusTimer) {
@@ -131,7 +147,7 @@ class DailyFlowPlugin extends Plugin {
     return leaf;
   }
 
-  async openFromMacMenu(taskId) {
+  async openDesktopTask(taskId) {
     const leaf = await this.activateView();
     const win = leaf.view.containerEl.ownerDocument.defaultView;
     const browserWindow = (win.electron || win.require("electron")).remote.getCurrentWindow();
@@ -161,6 +177,7 @@ class DailyFlowPlugin extends Plugin {
       throw error;
     }
     this.syncCalendars();
+    this.desktopReminders?.check(this.data.tasks);
     if (this.focusTimer) this.focusTimer.defaultFocusMinutes = this.data.settings.defaultFocusMinutes;
   }
 
