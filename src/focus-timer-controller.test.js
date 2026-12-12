@@ -220,6 +220,7 @@ test("task switches split a single round at selection time, preserve pause and s
   await timer.tick();
   assert.equal(data.focusSessions.length, 1);
   const [record] = data.focusSessions;
+  assert.equal(record.mode, "pomodoro");
   assert.equal(record.actualMinutes, 25);
   assert.deepEqual(record.allocations.map(p => [p.taskId, p.seconds]), [[null, 480], ["a", 120], ["b", 60], ["a", 840]]);
 });

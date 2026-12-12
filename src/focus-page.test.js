@@ -6,6 +6,26 @@ const test = require("node:test");
 const source = readFileSync(path.resolve(__dirname, "obsidian-plugin.js"), "utf8");
 const styles = readFileSync(path.resolve(__dirname, "../styles.css"), "utf8");
 
+test("daily counts include complete countdowns once on their local end date", () => {
+  const core = require("./core");
+  const session = {
+    startedAt: new Date(2026, 11, 31, 23, 35).toISOString(),
+    endedAt: new Date(2027, 0, 1, 0, 20).toISOString(),
+    completed: true, plannedMinutes: 45, actualMinutes: 45
+  };
+  const data = core.normalizeData({ focusSessions: [
+    session,
+    { ...session, mode: "pomodoro", allocations: [{ seconds: 600 }, { seconds: 2100 }] },
+    { ...session, completed: false },
+    { ...session, mode: "stopwatch" },
+    { ...session, mode: "break" },
+    { ...session, endedAt: "invalid" }
+  ] });
+  const { byDate, total } = core.countPomodoros(data.focusSessions);
+  assert.equal(total, 2);
+  assert.deepEqual([...byDate], [["2027-01-01", 2]]);
+});
+
 test("focus page keeps accepted layout, task binding, and active-time accounting", () => {
   assert.match(source, /番茄专注/);
   assert.match(source, /daily-flow-focus-task-binding/);

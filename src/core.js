@@ -310,6 +310,7 @@ function normalizeFocusSession(session) {
     id: typeof session.id === "string" && session.id ? session.id : createId("focus"),
     taskId: typeof session.taskId === "string" ? session.taskId : null,
     ...focusAllocationFields(session),
+    ...(session.mode ? { mode: session.mode } : {}),
     startedAt: session.startedAt,
     endedAt: session.endedAt,
     plannedMinutes: Number.isFinite(session.plannedMinutes) ? Math.max(1, Math.round(session.plannedMinutes)) : 25,
@@ -542,6 +543,7 @@ function createFocusSession(data, input) {
     id: createId("focus"),
     taskId: typeof input.taskId === "string" ? input.taskId : null,
     ...focusAllocationFields(input),
+    ...(input.mode ? { mode: input.mode } : {}),
     startedAt: input.startedAt,
     endedAt: input.endedAt,
     plannedMinutes: Math.max(1, Math.round(input.plannedMinutes)),
@@ -549,6 +551,21 @@ function createFocusSession(data, input) {
     completed: Boolean(input.completed)
   });
   return next;
+}
+
+function countPomodoros(sessions) {
+  const byDate = new Map();
+  let total = 0;
+  for (const session of sessions) {
+    // Older records only set completed when the countdown reached zero.
+    if (!session.completed || (session.mode && session.mode !== "pomodoro")) continue;
+    const end = new Date(session.endedAt);
+    if (!Number.isFinite(end.getTime())) continue;
+    const date = formatLocalDate(end);
+    byDate.set(date, (byDate.get(date) || 0) + 1);
+    total++;
+  }
+  return { byDate, total };
 }
 
 function updateSettings(data, changes) {
@@ -578,5 +595,6 @@ module.exports = {
   getNextDaysTasks,
   groupInboxTasks,
   createFocusSession,
+  countPomodoros,
   updateSettings
 };

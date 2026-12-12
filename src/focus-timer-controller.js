@@ -217,6 +217,7 @@ class FocusTimerController {
     this.assertExpected(current, expected);
     const endedAt = normalizeNow(now);
     const session = {
+      mode: current.mode,
       taskId: current.taskId,
       startedAt: current.startedAt,
       endedAt: endedAt.toISOString(),
