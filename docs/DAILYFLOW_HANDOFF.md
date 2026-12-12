@@ -12,10 +12,14 @@ This section overrides any older preview wording later in this file.
 ## Current Baseline
 
 - Project: DailyFlow Obsidian plugin.
-- Current release and default baseline for parallel feature work: tag `0.9.3`.
+- Current release and default baseline for parallel feature work: tag `0.9.4`.
 - Do not push to GitHub or create a GitHub Release until Frank explicitly says the feature batch is finished.
 - Local Obsidian plugin directory:
   `/Users/frank/Library/CloudStorage/OneDrive-个人/5 others/ob/.obsidian/plugins/daily-flow/`
+
+## 0.9.4 Changes
+
+See [the 0.9.4 release notes](../release-notes/0.9.4.md) for Outlook primary calendar sync and independent provider switches. Automated tests cover the localhost authorization callback and simulated calendar writes. Live Microsoft authorization, Windows sync, and iPhone lock-screen notifications still need verification.
 
 ## 0.9.3 Changes
 
