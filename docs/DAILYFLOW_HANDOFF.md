@@ -12,10 +12,14 @@ This section overrides any older preview wording later in this file.
 ## Current Baseline
 
 - Project: DailyFlow Obsidian plugin.
-- Current release and default baseline for parallel feature work: tag `0.9.2`.
+- Current release and default baseline for parallel feature work: tag `0.9.3`.
 - Do not push to GitHub or create a GitHub Release until Frank explicitly says the feature batch is finished.
 - Local Obsidian plugin directory:
   `/Users/frank/Library/CloudStorage/OneDrive-个人/5 others/ob/.obsidian/plugins/daily-flow/`
+
+## 0.9.3 Changes
+
+See [the 0.9.3 release notes](../release-notes/0.9.3.md) for task times and Google primary calendar sync. The authorization callback and event writes were verified with simulated responses. Live Google authorization on Windows and iPhone lock-screen notifications remain to be verified.
 
 ## 0.9.2 Changes
 
