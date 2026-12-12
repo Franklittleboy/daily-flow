@@ -3028,9 +3028,23 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
 .daily-flow-mobile .is-history-open .daily-flow-focus-timer { display: block; flex: none; min-height: 0; }
 .daily-flow-mobile .is-history-open .daily-flow-focus-timer > :not(header) { display: none; }
 .daily-flow-mobile .is-history-open .daily-flow-focus-overview { display: block; }
-.daily-flow-mobile .is-history-open .daily-flow-focus-overview:has(.daily-flow-pomodoro-grid) {
+.daily-flow-mobile .is-history-open .daily-flow-focus-overview:has(.daily-flow-pomodoro-grid, .daily-flow-trend) {
   padding: 18px var(--mobile-edge) 68px;
 }
+.daily-flow-mobile .daily-flow-focus-history-header .daily-flow-history-toggle,
+.daily-flow-mobile .daily-flow-trend button {
+  min-height: 44px;
+  min-width: 44px;
+}
+.daily-flow-mobile .daily-flow-trend-chart { --plot-height: 140px; }
+.daily-flow-mobile .daily-flow-trend-expanded {
+  padding: 18px var(--mobile-edge) 68px;
+}
+.daily-flow-mobile .daily-flow-trend-expanded .daily-flow-trend-chart {
+  --plot-height: max(140px, calc(100cqh - 202px));
+}
+.daily-flow-mobile .daily-flow-trend-expanded strong { font-size: 15px; }
+.daily-flow-mobile .is-history-open .daily-flow-stats { margin-bottom: 22px; }
 .daily-flow-mobile .daily-flow-pomodoro-bar button { width: 40px; height: 40px; }
 .daily-flow-mobile .daily-flow-pomodoro-grid { gap: 3px; }
 
