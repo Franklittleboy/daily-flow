@@ -2821,6 +2821,20 @@
   font-size: var(--font-ui-small);
   color: var(--text-muted);
 }
-.daily-flow-date-times input {
+.daily-flow-root .daily-flow-date-times input[type="time"] {
   width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 7px;
+  border: 1px solid var(--daily-flow-line);
+  border-radius: 6px;
+  background: var(--background-primary);
+  color: var(--text-normal);
+  font: inherit;
+  font-size: 13px;
+  box-shadow: none;
+}
+
+.daily-flow-date-times input[type="time"]::-webkit-datetime-edit {
+  font: inherit;
 }

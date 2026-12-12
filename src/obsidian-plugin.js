@@ -768,7 +768,8 @@ class DailyFlowView extends ItemView {
     } else if (core.isToday(task.dueDate)) {
       date.addClass("is-today");
     }
-    date.addEventListener("click", () => this.openTaskDetail(task));
+    date.setAttribute("aria-label", date.textContent ? `编辑日期和时间 · ${date.textContent}` : "设置日期和时间");
+    date.addEventListener("click", () => this.openTaskDatePicker(date, task.id));
 
     const timer = createButton("◎", "专注此任务", false);
     timer.addEventListener("click", () => this.startFocusForTask(task.id));
@@ -953,7 +954,7 @@ class DailyFlowView extends ItemView {
       ["calendar-plus", "设为七天后", () => this.setTaskDueDate(task, core.formatLocalDate(core.addDays(new Date(), 7)))],
       ["calendar-days", "自定义日期", event => {
         const anchor = event.currentTarget.getBoundingClientRect();
-        this.renderDetailDatePicker(anchor, task.dueDate, (value, schedule) => this.setTaskDueDate(task, value, schedule), task.schedule);
+        this.openTaskDatePicker(anchor, task.id);
       }],
       ["calendar-x", "清除日期", () => this.setTaskDueDate(task, null)]
     ];
@@ -1069,8 +1070,26 @@ class DailyFlowView extends ItemView {
     if (typeof anchor !== "function") place();
   }
 
-  async setTaskDueDate(task, dueDate, schedule = task.schedule) {
+  openTaskDatePicker(anchor, taskId) {
+    const task = this.plugin.data.tasks.find(item => item.id === taskId);
+    if (!task) return;
+    this.renderDetailDatePicker(anchor, task.dueDate,
+      (value, schedule, keepOpen) => this.setTaskDueDate(task, value, schedule, keepOpen), task.schedule);
+  }
+
+  async setTaskDueDate(task, dueDate, schedule = task.schedule, keepOpen = false) {
+    const current = this.plugin.data.tasks.find(item => item.id === task.id);
+    if (!current) return;
+    if (schedule && current.schedule) schedule = { ...schedule, key: current.schedule.key };
     await this.plugin.setDailyData(core.updateTask(this.plugin.data, task.id, { dueDate, schedule }));
+    if (keepOpen) {
+      if (this.activeTaskDetailId === task.id) {
+        const label = this.containerEl.querySelector(".daily-flow-detail-date-text");
+        const updated = this.plugin.data.tasks.find(item => item.id === task.id);
+        if (label && updated) label.textContent = this.taskDetailDateLabel(updated) + scheduleLabel(updated.schedule);
+      }
+      return;
+    }
     this.contextMenuTaskId = null;
     this.contextMenuPosition = null;
     this.render();
@@ -1857,8 +1876,7 @@ class DailyFlowView extends ItemView {
     if (task.dueDate && task.dueDate < core.formatLocalDate(new Date()) && !task.completed) {
       date.addClass("is-overdue");
     }
-    date.addEventListener("click", () => this.renderDetailDatePicker(date, task.dueDate,
-      (value, schedule) => this.setTaskDueDate(task, value, schedule), task.schedule));
+    date.addEventListener("click", () => this.openTaskDatePicker(date, task.id));
     header.appendChild(date);
     header.appendChild(createEl("span", "daily-flow-detail-flag", "⚐"));
     card.appendChild(header);
@@ -2235,9 +2253,22 @@ class DailyFlowView extends ItemView {
   renderDetailDatePicker(anchor, dueDate, onSelect, schedule) {
     let start = schedule?.start || "";
     let end = schedule?.end || "";
+    let saving = Promise.resolve();
     const picker = createEl("div", "daily-flow-detail-date-picker");
-    picker.setAttribute("aria-label", "选择日期");
+    picker.setAttribute("aria-label", "选择日期和时间");
     let month = core.parseLocalDate(dueDate) || new Date();
+    const select = (date, keepOpen = false) => {
+      if (date && end && (!start || end <= start)) {
+        new Notice("请先设定开始时间，结束时间须晚于开始时间。");
+        return;
+      }
+      const timing = date && start ? { ...schedule, start, end,
+        zone: schedule?.zone || Intl.DateTimeFormat().resolvedOptions().timeZone } : null;
+      if (!keepOpen) this.closeFloatingPopup?.();
+      saving = saving.then(() => onSelect(date, timing, keepOpen)).catch(() => {
+        new Notice("日期和时间未保存，请重试。");
+      });
+    };
     const draw = () => {
       picker.replaceChildren();
       const header = createEl("div", "daily-flow-date-picker-header");
@@ -2259,20 +2290,6 @@ class DailyFlowView extends ItemView {
       for (const label of this.weekdayLabels()) {
         grid.appendChild(createEl("span", "daily-flow-date-picker-weekday", label.slice(-1)));
       }
-      const select = async date => {
-        if (date && end && (!start || end <= start)) {
-          new Notice("请先设定开始时间，结束时间须晚于开始时间。");
-          return;
-        }
-        const timing = date && start ? { ...schedule, start, end,
-          zone: schedule?.zone || Intl.DateTimeFormat().resolvedOptions().timeZone } : null;
-        this.closeFloatingPopup?.();
-        try {
-          await onSelect(date, timing);
-        } catch {
-          new Notice("日期未保存，请重试。");
-        }
-      };
       const shortcuts = createEl("div", "daily-flow-date-shortcuts");
       const today = new Date();
       const nextMonth = new Date(today.getFullYear(), today.getMonth() + 2, 0);
@@ -2313,13 +2330,14 @@ class DailyFlowView extends ItemView {
         const input = createEl("input");
         input.type = "time";
         input.value = value;
-        input.addEventListener("input", () => change(input.value));
+        input.addEventListener("change", () => {
+          if (input.validity.badInput) return;
+          change(input.value);
+          if (dueDate || start) select(dueDate || core.formatLocalDate(new Date()), Boolean(dueDate));
+        });
         field.appendChild(input);
         times.appendChild(field);
       }
-      const apply = createEl("button", "daily-flow-date-picker-clear", dueDate ? "保存时间" : "应用到今天");
-      apply.addEventListener("click", () => select(dueDate || core.formatLocalDate(new Date())));
-      actions.appendChild(apply);
       picker.append(shortcuts, header, grid, times, actions);
     };
     draw();
