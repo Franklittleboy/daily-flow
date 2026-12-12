@@ -12,10 +12,14 @@ This section overrides any older preview wording later in this file.
 ## Current Baseline
 
 - Project: DailyFlow Obsidian plugin.
-- Current release and default baseline for parallel feature work: tag `0.9.5`.
+- Current release and default baseline for parallel feature work: tag `0.9.6`.
 - Do not push to GitHub or create a GitHub Release until Frank explicitly says the feature batch is finished.
 - Local Obsidian plugin directory:
   `/Users/frank/Library/CloudStorage/OneDrive-个人/5 others/ob/.obsidian/plugins/daily-flow/`
+
+## 0.9.6 Changes
+
+See [the 0.9.6 release notes](../release-notes/0.9.6.md) for task time autosave and the list date entry point. Verified in macOS Obsidian that the picker keeps focus during time edits, updates the task detail, preserves the calendar event key, and opens from both today's and overdue date labels. Native time controls on Windows and iPhone still need device verification.
 
 ## 0.9.5 Changes
 
