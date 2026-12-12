@@ -12,10 +12,14 @@ This section overrides any older preview wording later in this file.
 ## Current Baseline
 
 - Project: DailyFlow Obsidian plugin.
-- Current release and default baseline for parallel feature work: tag `0.10.0`.
+- Current release and default baseline for parallel feature work: tag `0.10.1`.
 - Do not push to GitHub or create a GitHub Release until Frank explicitly says the feature batch is finished.
 - Local Obsidian plugin directory:
   `/Users/frank/Library/CloudStorage/OneDrive-个人/5 others/ob/.obsidian/plugins/daily-flow/`
+
+## 0.10.1 Changes
+
+See the [0.10.1 release notes](../release-notes/0.10.1.md) for the daily and weekly focus chart, history navigation, zoom, and expanded view. macOS Obsidian verified dragging, zoom buttons, and expanding and collapsing with the selected range preserved. Touch gestures were tested in Chromium. iPhone and Windows device testing remains pending.
 
 ## 0.10.0 Changes
 
