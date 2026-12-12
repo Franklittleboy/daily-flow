@@ -30719,6 +30719,299 @@ var require_core = __commonJS({
   }
 });
 
+// src/google-calendar-auth.js
+var require_google_calendar_auth = __commonJS({
+  "src/google-calendar-auth.js"(exports2, module2) {
+    var SCOPE = "https://www.googleapis.com/auth/calendar.events.owned";
+    var TOKEN_URL = "https://oauth2.googleapis.com/token";
+    function parseClient(value) {
+      const client = value?.installed;
+      if (!client || !/^[\w.-]+\.apps\.googleusercontent\.com$/.test(client.client_id) || typeof client.client_secret !== "string" || !client.client_secret) {
+        throw new Error("\u8BF7\u9009\u62E9 Google Cloud \u4E0B\u8F7D\u7684\u300C\u684C\u9762\u5E94\u7528\u300D\u5BA2\u6237\u7AEF JSON\u3002");
+      }
+      return { client_id: client.client_id, client_secret: client.client_secret };
+    }
+    async function exchange(request, fields) {
+      const response = await request({
+        url: TOKEN_URL,
+        method: "POST",
+        throw: false,
+        contentType: "application/x-www-form-urlencoded",
+        body: new URLSearchParams(fields).toString()
+      });
+      if (response.status !== 200) {
+        if (response.json?.error === "invalid_grant") throw new Error("\u6388\u6743\u5DF2\u5931\u6548\uFF0C\u8BF7\u91CD\u65B0\u8FDE\u63A5 Google \u65E5\u5386\u3002");
+        throw new Error("Google \u6388\u6743\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u3001\u5BA2\u6237\u7AEF\u767B\u8BB0\u548C\u6D4B\u8BD5\u7528\u6237\u8BBE\u7F6E\u3002");
+      }
+      return response.json;
+    }
+    function authorize({ client, request, openBrowser, signal }) {
+      const http = window.require("node:http");
+      const crypto2 = window.require("node:crypto");
+      const state = crypto2.randomBytes(32).toString("hex");
+      const verifier = crypto2.randomBytes(48).toString("base64url");
+      const challenge = crypto2.createHash("sha256").update(verifier).digest("base64url");
+      return new Promise((resolve, reject) => {
+        let redirect;
+        let accepted = false;
+        const server = http.createServer(async (req, res) => {
+          const url = new URL(req.url, "http://127.0.0.1");
+          if (req.method !== "GET" || url.pathname !== "/callback" || accepted || url.searchParams.get("state") !== state) {
+            res.writeHead(400).end();
+            return;
+          }
+          accepted = true;
+          res.setHeader("Content-Type", "text/plain; charset=utf-8");
+          res.setHeader("Cache-Control", "no-store");
+          res.setHeader("Referrer-Policy", "no-referrer");
+          res.end("\u8BF7\u8FD4\u56DE Obsidian \u67E5\u770B Google \u65E5\u5386\u8FDE\u63A5\u7ED3\u679C\u3002");
+          try {
+            const code = url.searchParams.get("code");
+            if (!code) throw new Error("Google \u65E5\u5386\u6388\u6743\u5DF2\u53D6\u6D88\u3002");
+            const tokens = await exchange(request, {
+              ...client,
+              grant_type: "authorization_code",
+              code,
+              redirect_uri: redirect,
+              code_verifier: verifier
+            });
+            if (!tokens.refresh_token || !tokens.access_token || !tokens.scope?.split(" ").includes(SCOPE)) {
+              throw new Error("\u672A\u83B7\u5F97\u65E5\u7A0B\u8BFB\u5199\u6388\u6743\uFF0C\u8BF7\u91CD\u65B0\u8FDE\u63A5\u3002");
+            }
+            finish(null, tokens);
+          } catch (error) {
+            finish(error);
+          }
+        });
+        const cancel = () => finish(new Error("Google \u6388\u6743\u5DF2\u53D6\u6D88\u3002"));
+        const timer = setTimeout(() => finish(new Error("Google \u767B\u5F55\u8D85\u65F6\uFF0C\u8BF7\u91CD\u8BD5\u3002")), 18e4);
+        function finish(error, value) {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", cancel);
+          server.close();
+          if (error) reject(error);
+          else resolve(value);
+        }
+        server.once("error", () => finish(new Error("\u65E0\u6CD5\u6253\u5F00\u672C\u673A Google \u6388\u6743\u56DE\u8C03\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u6743\u9650\u3002")));
+        signal.addEventListener("abort", cancel, { once: true });
+        server.listen(0, "127.0.0.1", async () => {
+          redirect = "http://127.0.0.1:" + server.address().port + "/callback";
+          const params = new URLSearchParams({
+            client_id: client.client_id,
+            redirect_uri: redirect,
+            response_type: "code",
+            scope: SCOPE,
+            access_type: "offline",
+            prompt: "select_account consent",
+            code_challenge_method: "S256",
+            code_challenge: challenge,
+            state
+          });
+          try {
+            await openBrowser("https://accounts.google.com/o/oauth2/v2/auth?" + params);
+          } catch {
+            finish(new Error("\u65E0\u6CD5\u6253\u5F00\u7CFB\u7EDF\u6D4F\u89C8\u5668\uFF0C\u8BF7\u91CD\u8BD5\u3002"));
+          }
+        });
+      });
+    }
+    module2.exports = { parseClient, exchange, authorize };
+  }
+});
+
+// src/google-calendar.js
+var require_google_calendar = __commonJS({
+  "src/google-calendar.js"(exports2, module2) {
+    var { authorize, exchange, parseClient } = require_google_calendar_auth();
+    var EVENTS = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
+    function eventFor(task) {
+      const { start, end, zone } = task.schedule;
+      const begin = task.dueDate + "T" + start + ":00";
+      const finish = end ? task.dueDate + "T" + end + ":00" : new Date(Date.parse(begin + "Z") + 6e4).toISOString().slice(0, 19);
+      return {
+        summary: task.title,
+        start: { dateTime: begin, timeZone: zone },
+        end: { dateTime: finish, timeZone: zone },
+        endTimeUnspecified: !end,
+        reminders: { useDefault: false, overrides: [{ method: "popup", minutes: 5 }] },
+        extendedProperties: { private: { dailyFlowTask: task.id } }
+      };
+    }
+    var GoogleCalendar2 = class {
+      constructor(plugin, request) {
+        this.plugin = plugin;
+        this.request = request;
+        this.status = "";
+        this.ledger = this.read("events") || {};
+      }
+      read(key) {
+        return this.plugin.app.loadLocalStorage("daily-flow-google-" + key);
+      }
+      write(key, value) {
+        this.plugin.app.saveLocalStorage("daily-flow-google-" + key, value);
+      }
+      get storage() {
+        const electron = window.require("electron");
+        const safe = (window.electron?.remote || electron.remote)?.safeStorage || electron.safeStorage;
+        if (!safe?.isEncryptionAvailable()) throw new Error("\u5F53\u524D\u684C\u9762\u73AF\u5883\u65E0\u6CD5\u5B89\u5168\u5B58\u50A8 Google \u6388\u6743\uFF0C\u8BF7\u68C0\u67E5 Obsidian \u684C\u9762\u7248\u672C\u3002");
+        return safe;
+      }
+      secrets() {
+        const encrypted = this.read("auth");
+        return encrypted ? JSON.parse(this.storage.decryptString(Buffer.from(encrypted, "base64"))) : {};
+      }
+      saveSecrets(value) {
+        this.write("auth", Buffer.from(this.storage.encryptString(JSON.stringify(value))).toString("base64"));
+      }
+      importClient(json) {
+        const client = parseClient(json);
+        if (this.read("connected") || this.login) throw new Error("\u8BF7\u5148\u65AD\u5F00\u5F53\u524D\u6388\u6743\uFF0C\u518D\u5BFC\u5165\u5BA2\u6237\u7AEF\u3002");
+        this.saveSecrets({ client });
+        this.write("configured", true);
+      }
+      async connect() {
+        if (this.login || this.running) throw new Error("\u8BF7\u7B49\u5F85\u5F53\u524D\u64CD\u4F5C\u7ED3\u675F\u3002");
+        const { client } = this.secrets();
+        if (!client) throw new Error("\u8BF7\u5148\u5BFC\u5165 DailyFlow \u7684 Google \u684C\u9762\u5BA2\u6237\u7AEF JSON\u3002");
+        this.login = new AbortController();
+        try {
+          const tokens = await authorize({
+            client,
+            request: this.request,
+            signal: this.login.signal,
+            openBrowser: (url) => (window.electron?.shell || window.require("electron").shell).openExternal(url)
+          });
+          if (this.closed) return;
+          this.saveSecrets({ client, refresh_token: tokens.refresh_token });
+          this.cacheToken(tokens);
+          this.write("connected", true);
+          await this.sync();
+        } finally {
+          this.login = null;
+        }
+      }
+      cacheToken(tokens) {
+        this.token = tokens.access_token;
+        this.expires = Date.now() + (tokens.expires_in - 60) * 1e3;
+      }
+      async disconnect() {
+        if (this.login || this.running) throw new Error("\u8BF7\u7B49\u5F85\u5F53\u524D\u64CD\u4F5C\u7ED3\u675F\u3002");
+        const { client, refresh_token } = this.secrets();
+        if (refresh_token) {
+          const result = await this.request({
+            url: "https://oauth2.googleapis.com/revoke",
+            method: "POST",
+            contentType: "application/x-www-form-urlencoded",
+            body: new URLSearchParams({ token: refresh_token }).toString(),
+            throw: false
+          });
+          if (![200, 400].includes(result.status)) throw new Error("\u64A4\u9500\u6388\u6743\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u540E\u91CD\u8BD5\u3002");
+        }
+        this.saveSecrets({ client });
+        this.write("connected", false);
+        this.ledger = {};
+        this.write("events", this.ledger);
+        this.token = this.status = "";
+      }
+      close() {
+        this.closed = true;
+        this.login?.abort();
+      }
+      async call(method, path, body, headers = {}) {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          if (this.closed) throw new Error("\u63D2\u4EF6\u5DF2\u5173\u95ED");
+          if (!this.token || Date.now() >= this.expires) {
+            const { client, refresh_token } = this.secrets();
+            this.cacheToken(await exchange(this.request, { ...client, refresh_token, grant_type: "refresh_token" }));
+          }
+          const response = await this.request({
+            url: EVENTS + path,
+            method,
+            throw: false,
+            headers: { Authorization: "Bearer " + this.token, ...headers },
+            ...body ? { contentType: "application/json", body: JSON.stringify(body) } : {}
+          });
+          if (response.status !== 401 || attempt === 1) return response;
+          this.token = "";
+        }
+      }
+      check(response) {
+        if (response.status < 200 || response.status >= 300) {
+          throw new Error("Google \u65E5\u5386\u8FD4\u56DE " + response.status + "\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u3001\u6388\u6743\u53CA Calendar API\uFF0C\u7A0D\u540E\u91CD\u8BD5\u3002");
+        }
+      }
+      async send(id, taskId, event) {
+        const path = "/" + id;
+        const existing = await this.call("GET", path);
+        if (existing.status === 404 || existing.status === 410 || existing.status === 200 && existing.json.status === "cancelled") {
+          if (event) this.check(await this.call("POST", "", { id, ...event }));
+          return;
+        }
+        this.check(existing);
+        if (existing.json.extendedProperties?.private?.dailyFlowTask !== taskId) {
+          throw new Error("\u65E5\u5386\u4E8B\u4EF6\u7684\u4EFB\u52A1\u6807\u8BC6\u4E0D\u5339\u914D\uFF0C\u5DF2\u505C\u6B62\u66F4\u65B0\u8BE5\u4E8B\u4EF6\u3002");
+        }
+        const headers = { "If-Match": existing.json.etag };
+        this.check(await this.call(event ? "PATCH" : "DELETE", path, event, headers));
+      }
+      sync() {
+        if (this.closed || !this.read("connected")) return;
+        this.pending = true;
+        if (!this.running) this.running = this.drain().catch((error) => {
+          this.status = "\u5F85\u540C\u6B65 \xB7 " + (error.message || "\u8BF7\u68C0\u67E5\u7F51\u7EDC");
+        }).finally(() => {
+          this.running = null;
+        });
+        return this.running;
+      }
+      async drain() {
+        const crypto2 = window.require("node:crypto");
+        while (this.pending && !this.closed) {
+          this.pending = false;
+          const desired = /* @__PURE__ */ new Set();
+          const errors = [];
+          const hash = (value) => crypto2.createHash("sha256").update(value).digest("hex");
+          for (const task of this.plugin.data.tasks) {
+            if (this.closed) return;
+            if (!task.schedule || !task.dueDate || task.completed || task.kind === "note") continue;
+            const id = hash(task.id + "/" + task.schedule.key);
+            desired.add(id);
+            const event = eventFor(task);
+            const signature = hash(JSON.stringify(event));
+            if (this.ledger[id]?.signature === signature) continue;
+            this.ledger[id] = { taskId: task.id };
+            this.write("events", this.ledger);
+            try {
+              await this.send(id, task.id, event);
+              this.ledger[id].signature = signature;
+              this.write("events", this.ledger);
+            } catch (error) {
+              errors.push(error.message);
+            }
+          }
+          for (const [id, entry] of Object.entries(this.ledger)) {
+            if (this.closed) return;
+            if (desired.has(id)) continue;
+            try {
+              await this.send(id, entry.taskId, null);
+              delete this.ledger[id];
+              this.write("events", this.ledger);
+            } catch (error) {
+              errors.push(error.message);
+            }
+          }
+          if (errors.length) {
+            this.status = errors.length + " \u9879\u5F85\u540C\u6B65 \xB7 " + errors[0];
+            continue;
+          }
+          this.status = "\u5DF2\u540C\u6B65\u5230\u4E3B\u65E5\u5386";
+        }
+      }
+    };
+    module2.exports = { GoogleCalendar: GoogleCalendar2, eventFor };
+  }
+});
+
 // src/focus-timer-controller.js
 var require_focus_timer_controller = __commonJS({
   "src/focus-timer-controller.js"(exports2, module2) {
@@ -32201,12 +32494,13 @@ var require_mac_focus_menu = __commonJS({
 });
 
 // src/obsidian-plugin.js
-var { getIcon, ItemView, Menu, Notice, Platform, Plugin, PluginSettingTab, Setting } = require("obsidian");
+var { requestUrl, getIcon, ItemView, Menu, Notice, Platform, Plugin, PluginSettingTab, Setting } = require("obsidian");
 var { history, historyKeymap, defaultKeymap, indentWithTab } = require_dist8();
 var { markdown } = require_dist18();
 var { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } = require_dist2();
 var { Decoration, EditorView, ViewPlugin, WidgetType, keymap, placeholder } = require_dist4();
 var core = require_core();
+var { GoogleCalendar } = require_google_calendar();
 var {
   FocusTimerController,
   formatSeconds
@@ -32300,9 +32594,15 @@ var DailyFlowPlugin = class extends Plugin {
       name: "Open DailyFlow",
       callback: () => this.activateView()
     });
+    if (Platform.isDesktopApp && (Platform.isWin || Platform.isMacOS)) {
+      this.googleCalendar = new GoogleCalendar(this, requestUrl);
+      this.registerInterval(window.setInterval(() => this.googleCalendar.sync(), 6e4));
+      this.googleCalendar.sync();
+    }
     this.addSettingTab(new DailyFlowSettingTab(this.app, this));
   }
   onunload() {
+    this.googleCalendar?.close();
     this.desktopFocus?.close();
     this.desktopFocus = null;
     if (this.focusTimer) {
@@ -32341,6 +32641,7 @@ var DailyFlowPlugin = class extends Plugin {
       if (this.data === next) this.data = previous;
       throw error;
     }
+    this.googleCalendar?.sync();
     if (this.focusTimer) this.focusTimer.defaultFocusMinutes = this.data.settings.defaultFocusMinutes;
   }
   refreshFocusViews({ timerOnly = false } = {}) {
@@ -35109,10 +35410,50 @@ var DailyFlowSettingTab = class extends PluginSettingTab {
     super(app, plugin);
     this.plugin = plugin;
   }
+  showGoogleCalendar(container) {
+    const calendar = this.plugin.googleCalendar;
+    const connected = calendar.read("connected");
+    const setting = new Setting(container).setName("Google \u4E3B\u65E5\u5386");
+    const status = () => setting.setDesc(calendar.status || (connected ? "\u5DF2\u8FDE\u63A5" : "\u8FDE\u63A5\u540E\uFF0C\u5E26\u65F6\u95F4\u7684\u5F85\u529E\u4F1A\u5728\u5F00\u59CB\u524D 5 \u5206\u949F\u63D0\u9192\u3002"));
+    status();
+    const run = async (action) => {
+      setting.setDesc("\u6B63\u5728\u5904\u7406\u2026");
+      try {
+        await action();
+      } catch (error) {
+        new Notice(error.message || "\u64CD\u4F5C\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5\u3002");
+      }
+      this.display();
+    };
+    if (!connected) {
+      const input = container.createEl("input", { attr: { type: "file", accept: ".json,application/json" } });
+      input.hidden = true;
+      input.onchange = () => run(async () => {
+        const file = input.files[0];
+        if (!file) return;
+        let json;
+        try {
+          json = JSON.parse(await file.text());
+        } catch {
+          throw new Error("\u8BF7\u9009\u62E9\u6709\u6548\u7684 Google \u684C\u9762\u5BA2\u6237\u7AEF JSON \u6587\u4EF6\u3002");
+        }
+        calendar.importClient(json);
+      });
+      setting.addButton((b) => b.setButtonText("\u5BFC\u5165\u5BA2\u6237\u7AEF").onClick(() => input.click()));
+      setting.addButton((b) => b.setButtonText("\u8FDE\u63A5 Google \u65E5\u5386").setCta().onClick(() => run(() => calendar.connect())));
+      if (!calendar.read("configured")) {
+        setting.setDesc("\u5C1A\u672A\u767B\u8BB0 DailyFlow\u3002\u8BF7\u9996\u6B21\u5BFC\u5165 Google Cloud \u4E0B\u8F7D\u7684\u684C\u9762\u5BA2\u6237\u7AEF\u6587\u4EF6\uFF0C\u4E4B\u540E\u70B9\u51FB\u8FDE\u63A5\u5373\u53EF\u8DF3\u8F6C Google\u3002");
+      }
+    } else {
+      setting.addButton((b) => b.setButtonText("\u7ACB\u5373\u540C\u6B65").onClick(() => run(() => calendar.sync())));
+      setting.addButton((b) => b.setButtonText("\u65AD\u5F00\u8FDE\u63A5").onClick(() => run(() => calendar.disconnect())));
+    }
+  }
   display() {
     const { containerEl } = this;
     containerEl.empty();
     containerEl.createEl("h2", { text: "DailyFlow" });
+    if (this.plugin.googleCalendar) this.showGoogleCalendar(containerEl);
     new Setting(containerEl).setName("Default focus minutes").addText((text) => {
       text.inputEl.type = "number";
       text.setValue(String(this.plugin.data.settings.defaultFocusMinutes));

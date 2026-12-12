@@ -1,9 +1,10 @@
-const { getIcon, ItemView, Menu, Notice, Platform, Plugin, PluginSettingTab, Setting } = require("obsidian");
+const { requestUrl, getIcon, ItemView, Menu, Notice, Platform, Plugin, PluginSettingTab, Setting } = require("obsidian");
 const { history, historyKeymap, defaultKeymap, indentWithTab } = require("@codemirror/commands");
 const { markdown } = require("@codemirror/lang-markdown");
 const { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } = require("@codemirror/state");
 const { Decoration, EditorView, ViewPlugin, WidgetType, keymap, placeholder } = require("@codemirror/view");
 const core = require("./core");
+const { GoogleCalendar } = require("./google-calendar");
 const {
   FocusTimerController,
   formatSeconds
@@ -104,10 +105,16 @@ class DailyFlowPlugin extends Plugin {
       callback: () => this.activateView()
     });
 
+    if (Platform.isDesktopApp && (Platform.isWin || Platform.isMacOS)) {
+      this.googleCalendar = new GoogleCalendar(this, requestUrl);
+      this.registerInterval(window.setInterval(() => this.googleCalendar.sync(), 60000));
+      this.googleCalendar.sync();
+    }
     this.addSettingTab(new DailyFlowSettingTab(this.app, this));
   }
 
   onunload() {
+    this.googleCalendar?.close();
     this.desktopFocus?.close();
     this.desktopFocus = null;
     if (this.focusTimer) {
@@ -149,6 +156,7 @@ class DailyFlowPlugin extends Plugin {
       if (this.data === next) this.data = previous;
       throw error;
     }
+    this.googleCalendar?.sync();
     if (this.focusTimer) this.focusTimer.defaultFocusMinutes = this.data.settings.defaultFocusMinutes;
   }
 
@@ -3166,10 +3174,47 @@ class DailyFlowSettingTab extends PluginSettingTab {
     this.plugin = plugin;
   }
 
+  showGoogleCalendar(container) {
+    const calendar = this.plugin.googleCalendar;
+    const connected = calendar.read("connected");
+    const setting = new Setting(container).setName("Google 主日历");
+    const status = () => setting.setDesc(calendar.status || (connected ? "已连接" :
+      "连接后，带时间的待办会在开始前 5 分钟提醒。"));
+    status();
+    const run = async action => {
+      setting.setDesc("正在处理…");
+      try { await action(); }
+      catch (error) { new Notice(error.message || "操作失败，请重试。"); }
+      this.display();
+    };
+    if (!connected) {
+      const input = container.createEl("input", { attr: { type: "file", accept: ".json,application/json" } });
+      input.hidden = true;
+      input.onchange = () => run(async () => {
+        const file = input.files[0];
+        if (!file) return;
+        let json;
+        try { json = JSON.parse(await file.text()); }
+        catch { throw new Error("请选择有效的 Google 桌面客户端 JSON 文件。"); }
+        calendar.importClient(json);
+      });
+      setting.addButton(b => b.setButtonText("导入客户端").onClick(() => input.click()));
+      setting.addButton(b => b.setButtonText("连接 Google 日历").setCta().onClick(() => run(() => calendar.connect())));
+      if (!calendar.read("configured")) {
+        setting.setDesc("尚未登记 DailyFlow。请首次导入 Google Cloud 下载的桌面客户端文件，之后点击连接即可跳转 Google。");
+      }
+    } else {
+      setting.addButton(b => b.setButtonText("立即同步").onClick(() => run(() => calendar.sync())));
+      setting.addButton(b => b.setButtonText("断开连接").onClick(() => run(() => calendar.disconnect())));
+    }
+  }
+
   display() {
     const { containerEl } = this;
     containerEl.empty();
     containerEl.createEl("h2", { text: "DailyFlow" });
+
+    if (this.plugin.googleCalendar) this.showGoogleCalendar(containerEl);
 
     new Setting(containerEl)
       .setName("Default focus minutes")

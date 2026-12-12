@@ -1,0 +1,103 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { GoogleCalendar, eventFor } = require("./google-calendar");
+const { authorize, parseClient } = require("./google-calendar-auth");
+global.window = { require };
+
+const task = { id: "t", title: "开会", dueDate: "2026-12-31", schedule: {
+  key: "k", start: "10:00", end: "10:30", zone: "Asia/Shanghai" } };
+const scope = "https://www.googleapis.com/auth/calendar.events.owned";
+
+test("primary calendar has a single five minute popup for a range and for a clock time", () => {
+  const range = eventFor(task);
+  assert.deepEqual(range.reminders, { useDefault: false, overrides: [{ method: "popup", minutes: 5 }] });
+  assert.deepEqual(range.start, { dateTime: "2026-12-31T10:00:00", timeZone: "Asia/Shanghai" });
+  assert.equal(range.end.dateTime, "2026-12-31T10:30:00");
+  const point = eventFor({ ...task, schedule: { ...task.schedule, start: "23:59", end: "" } });
+  assert.equal(point.endTimeUnspecified, true);
+  assert.equal(point.end.dateTime, "2027-01-01T00:00:00");
+});
+
+test("only a Google desktop client is accepted", () => {
+  const client = { client_id: "test.apps.googleusercontent.com", client_secret: "fixture" };
+  assert.deepEqual(parseClient({ installed: client }), client);
+  assert.throws(() => parseClient({ web: client }));
+});
+
+test("calendar reconciliation retries an ambiguous insert after restart and keeps unrelated events", async () => {
+  const storage = new Map([["daily-flow-google-connected", true]]);
+  const app = { loadLocalStorage: k => structuredClone(storage.get(k)), saveLocalStorage: (k,v) => storage.set(k, structuredClone(v)) };
+  const plugin = { app, data: { tasks: [structuredClone(task), { id: "old", dueDate: task.dueDate }] } };
+  const events = new Map([["unrelated", { summary: "其他日程" }]]);
+  let loseReply = true;
+  const request = async ({ method, url, body, headers }) => {
+    const base = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
+    assert.ok(url === base || url.startsWith(base + "/"));
+    const id = url.slice(base.length + 1);
+    const event = events.get(id);
+    if (method === "GET") return { status: event ? 200 : 404, json: event };
+    if (method === "POST") {
+      const data = JSON.parse(body);
+      assert.equal(events.has(data.id), false);
+      events.set(data.id, { ...data, etag: '"1"' });
+      if (loseReply) { loseReply = false; throw Error("offline"); }
+    } else {
+      assert.equal(headers["If-Match"], event.etag);
+      if (method === "PATCH") Object.assign(event, JSON.parse(body));
+      else if (method === "DELETE") events.delete(id);
+      else assert.fail(method);
+    }
+    return { status: 200 };
+  };
+  function start() {
+    const client = new GoogleCalendar(plugin, request);
+    client.token = "test"; client.expires = Infinity;
+    return client;
+  }
+  let client = start();
+  await client.sync();
+  assert.match(client.status, /待同步/);
+  client = start();
+  await client.sync();
+  assert.equal(events.size, 2);
+  const timed = plugin.data.tasks[0];
+  timed.schedule.start = "10:20"; timed.schedule.end = ""; timed.title = "改期";
+  await client.sync();
+  assert.equal([...events.values()][1].start.dateTime, "2026-12-31T10:20:00");
+  timed.completed = true;
+  await client.sync();
+  assert.deepEqual([...events.keys()], ["unrelated"]);
+  timed.completed = false; timed.schedule.key = "restored";
+  await client.sync();
+  assert.equal(events.size, 2);
+  plugin.data.tasks = [];
+  await client.sync();
+  assert.deepEqual([...events.keys()], ["unrelated"]);
+});
+
+test("desktop web login checks state, exchanges PKCE code and only requests owned events", async () => {
+  const crypto = require("node:crypto");
+  let auth;
+  const request = async ({ url, body }) => {
+    assert.equal(url, "https://oauth2.googleapis.com/token");
+    const fields = new URLSearchParams(body);
+    assert.equal(fields.get("code"), "test-code");
+    assert.equal(fields.get("redirect_uri"), auth.get("redirect_uri"));
+    assert.equal(crypto.createHash("sha256").update(fields.get("code_verifier")).digest("base64url"), auth.get("code_challenge"));
+    return { status: 200, json: { scope, access_token: "example", refresh_token: "example" } };
+  };
+  const result = await authorize({ client: { client_id: "demo", client_secret: "demo" },
+    signal: new AbortController().signal, request, openBrowser: async url => {
+      const consent = new URL(url);
+      assert.equal(consent.origin, "https://accounts.google.com");
+      auth = consent.searchParams;
+      assert.equal(auth.get("scope"), scope);
+      const cb = new URL(auth.get("redirect_uri"));
+      assert.equal(cb.hostname, "127.0.0.1");
+      cb.searchParams.set("code", "test-code");
+      assert.equal((await fetch(cb)).status, 400);
+      cb.searchParams.set("state", auth.get("state"));
+      assert.equal((await fetch(cb)).status, 200);
+    } });
+  assert.equal(result.access_token, "example");
+});
