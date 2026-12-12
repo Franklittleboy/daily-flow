@@ -30502,6 +30502,7 @@ var require_core = __commonJS({
         id: typeof session.id === "string" && session.id ? session.id : createId("focus"),
         taskId: typeof session.taskId === "string" ? session.taskId : null,
         ...focusAllocationFields(session),
+        ...session.mode ? { mode: session.mode } : {},
         startedAt: session.startedAt,
         endedAt: session.endedAt,
         plannedMinutes: Number.isFinite(session.plannedMinutes) ? Math.max(1, Math.round(session.plannedMinutes)) : 25,
@@ -30700,6 +30701,7 @@ var require_core = __commonJS({
         id: createId("focus"),
         taskId: typeof input.taskId === "string" ? input.taskId : null,
         ...focusAllocationFields(input),
+        ...input.mode ? { mode: input.mode } : {},
         startedAt: input.startedAt,
         endedAt: input.endedAt,
         plannedMinutes: Math.max(1, Math.round(input.plannedMinutes)),
@@ -30707,6 +30709,19 @@ var require_core = __commonJS({
         completed: Boolean(input.completed)
       });
       return next;
+    }
+    function countPomodoros(sessions) {
+      const byDate = /* @__PURE__ */ new Map();
+      let total = 0;
+      for (const session of sessions) {
+        if (!session.completed || session.mode && session.mode !== "pomodoro") continue;
+        const end = new Date(session.endedAt);
+        if (!Number.isFinite(end.getTime())) continue;
+        const date = formatLocalDate(end);
+        byDate.set(date, (byDate.get(date) || 0) + 1);
+        total++;
+      }
+      return { byDate, total };
     }
     function updateSettings(data, changes) {
       const next = cloneData(data);
@@ -30734,8 +30749,16 @@ var require_core = __commonJS({
       getNextDaysTasks,
       groupInboxTasks,
       createFocusSession,
+      countPomodoros,
       updateSettings
     };
+  }
+});
+
+// src/focus-tomato.js
+var require_focus_tomato = __commonJS({
+  "src/focus-tomato.js"(exports2, module2) {
+    module2.exports = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAADnklEQVR42sWXS4hcRRSGv1P30Q9njOKoC81CEQK6mcBsXAQjARFBByWI4AMMUSQyYSYyYxtjXIhmEjEtSkjUEBBUVEhQRJxNXEQ0BhJ14yZmIRpFgopj+n371nHRt3tu3+6Z7mkzk4JDVf11quqvc2/9VQWXOcn/6Tz2zWd5YJwsY6dH7/17kDHMwJN//cndCJOB2pso6bEVj8D4qePX4up2VEdARjwjmwPVuMtXoOcQ8xfC8U/Xb5rrZ1y3XwI3H3wsc+Xj+3ddrFxEq2WwNhFLswEvvcHNDFMv/fsnMHdJIqAfv/ymxWyR8ny2bC0n/Sw/eilAO3wzqtxXLnAdFrJXhYoeNZgJeTB3YdkE9P0X77fIh1It+nH8rJvirOO3dW5SSWG5s1rCjZPz0ljjb3MffuFg3wTskdxriOzAhh1tP7seZQxDGnKNDXGAeTH8YxxChFvCGp5q8vOgKkedLXs29yRgD8/MYtxnu00eX2035iHgLBFrVfnI2Tr70KIE9PDObYo9sMLas9dsnc11EKi9M32Dk15znkpxZaf3fMIguMN/4pUTbULk4r1LpRRxkhg/6YH16x+VgwAHOdIWAX1756h1/e+pB6tzABiD2Nom8+TeLw1AqM5dBPXGH6aASg9L+tEDT/QNFVXvkZYSqvJAe6iWq1/SA++Kjbdq9UO7y0C6fbsJgrbyhS24UG/6NdB232RbfMxmcije5uqh3evqSLr7npe2PIn345vE4mVLZp0bqDNiuuj66iT3atdTv1KndpluQ1pzoXpeMYhGf0QrjypNjHhdaHRIaHS8rZtmJ+YIMb8LQO3AS3+AXL/KAQj9p3e5DSVUnUMj1qq0yk3WrTY6fdrqSYxF/ADlu5gUm2OIE8XHRBYJRwuLS6xJYGYRTBbxEyzmvYUrmbrfSiaLlgqrE3wvhQkqX7Qi4E/kLoTF0lPgoNpgqCqomljd9G1x/+bq47itVd/yJ57/qUMrq2/s+xzsPSu8/jOp7bmxru8CUXZodriPw2hA89OIytSSp0Xt9T1r7dCaX6RQ6HKI6DIOKm3rIuk0VKrr/cnpH5Z8GfmTz/1qCoVbwcypOCgmMomVlzJZ8FWDNnbXqXqltjE5ec93QSn/6rTJZPdRLg+gs4L4PlIt7/enZp4Z+GEyn8+vzRDeHsKjIBuBoR4foCToSQsf1HFODE9Nnbukr+NiPj9qCW8UnCyE0d3dcRyoWoLfrpiaOb2c8f4DeiHMNlMvDa8AAAAASUVORK5CYII=";
   }
 });
 
@@ -31440,18 +31463,11 @@ var require_focus_credit_dialog = __commonJS({
   }
 });
 
-// src/focus-tomato.js
-var require_focus_tomato = __commonJS({
-  "src/focus-tomato.js"(exports2, module2) {
-    module2.exports = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAADnklEQVR42sWXS4hcRRSGv1P30Q9njOKoC81CEQK6mcBsXAQjARFBByWI4AMMUSQyYSYyYxtjXIhmEjEtSkjUEBBUVEhQRJxNXEQ0BhJ14yZmIRpFgopj+n371nHRt3tu3+6Z7mkzk4JDVf11quqvc2/9VQWXOcn/6Tz2zWd5YJwsY6dH7/17kDHMwJN//cndCJOB2pso6bEVj8D4qePX4up2VEdARjwjmwPVuMtXoOcQ8xfC8U/Xb5rrZ1y3XwI3H3wsc+Xj+3ddrFxEq2WwNhFLswEvvcHNDFMv/fsnMHdJIqAfv/ymxWyR8ny2bC0n/Sw/eilAO3wzqtxXLnAdFrJXhYoeNZgJeTB3YdkE9P0X77fIh1It+nH8rJvirOO3dW5SSWG5s1rCjZPz0ljjb3MffuFg3wTskdxriOzAhh1tP7seZQxDGnKNDXGAeTH8YxxChFvCGp5q8vOgKkedLXs29yRgD8/MYtxnu00eX2035iHgLBFrVfnI2Tr70KIE9PDObYo9sMLas9dsnc11EKi9M32Dk15znkpxZaf3fMIguMN/4pUTbULk4r1LpRRxkhg/6YH16x+VgwAHOdIWAX1756h1/e+pB6tzABiD2Nom8+TeLw1AqM5dBPXGH6aASg9L+tEDT/QNFVXvkZYSqvJAe6iWq1/SA++Kjbdq9UO7y0C6fbsJgrbyhS24UG/6NdB232RbfMxmcije5uqh3evqSLr7npe2PIn345vE4mVLZp0bqDNiuuj66iT3atdTv1KndpluQ1pzoXpeMYhGf0QrjypNjHhdaHRIaHS8rZtmJ+YIMb8LQO3AS3+AXL/KAQj9p3e5DSVUnUMj1qq0yk3WrTY6fdrqSYxF/ADlu5gUm2OIE8XHRBYJRwuLS6xJYGYRTBbxEyzmvYUrmbrfSiaLlgqrE3wvhQkqX7Qi4E/kLoTF0lPgoNpgqCqomljd9G1x/+bq47itVd/yJ57/qUMrq2/s+xzsPSu8/jOp7bmxru8CUXZodriPw2hA89OIytSSp0Xt9T1r7dCaX6RQ6HKI6DIOKm3rIuk0VKrr/cnpH5Z8GfmTz/1qCoVbwcypOCgmMomVlzJZ8FWDNnbXqXqltjE5ec93QSn/6rTJZPdRLg+gs4L4PlIt7/enZp4Z+GEyn8+vzRDeHsKjIBuBoR4foCToSQsf1HFODE9Nnbukr+NiPj9qCW8UnCyE0d3dcRyoWoLfrpiaOb2c8f4DeiHMNlMvDa8AAAAASUVORK5CYII=";
-  }
-});
-
 // src/windows-focus-panel.js
 var require_windows_focus_panel = __commonJS({
   "src/windows-focus-panel.js"(exports2, module2) {
     var { askFocusCredit: askFocusCredit2 } = require_focus_credit_dialog();
-    var tomatoIcon = require_focus_tomato();
+    var tomatoIcon2 = require_focus_tomato();
     function mountWindowsPanel() {
       const el = (id) => document.getElementById(id);
       let state, data, pending, receive;
@@ -31610,7 +31626,7 @@ nav [aria-pressed=true]{background:color-mix(in srgb,var(--blue) 11%,Canvas);col
 <div id="card"><button id="close" title="\u5173\u95ED\u5C0F\u7A97" aria-label="\u5173\u95ED\u5C0F\u7A97">${icon("x")}</button>
 <div id="ring"><div class="face"><button id="toggle" aria-label="\u6682\u505C"><span id="pauseIcon">${icon("pause")}</span><span id="playIcon" hidden>${icon("play")}</span></button>
 <button id="rest" title="\u5F00\u59CB\u4F11\u606F" aria-label="\u5F00\u59CB\u4F11\u606F" hidden>${icon("play")}</button><button id="skip" title="\u8DF3\u8FC7\u4F11\u606F" aria-label="\u8DF3\u8FC7\u4F11\u606F" hidden>${icon("square")}</button><button id="next" title="\u5F00\u59CB\u4E13\u6CE8" aria-label="\u5F00\u59CB\u4E13\u6CE8" hidden>${icon("play")}</button></div></div>
-<img id="tomato" src="${tomatoIcon}" alt="\u756A\u8304\u5B8C\u6210" hidden><div class="info"><button id="binding"><span id="taskName">\u4E13\u6CE8</span>${icon("chevron-right")}</button>
+<img id="tomato" src="${tomatoIcon2}" alt="\u756A\u8304\u5B8C\u6210" hidden><div class="info"><button id="binding"><span id="taskName">\u4E13\u6CE8</span>${icon("chevron-right")}</button>
 <span id="label" hidden>\u4F11\u606F\u4E2D</span><output id="time"></output><small id="wait" aria-label="\u7D2F\u8BA1\u7B49\u5F85\u65F6\u95F4" hidden></small></div>
 <button id="message" role="status" hidden></button></div>
 <section id="picker" aria-label="\u9009\u62E9\u4E13\u6CE8\u4EFB\u52A1" hidden><nav><button id="today">\u4ECA\u5929</button><button id="future">\u672A\u6765</button><button id="undated" hidden>\u65E0\u65E5\u671F</button><button id="back" aria-label="\u6536\u8D77">\u6536\u8D77</button></nav>
@@ -32579,7 +32595,7 @@ ${agendaHtml}
 // src/mac-focus-menu.js
 var require_mac_focus_menu = __commonJS({
   "src/mac-focus-menu.js"(exports2, module2) {
-    var tomatoIcon = require_focus_tomato();
+    var tomatoIcon2 = require_focus_tomato();
     var core2 = require_core();
     var { panelHtml } = require_mac_focus_panel();
     var MacFocusMenu2 = class {
@@ -32602,7 +32618,7 @@ var require_mac_focus_menu = __commonJS({
           if (started && !this.tray) {
             const electron = this.getElectron();
             this.remote = electron.remote;
-            const icon = this.remote.nativeImage.createFromDataURL(tomatoIcon).resize({ height: 18 });
+            const icon = this.remote.nativeImage.createFromDataURL(tomatoIcon2).resize({ height: 18 });
             this.tray = new this.remote.Tray(icon);
             this.tray.on("click", (_event, bounds) => this.togglePanel(bounds).catch((error) => this.onError(error)));
           }
@@ -32846,6 +32862,7 @@ var { markdown } = require_dist18();
 var { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } = require_dist2();
 var { Decoration, EditorView, ViewPlugin, WidgetType, keymap, placeholder } = require_dist4();
 var core = require_core();
+var tomatoIcon = require_focus_tomato();
 var { GoogleCalendar, OutlookCalendar } = require_google_calendar();
 var {
   FocusTimerController,
@@ -32931,7 +32948,7 @@ var DailyFlowPlugin = class extends Plugin {
     }
     this.focusTimer.subscribe((_snapshot, completedFocus) => {
       if (completedFocus) this.desktopFocus?.pomodoroFinished?.(completedFocus);
-      this.refreshFocusViews();
+      this.refreshFocusViews({ pomodoroCompleted: Boolean(completedFocus) });
     });
     const timers = this.desktopFocus && typeof window.require === "function" ? window.require("timers") : window;
     const interval = timers.setInterval(() => {
@@ -33018,12 +33035,14 @@ var DailyFlowPlugin = class extends Plugin {
     this.desktopReminders?.check(this.data.tasks);
     if (this.focusTimer) this.focusTimer.defaultFocusMinutes = this.data.settings.defaultFocusMinutes;
   }
-  refreshFocusViews({ timerOnly = false } = {}) {
+  refreshFocusViews({ timerOnly = false, pomodoroCompleted = false } = {}) {
     this.desktopFocus?.update(this.focusTimer.snapshot());
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)) {
-      if (!(leaf.view instanceof DailyFlowView) || leaf.view.section !== "focus") {
-        continue;
+      if (!(leaf.view instanceof DailyFlowView)) continue;
+      if (pomodoroCompleted && leaf.view.section === "calendar") {
+        leaf.view.updateCalendarPomodoros();
       }
+      if (leaf.view.section !== "focus") continue;
       if (timerOnly) {
         const time = leaf.view.containerEl.querySelector(".daily-flow-focus-time");
         if (time) leaf.view.updateFocusClock(time);
@@ -33897,8 +33916,16 @@ var DailyFlowView = class extends ItemView {
     } else {
       this.renderWeek(main);
     }
+    this.updateCalendarPomodoros();
     this.renderMonthDayList(main);
     this.renderTaskDetail(main, "popover");
+  }
+  updateCalendarPomodoros() {
+    const { byDate } = core.countPomodoros(this.plugin.data.focusSessions);
+    for (const line of this.containerEl.querySelectorAll("[data-pomodoro-date]")) {
+      line.querySelector(".daily-flow-pomodoro-count")?.remove();
+      appendPomodoroCount(line, byDate.get(line.dataset.pomodoroDate));
+    }
   }
   renderMonth(main) {
     const shell = createEl("div", "daily-flow-month-shell");
@@ -33930,6 +33957,7 @@ var DailyFlowView = class extends ItemView {
       }
       const dayTop = createEl("div", "daily-flow-day-top");
       const dateLine = createEl("div", "daily-flow-date-line");
+      dateLine.dataset.pomodoroDate = cell.date;
       const dayNumber = createEl("button", "daily-flow-day-number", String(Number(cell.date.slice(8, 10))));
       const selectDay = () => {
         if (Platform.isMobile) {
@@ -34104,6 +34132,7 @@ var DailyFlowView = class extends ItemView {
           column.addClass("is-today");
         }
         const title = createEl("button", "daily-flow-week-date");
+        title.dataset.pomodoroDate = date;
         title.appendChild(createEl("span", "daily-flow-week-day-number", String(Number(date.slice(8, 10)))));
         const lunar = core.formatLunarDay(date);
         if (lunar) {
@@ -35950,6 +35979,17 @@ function createEl(tag, className, text) {
     element.textContent = text;
   }
   return element;
+}
+function appendPomodoroCount(parent, count) {
+  if (!count) return;
+  const badge = createEl("span", "daily-flow-pomodoro-count", String(count));
+  badge.setAttribute("aria-label", `\u5B8C\u6210 ${count} \u4E2A\u756A\u8304`);
+  const icon = createEl("img");
+  icon.src = tomatoIcon;
+  icon.alt = "";
+  icon.draggable = false;
+  badge.prepend(icon);
+  parent.appendChild(badge);
 }
 function createButton(icon, label, active) {
   const button = createEl("button", "daily-flow-icon-button");
