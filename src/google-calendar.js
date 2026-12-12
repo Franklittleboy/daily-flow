@@ -54,7 +54,7 @@ class CalendarSync {
   }
   async connect() {
     if (this.login || this.running) throw new Error("请等待当前操作结束。");
-    const { client } = this.secrets();
+    const { client = this.defaultClient } = this.secrets();
     if (!client) throw new Error("请先配置 " + this.provider.name + " 桌面客户端。");
     this.login = new AbortController();
     try {
@@ -159,7 +159,10 @@ class CalendarSync {
   }
 }
 class GoogleCalendar extends CalendarSync {
-  constructor(plugin, request) { super(plugin, request, GOOGLE, EVENTS); }
+  constructor(plugin, request, defaultClient) {
+    super(plugin, request, GOOGLE, EVENTS);
+    this.defaultClient = defaultClient;
+  }
   parseClient(json) { return parseClient(json); }
   async send(id, taskId, event) {
     const path = "/" + id;

@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { GoogleCalendar, eventFor } = require("./google-calendar");
-const { authorize, parseClient } = require("./google-calendar-auth");
+const { parseClient } = require("./google-calendar-auth");
 global.window = { require };
 
 const task = { id: "t", title: "开会", dueDate: "2026-12-31", schedule: {
@@ -75,22 +75,33 @@ test("calendar reconciliation retries an ambiguous insert after restart and keep
   assert.deepEqual([...events.keys()], ["unrelated"]);
 });
 
-test("desktop web login checks state, exchanges PKCE code and only requests owned events", async () => {
+test("desktop web login uses the bundled client without an import and exchanges a state-checked PKCE code", async () => {
   const crypto = require("node:crypto");
+  const storage = new Map();
+  const plugin = { data: { tasks: [] }, app: {
+    loadLocalStorage: key => storage.get(key), saveLocalStorage: (key, value) => storage.set(key, value)
+  } };
+  const bundledClient = { client_id: "demo.apps.googleusercontent.com", client_secret: "fixture" };
   let auth;
   const request = async ({ url, body }) => {
     assert.equal(url, "https://oauth2.googleapis.com/token");
     const fields = new URLSearchParams(body);
+    assert.equal(fields.get("client_id"), bundledClient.client_id);
+    assert.equal(fields.get("client_secret"), bundledClient.client_secret);
     assert.equal(fields.get("code"), "test-code");
     assert.equal(fields.get("redirect_uri"), auth.get("redirect_uri"));
     assert.equal(crypto.createHash("sha256").update(fields.get("code_verifier")).digest("base64url"), auth.get("code_challenge"));
     return { status: 200, json: { scope, access_token: "example", refresh_token: "example" } };
   };
-  const result = await authorize({ client: { client_id: "demo", client_secret: "demo" },
-    signal: new AbortController().signal, request, openBrowser: async url => {
+  const calendar = new GoogleCalendar(plugin, request, bundledClient);
+  let saved;
+  calendar.saveSecrets = value => { saved = value; };
+  window.electron = { shell: { openExternal: async url => {
       const consent = new URL(url);
       assert.equal(consent.origin, "https://accounts.google.com");
       auth = consent.searchParams;
+      assert.equal(auth.get("client_id"), bundledClient.client_id);
+      assert.equal(auth.has("client_secret"), false);
       assert.equal(auth.get("scope"), scope);
       const cb = new URL(auth.get("redirect_uri"));
       assert.equal(cb.hostname, "127.0.0.1");
@@ -98,6 +109,13 @@ test("desktop web login checks state, exchanges PKCE code and only requests owne
       assert.equal((await fetch(cb)).status, 400);
       cb.searchParams.set("state", auth.get("state"));
       assert.equal((await fetch(cb)).status, 200);
-    } });
-  assert.equal(result.access_token, "example");
+    } } };
+  try {
+    assert.equal(calendar.read("configured"), undefined);
+    await calendar.connect();
+    assert.equal(calendar.read("connected"), true);
+    assert.deepEqual(saved, { client: bundledClient, refresh_token: "example" });
+  } finally {
+    delete window.electron;
+  }
 });
