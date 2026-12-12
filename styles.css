@@ -1,3 +1,11 @@
+body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is(
+  .nav-folder:has(> .nav-folder-title[data-path="DailyFlow"]),
+  .nav-folder-title[data-path="DailyFlow"],
+  [data-path^="DailyFlow/"]
+) {
+  display: none;
+}
+
 .daily-flow-root {
   --daily-flow-accent: #4c70ff;
   --daily-flow-accent-soft: rgba(84, 114, 244, 0.1);
