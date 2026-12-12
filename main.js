@@ -30827,7 +30827,7 @@ var require_focus_trend = __commonJS({
       const format = (d) => (year ? d.getFullYear() + "/" : "") + shortDate(d);
       return format(a) + " \u2013 " + format(b);
     }
-    function renderFocusTrend2(section, data, state, el) {
+    function renderFocusTrend2(section, data, state, el, expandButton) {
       const now = /* @__PURE__ */ new Date();
       const panel = el("div", "daily-flow-trend");
       const header = el("div", "daily-flow-trend-row");
@@ -30836,7 +30836,9 @@ var require_focus_trend = __commonJS({
       const dates = el("div", "daily-flow-trend-range");
       summary.append(avg, dates);
       const units = el("div", "daily-flow-trend-units");
-      header.append(summary, units);
+      const actions = el("div", "daily-flow-trend-actions");
+      actions.append(units, expandButton);
+      header.append(summary, actions);
       const chart = el("div", "daily-flow-trend-chart");
       const axis = el("div", "daily-flow-trend-axis");
       const plot = el("div", "daily-flow-trend-plot");
@@ -30897,12 +30899,16 @@ var require_focus_trend = __commonJS({
           track.appendChild(slot);
           bar.label = label;
         }
-        const ticks = size <= 7 ? size : 5;
-        for (let n = 0; n < ticks; n++) {
-          const index = Math.round(n * (size - 1) / (ticks - 1));
-          const tick = el("span", "daily-flow-trend-tick", bars[index].label);
-          tick.style.left = "clamp(18px, " + (index + 0.5) / size * 100 + "%, 100% - 18px)";
-          track.appendChild(tick);
+        const counts = size <= 7 ? [size] : state.expanded ? [5, Math.min(14, size)] : [5];
+        for (const count of counts) {
+          const ticks = el("div", count > 7 ? "daily-flow-ticks-wide" : "daily-flow-ticks");
+          for (let n = 0; n < count; n++) {
+            const index = Math.round(n * (size - 1) / (count - 1));
+            const tick = el("span", "daily-flow-trend-tick", bars[index].label);
+            tick.style.left = "clamp(18px, " + (index + 0.5) / size * 100 + "%, 100% - 18px)";
+            ticks.appendChild(tick);
+          }
+          track.appendChild(ticks);
         }
         if (!peak) detail.textContent = "\u8FD9\u6BB5\u65F6\u95F4\u6682\u65E0\u4E13\u6CE8\u8BB0\u5F55";
       }
@@ -34808,6 +34814,12 @@ var DailyFlowView = class extends ItemView {
     doc.addEventListener("pointerup", up);
   }
   renderFocus(main) {
+    if (this.focusTrend?.expanded) {
+      const expanded = createEl("section", "daily-flow-trend-expanded");
+      main.appendChild(expanded);
+      this.renderTrendPanel(expanded);
+      return;
+    }
     const focus = this.currentFocusSnapshot();
     const layout = createEl("div", "daily-flow-focus-layout");
     const timerPane = createEl("section", "daily-flow-focus-timer");
@@ -34947,6 +34959,27 @@ var DailyFlowView = class extends ItemView {
     }
     return grid;
   }
+  renderTrendPanel(section) {
+    this.focusTrend ?? (this.focusTrend = { unit: "day", day: { size: 7, offset: 0 }, week: { size: 8, offset: 0 } });
+    const expanded = this.focusTrend.expanded;
+    const toggle = createButton("", expanded ? "\u6536\u8D77\u4E13\u6CE8\u8D8B\u52BF" : "\u5C55\u5F00\u4E13\u6CE8\u8D8B\u52BF", false);
+    toggle.addClass("daily-flow-trend-expand");
+    toggle.setAttribute("aria-expanded", String(!!expanded));
+    toggle.appendChild(getIcon(expanded ? "minimize-2" : "maximize-2"));
+    toggle.addEventListener("click", () => {
+      this.focusTrend.expanded = !expanded;
+      this.render();
+      const button = this.containerEl.querySelector(".daily-flow-trend-expand");
+      button.focus({ preventScroll: true });
+      button.scrollIntoView({ block: "nearest" });
+    });
+    if (expanded) {
+      section.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") toggle.click();
+      });
+    }
+    renderFocusTrend(section, this.plugin.data, this.focusTrend, createEl, toggle);
+  }
   renderFocusHistory(byDate) {
     const section = createEl("section", "daily-flow-focus-history");
     const header = createEl("div", "daily-flow-focus-history-header");
@@ -34965,8 +34998,7 @@ var DailyFlowView = class extends ItemView {
     }
     section.appendChild(header);
     if (panel === "trend") {
-      this.focusTrend ?? (this.focusTrend = { unit: "day", day: { size: 7, offset: 0 }, week: { size: 8, offset: 0 } });
-      renderFocusTrend(section, this.plugin.data, this.focusTrend, createEl);
+      this.renderTrendPanel(section);
       return section;
     }
     if (panel === "month") {

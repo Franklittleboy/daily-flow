@@ -50,7 +50,7 @@ function dateRange(a, b, today) {
   return format(a) + " – " + format(b);
 }
 
-function renderFocusTrend(section, data, state, el) {
+function renderFocusTrend(section, data, state, el, expandButton) {
   const now = new Date();
   const panel = el("div", "daily-flow-trend");
   const header = el("div", "daily-flow-trend-row");
@@ -59,7 +59,9 @@ function renderFocusTrend(section, data, state, el) {
   const dates = el("div", "daily-flow-trend-range");
   summary.append(avg, dates);
   const units = el("div", "daily-flow-trend-units");
-  header.append(summary, units);
+  const actions = el("div", "daily-flow-trend-actions");
+  actions.append(units, expandButton);
+  header.append(summary, actions);
   const chart = el("div", "daily-flow-trend-chart");
   const axis = el("div", "daily-flow-trend-axis");
   const plot = el("div", "daily-flow-trend-plot");
@@ -121,12 +123,16 @@ function renderFocusTrend(section, data, state, el) {
       track.appendChild(slot);
       bar.label = label;
     }
-    const ticks = size <= 7 ? size : 5;
-    for (let n = 0; n < ticks; n++) {
-      const index = Math.round(n * (size - 1) / (ticks - 1));
-      const tick = el("span", "daily-flow-trend-tick", bars[index].label);
-      tick.style.left = "clamp(18px, " + ((index + 0.5) / size * 100) + "%, 100% - 18px)";
-      track.appendChild(tick);
+    const counts = size <= 7 ? [size] : state.expanded ? [5, Math.min(14, size)] : [5];
+    for (const count of counts) {
+      const ticks = el("div", count > 7 ? "daily-flow-ticks-wide" : "daily-flow-ticks");
+      for (let n = 0; n < count; n++) {
+        const index = Math.round(n * (size - 1) / (count - 1));
+        const tick = el("span", "daily-flow-trend-tick", bars[index].label);
+        tick.style.left = "clamp(18px, " + ((index + 0.5) / size * 100) + "%, 100% - 18px)";
+        ticks.appendChild(tick);
+      }
+      track.appendChild(ticks);
     }
     if (!peak) detail.textContent = "这段时间暂无专注记录";
   }

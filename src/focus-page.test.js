@@ -95,6 +95,13 @@ test("overview includes partial and stopwatch minutes across seven local dates w
   assert.equal(core.focusOverview([], now).weekMinutes, 0);
 });
 
+test("expanded focus trend uses the same range without replacing the page navigation", () => {
+  assert.match(source, /if \(this\.focusTrend\?\.expanded\)[\s\S]*?this\.renderTrendPanel\(expanded\);\s*return;/);
+  assert.match(source, /this\.focusTrend\.expanded = !expanded/);
+  assert.match(source, /this\.renderTrendPanel\(section\)/);
+  assert.match(source, /event\.key === "Escape"\) toggle\.click\(\)/);
+});
+
 test("focus page keeps accepted layout, task binding, and active-time accounting", () => {
   assert.match(source, /番茄专注/);
   assert.match(source, /daily-flow-focus-task-binding/);

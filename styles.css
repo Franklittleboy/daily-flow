@@ -2338,7 +2338,25 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   font-variant-numeric: tabular-nums;
   font-size: 14px;
 }
-.daily-flow-trend-row, .daily-flow-trend-units, .daily-flow-trend-scale {
+.daily-flow-trend-expanded {
+  container-type: size;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 24px;
+}
+.daily-flow-trend-expanded .daily-flow-trend-chart {
+  --plot-height: max(144px, calc(100cqh - 168px));
+  font-size: 12px;
+}
+.daily-flow-trend-expanded .daily-flow-trend-fill { width: min(60%, 62px); }
+.daily-flow-trend-expanded strong { font-size: 18px; }
+.daily-flow-ticks-wide { display: none; }
+@container (min-width: 680px) {
+  .daily-flow-trend-expanded .daily-flow-ticks:has(+ .daily-flow-ticks-wide) { display: none; }
+  .daily-flow-trend-expanded .daily-flow-ticks-wide { display: block; }
+}
+.daily-flow-trend-actions { gap: 4px; }
+.daily-flow-trend-actions, .daily-flow-trend-row, .daily-flow-trend-units, .daily-flow-trend-scale {
   display: flex;
   align-items: center;
 }
@@ -2356,6 +2374,7 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   font: 500 14px var(--font-interface);
 }
 .daily-flow-root .daily-flow-trend button:not(:disabled):hover { background: var(--daily-flow-accent-soft); }
+.daily-flow-trend-expand svg { width: 16px; height: 16px; }
 .daily-flow-root .daily-flow-trend button[aria-pressed="true"] {
   color: var(--daily-flow-accent);
   background: var(--background-primary);

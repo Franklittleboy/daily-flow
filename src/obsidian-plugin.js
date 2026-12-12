@@ -1587,6 +1587,12 @@ class DailyFlowView extends ItemView {
   }
 
   renderFocus(main) {
+    if (this.focusTrend?.expanded) {
+      const expanded = createEl("section", "daily-flow-trend-expanded");
+      main.appendChild(expanded);
+      this.renderTrendPanel(expanded);
+      return;
+    }
     const focus = this.currentFocusSnapshot();
 
     const layout = createEl("div", "daily-flow-focus-layout");
@@ -1737,6 +1743,28 @@ class DailyFlowView extends ItemView {
     return grid;
   }
 
+  renderTrendPanel(section) {
+    this.focusTrend ??= { unit: "day", day: { size: 7, offset: 0 }, week: { size: 8, offset: 0 } };
+    const expanded = this.focusTrend.expanded;
+    const toggle = createButton("", expanded ? "收起专注趋势" : "展开专注趋势", false);
+    toggle.addClass("daily-flow-trend-expand");
+    toggle.setAttribute("aria-expanded", String(!!expanded));
+    toggle.appendChild(getIcon(expanded ? "minimize-2" : "maximize-2"));
+    toggle.addEventListener("click", () => {
+      this.focusTrend.expanded = !expanded;
+      this.render();
+      const button = this.containerEl.querySelector(".daily-flow-trend-expand");
+      button.focus({ preventScroll: true });
+      button.scrollIntoView({ block: "nearest" });
+    });
+    if (expanded) {
+      section.addEventListener("keydown", event => {
+        if (event.key === "Escape") toggle.click();
+      });
+    }
+    renderFocusTrend(section, this.plugin.data, this.focusTrend, createEl, toggle);
+  }
+
   renderFocusHistory(byDate) {
     const section = createEl("section", "daily-flow-focus-history");
     const header = createEl("div", "daily-flow-focus-history-header");
@@ -1755,8 +1783,7 @@ class DailyFlowView extends ItemView {
     }
     section.appendChild(header);
     if (panel === "trend") {
-      this.focusTrend ??= { unit: "day", day: { size: 7, offset: 0 }, week: { size: 8, offset: 0 } };
-      renderFocusTrend(section, this.plugin.data, this.focusTrend, createEl);
+      this.renderTrendPanel(section);
       return section;
     }
     if (panel === "month") {
