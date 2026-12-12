@@ -1,5 +1,14 @@
 const SCOPE = "https://www.googleapis.com/auth/calendar.events.owned";
-const TOKEN_URL = "https://oauth2.googleapis.com/token";
+const GOOGLE = {
+  name: "Google", token: "https://oauth2.googleapis.com/token", authorization: "https://accounts.google.com/o/oauth2/v2/auth",
+  scope: SCOPE, grant: SCOPE, host: "127.0.0.1", options: { access_type: "offline", prompt: "select_account consent" }
+};
+const OUTLOOK = {
+  name: "Outlook", token: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+  authorization: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+  scope: "https://graph.microsoft.com/Calendars.ReadWrite offline_access", grant: "Calendars.ReadWrite",
+  host: "localhost", options: { prompt: "select_account" }
+};
 
 function parseClient(value) {
   const client = value?.installed;
@@ -10,17 +19,17 @@ function parseClient(value) {
   return { client_id: client.client_id, client_secret: client.client_secret };
 }
 
-async function exchange(request, fields) {
-  const response = await request({ url: TOKEN_URL, method: "POST", throw: false,
+async function exchange(request, fields, provider = GOOGLE) {
+  const response = await request({ url: provider.token, method: "POST", throw: false,
     contentType: "application/x-www-form-urlencoded", body: new URLSearchParams(fields).toString() });
   if (response.status !== 200) {
-    if (response.json?.error === "invalid_grant") throw new Error("授权已失效，请重新连接 Google 日历。");
-    throw new Error("Google 授权失败，请检查网络、客户端登记和测试用户设置。");
+    if (response.json?.error === "invalid_grant") throw new Error("授权已失效，请重新连接日历。");
+    throw new Error(provider.name + " 授权失败，请检查网络和应用注册设置。");
   }
   return response.json;
 }
 
-function authorize({ client, request, openBrowser, signal }) {
+function authorize({ client, request, openBrowser, signal, provider = GOOGLE }) {
   const http = window.require("node:http");
   const crypto = window.require("node:crypto");
   const state = crypto.randomBytes(32).toString("hex");
@@ -39,37 +48,37 @@ function authorize({ client, request, openBrowser, signal }) {
       res.setHeader("Content-Type", "text/plain; charset=utf-8");
       res.setHeader("Cache-Control", "no-store");
       res.setHeader("Referrer-Policy", "no-referrer");
-      res.end("请返回 Obsidian 查看 Google 日历连接结果。");
+      res.end("请返回 Obsidian 查看 日历连接结果。");
       try {
         const code = url.searchParams.get("code");
-        if (!code) throw new Error("Google 日历授权已取消。");
+        if (!code) throw new Error("日历授权已取消。");
         const tokens = await exchange(request, { ...client, grant_type: "authorization_code",
-          code, redirect_uri: redirect, code_verifier: verifier });
-        if (!tokens.refresh_token || !tokens.access_token || !tokens.scope?.split(" ").includes(SCOPE)) {
+          code, redirect_uri: redirect, code_verifier: verifier }, provider);
+        if (!tokens.refresh_token || !tokens.access_token || !tokens.scope?.split(" ").some(value => value === provider.grant || value === "https://graph.microsoft.com/" + provider.grant)) {
           throw new Error("未获得日程读写授权，请重新连接。");
         }
         finish(null, tokens);
       } catch (error) { finish(error); }
     });
-    const cancel = () => finish(new Error("Google 授权已取消。"));
-    const timer = setTimeout(() => finish(new Error("Google 登录超时，请重试。")), 180000);
+    const cancel = () => finish(new Error("日历授权已取消。"));
+    const timer = setTimeout(() => finish(new Error("登录超时，请重试。")), 180000);
     function finish(error, value) {
       clearTimeout(timer);
       signal.removeEventListener("abort", cancel);
       server.close();
       if (error) reject(error); else resolve(value);
     }
-    server.once("error", () => finish(new Error("无法打开本机 Google 授权回调，请检查网络权限。")));
+    server.once("error", () => finish(new Error("无法打开本机授权回调，请检查网络权限。")));
     signal.addEventListener("abort", cancel, { once: true });
     server.listen(0, "127.0.0.1", async () => {
-      redirect = "http://127.0.0.1:" + server.address().port + "/callback";
+      redirect = "http://" + provider.host + ":" + server.address().port + "/callback";
       const params = new URLSearchParams({ client_id: client.client_id, redirect_uri: redirect,
-        response_type: "code", scope: SCOPE, access_type: "offline", prompt: "select_account consent",
+        response_type: "code", scope: provider.scope, ...provider.options,
         code_challenge_method: "S256", code_challenge: challenge, state });
-      try { await openBrowser("https://accounts.google.com/o/oauth2/v2/auth?" + params); }
+      try { await openBrowser(provider.authorization + "?" + params); }
       catch { finish(new Error("无法打开系统浏览器，请重试。")); }
     });
   });
 }
 
-module.exports = { parseClient, exchange, authorize };
+module.exports = { GOOGLE, OUTLOOK, parseClient, exchange, authorize };

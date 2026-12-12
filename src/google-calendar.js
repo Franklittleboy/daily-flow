@@ -1,4 +1,4 @@
-const { authorize, exchange, parseClient } = require("./google-calendar-auth");
+const { authorize, exchange, parseClient, GOOGLE, OUTLOOK } = require("./google-calendar-auth");
 
 const EVENTS = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
 
@@ -13,21 +13,30 @@ function eventFor(task) {
     extendedProperties: { private: { dailyFlowTask: task.id } } };
 }
 
-class GoogleCalendar {
-  constructor(plugin, request) {
+class CalendarSync {
+  constructor(plugin, request, provider, endpoint) {
+    this.provider = provider;
+    this.endpoint = endpoint;
     this.plugin = plugin;
     this.request = request;
     this.status = "";
     this.ledger = this.read("events") || {};
   }
 
-  read(key) { return this.plugin.app.loadLocalStorage("daily-flow-google-" + key); }
-  write(key, value) { this.plugin.app.saveLocalStorage("daily-flow-google-" + key, value); }
+  read(key) { return this.plugin.app.loadLocalStorage("daily-flow-" + this.provider.name.toLowerCase() + "-" + key); }
+  write(key, value) { this.plugin.app.saveLocalStorage("daily-flow-" + this.provider.name.toLowerCase() + "-" + key, value); }
+
+  get enabled() { return !this.read("paused"); }
+  setEnabled(enabled) {
+    this.write("paused", !enabled);
+    if (enabled) return this.sync();
+    this.pending = false;
+  }
 
   get storage() {
     const electron = window.require("electron");
     const safe = (window.electron?.remote || electron.remote)?.safeStorage || electron.safeStorage;
-    if (!safe?.isEncryptionAvailable()) throw new Error("当前桌面环境无法安全存储 Google 授权，请检查 Obsidian 桌面版本。");
+    if (!safe?.isEncryptionAvailable()) throw new Error("当前桌面环境无法安全存储日历授权，请检查 Obsidian 桌面版本。");
     return safe;
   }
   secrets() {
@@ -38,7 +47,7 @@ class GoogleCalendar {
     this.write("auth", Buffer.from(this.storage.encryptString(JSON.stringify(value))).toString("base64"));
   }
   importClient(json) {
-    const client = parseClient(json);
+    const client = this.parseClient(json);
     if (this.read("connected") || this.login) throw new Error("请先断开当前授权，再导入客户端。");
     this.saveSecrets({ client });
     this.write("configured", true);
@@ -46,10 +55,10 @@ class GoogleCalendar {
   async connect() {
     if (this.login || this.running) throw new Error("请等待当前操作结束。");
     const { client } = this.secrets();
-    if (!client) throw new Error("请先导入 DailyFlow 的 Google 桌面客户端 JSON。");
+    if (!client) throw new Error("请先配置 " + this.provider.name + " 桌面客户端。");
     this.login = new AbortController();
     try {
-      const tokens = await authorize({ client, request: this.request, signal: this.login.signal,
+      const tokens = await authorize({ client, provider: this.provider, request: this.request, signal: this.login.signal,
         openBrowser: url => (window.electron?.shell || window.require("electron").shell).openExternal(url) });
       if (this.closed) return;
       this.saveSecrets({ client, refresh_token: tokens.refresh_token });
@@ -65,7 +74,7 @@ class GoogleCalendar {
   async disconnect() {
     if (this.login || this.running) throw new Error("请等待当前操作结束。");
     const { client, refresh_token } = this.secrets();
-    if (refresh_token) {
+    if (refresh_token && this.provider === GOOGLE) {
       const result = await this.request({ url: "https://oauth2.googleapis.com/revoke", method: "POST",
         contentType: "application/x-www-form-urlencoded", body: new URLSearchParams({ token: refresh_token }).toString(), throw: false });
       if (![200, 400].includes(result.status)) throw new Error("撤销授权失败，请检查网络后重试。");
@@ -82,12 +91,14 @@ class GoogleCalendar {
   }
   async call(method, path, body, headers = {}) {
     for (let attempt = 0; attempt < 2; attempt++) {
-      if (this.closed) throw new Error("插件已关闭");
+      if (this.closed || !this.enabled) throw new Error("日历同步已暂停");
       if (!this.token || Date.now() >= this.expires) {
         const { client, refresh_token } = this.secrets();
-        this.cacheToken(await exchange(this.request, { ...client, refresh_token, grant_type: "refresh_token" }));
+        const tokens = await exchange(this.request, { ...client, refresh_token, grant_type: "refresh_token" }, this.provider);
+        if (tokens.refresh_token && tokens.refresh_token !== refresh_token) this.saveSecrets({ client, refresh_token: tokens.refresh_token });
+        this.cacheToken(tokens);
       }
-      const response = await this.request({ url: EVENTS + path, method, throw: false,
+      const response = await this.request({ url: this.endpoint + path, method, throw: false,
         headers: { Authorization: "Bearer " + this.token, ...headers },
         ...(body ? { contentType: "application/json", body: JSON.stringify(body) } : {}) });
       if (response.status !== 401 || attempt === 1) return response;
@@ -96,25 +107,11 @@ class GoogleCalendar {
   }
   check(response) {
     if (response.status < 200 || response.status >= 300) {
-      throw new Error("Google 日历返回 " + response.status + "，请检查网络、授权及 Calendar API，稍后重试。");
+      throw new Error(this.provider.name + " 日历返回 " + response.status + "，请检查网络、日历授权及 API 设置，稍后重试。");
     }
-  }
-  async send(id, taskId, event) {
-    const path = "/" + id;
-    const existing = await this.call("GET", path);
-    if (existing.status === 404 || existing.status === 410 || (existing.status === 200 && existing.json.status === "cancelled")) {
-      if (event) this.check(await this.call("POST", "", { id, ...event }));
-      return;
-    }
-    this.check(existing);
-    if (existing.json.extendedProperties?.private?.dailyFlowTask !== taskId) {
-      throw new Error("日历事件的任务标识不匹配，已停止更新该事件。");
-    }
-    const headers = { "If-Match": existing.json.etag };
-    this.check(await this.call(event ? "PATCH" : "DELETE", path, event, headers));
   }
   sync() {
-    if (this.closed || !this.read("connected")) return;
+    if (this.closed || !this.enabled || !this.read("connected")) return;
     this.pending = true;
     if (!this.running) this.running = this.drain().catch(error => {
       this.status = "待同步 · " + (error.message || "请检查网络");
@@ -129,7 +126,7 @@ class GoogleCalendar {
       const errors = [];
       const hash = value => crypto.createHash("sha256").update(value).digest("hex");
       for (const task of this.plugin.data.tasks) {
-        if (this.closed) return;
+        if (this.closed || !this.enabled) return;
         if (!task.schedule || !task.dueDate || task.completed || task.kind === "note") continue;
         const id = hash(task.id + "/" + task.schedule.key);
         desired.add(id);
@@ -145,7 +142,7 @@ class GoogleCalendar {
         } catch (error) { errors.push(error.message); }
       }
       for (const [id, entry] of Object.entries(this.ledger)) {
-        if (this.closed) return;
+        if (this.closed || !this.enabled) return;
         if (desired.has(id)) continue;
         try {
           await this.send(id, entry.taskId, null);
@@ -161,4 +158,56 @@ class GoogleCalendar {
     }
   }
 }
-module.exports = { GoogleCalendar, eventFor };
+class GoogleCalendar extends CalendarSync {
+  constructor(plugin, request) { super(plugin, request, GOOGLE, EVENTS); }
+  parseClient(json) { return parseClient(json); }
+  async send(id, taskId, event) {
+    const path = "/" + id;
+    const existing = await this.call("GET", path);
+    if (existing.status === 404 || existing.status === 410 || (existing.status === 200 && existing.json.status === "cancelled")) {
+      if (event) this.check(await this.call("POST", "", { id, ...event }));
+      return;
+    }
+    this.check(existing);
+    if (existing.json.extendedProperties?.private?.dailyFlowTask !== taskId) {
+      throw new Error("日历事件的任务标识不匹配，已停止更新该事件。");
+    }
+    const headers = { "If-Match": existing.json.etag };
+    this.check(await this.call(event ? "PATCH" : "DELETE", path, event, headers));
+  }
+}
+
+const OUTLOOK_KEY = "String {54e51f27-48cc-4b79-b2b2-851f386c6289} Name DailyFlowEvent";
+
+class OutlookCalendar extends CalendarSync {
+  constructor(plugin, request) { super(plugin, request, OUTLOOK, "https://graph.microsoft.com/v1.0/me/calendar/events"); }
+  parseClient(value) {
+    const id = String(value).trim();
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) throw new Error("请填写 Microsoft Entra 应用注册中的应用程序（客户端）ID。");
+    return { client_id: id };
+  }
+  async send(id, taskId, event) {
+    const filter = `singleValueExtendedProperties/any(p:p/id eq '${OUTLOOK_KEY}' and p/value eq '${id}')`;
+    const query = new URLSearchParams({ "$filter": filter, "$select": "id,changeKey", "$top": "2" });
+    const found = await this.call("GET", "?" + query);
+    this.check(found);
+    const matches = found.json.value;
+    if (matches.length > 1) throw new Error("找到重复的 Outlook 日程，请检查主日历。");
+    const remote = matches[0];
+    if (!event && !remote) return;
+    const path = remote ? "/" + encodeURIComponent(remote.id) : "";
+    const headers = remote?.["@odata.etag"] ? { "If-Match": remote["@odata.etag"] } : {};
+    if (!event) {
+      this.check(await this.call("DELETE", path, null, headers));
+      return;
+    }
+    const body = { subject: event.summary, start: event.start, end: event.end,
+      isReminderOn: true, reminderMinutesBeforeStart: 5 };
+    if (!remote) {
+      body.transactionId = id;
+      body.singleValueExtendedProperties = [{ id: OUTLOOK_KEY, value: id }];
+    }
+    this.check(await this.call(remote ? "PATCH" : "POST", path, body, headers));
+  }
+}
+module.exports = { GoogleCalendar, OutlookCalendar, eventFor };
