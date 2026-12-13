@@ -11,6 +11,8 @@ function responseBody(response) {
 const FEISHU = {
   name: "飞书", host: "127.0.0.1", port: 47653,
   authorization: "https://accounts.feishu.cn/open-apis/authen/v1/authorize",
+  // Feishu v3 can reject S256 authorization codes with 20049. It accepts v2 refresh tokens.
+  jsonCodeEndpoint: "https://open.feishu.cn/open-apis/authen/v2/oauth/token",
   token: "https://accounts.feishu.cn/oauth/v3/token",
   scope: [...SCOPES, "offline_access"].join(" "), options: { prompt: "consent" },
   tokenExpired(response) {
@@ -18,6 +20,9 @@ const FEISHU = {
   },
   checkTokens(response) {
     const tokens = responseBody(response);
+    if (tokens.code === 20049) {
+      throw new Error("飞书登录安全校验（PKCE）失败（20049）。请关闭旧授权页，在 DailyFlow 重新点击「登录飞书」。");
+    }
     if (tokens.code === 20002 || tokens.error === "invalid_client") {
       throw new Error("飞书应用凭证无效，请核对 App ID 和 App Secret。");
     }

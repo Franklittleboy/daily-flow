@@ -20,6 +20,7 @@ This section overrides any older preview wording later in this file.
 ## Calendar preview after 0.10.1
 
 - `feature/calendar-views` adds Feishu primary calendar sync on Windows and macOS. In Feishu, grant user scopes `calendar:calendar:read`, `calendar:calendar.event:create`, `calendar:calendar.event:update`, `calendar:calendar.event:delete` and `offline_access`. Register `http://127.0.0.1:47653/callback` and publish the app version. Enter App ID and App Secret in DailyFlow settings on each desktop, then sign in through the browser.
+- Feishu S256 login uses the v2 JSON code exchange to address error 20049. Refresh uses v3, which accepts both v2 and v3 refresh tokens.
 - Timed tasks use a five-minute reminder. Event IDs are local to each primary calendar. `src/feishu-calendar.test.js` uses a loopback callback and simulated API responses. Verify real consent, event updates and iPhone notifications with the user's account.
 
 ## 0.10.1 Changes

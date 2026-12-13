@@ -20,8 +20,10 @@ function parseClient(value) {
 }
 
 async function exchange(request, fields, provider = GOOGLE) {
-  const response = await request({ url: provider.token, method: "POST", throw: false,
-    contentType: "application/x-www-form-urlencoded", body: new URLSearchParams(fields).toString() });
+  const jsonEndpoint = fields.grant_type === "authorization_code" && provider.jsonCodeEndpoint;
+  const response = await request({ url: jsonEndpoint || provider.token, method: "POST", throw: false,
+    contentType: jsonEndpoint ? "application/json; charset=utf-8" : "application/x-www-form-urlencoded",
+    body: jsonEndpoint ? JSON.stringify(fields) : new URLSearchParams(fields).toString() });
   if (provider.checkTokens) return provider.checkTokens(response);
   if (response.status !== 200) {
     if (response.json?.error === "invalid_grant") throw new Error("授权已失效，请重新连接日历。");
@@ -49,7 +51,7 @@ function authorize({ client, request, openBrowser, signal, provider = GOOGLE }) 
       res.setHeader("Content-Type", "text/plain; charset=utf-8");
       res.setHeader("Cache-Control", "no-store");
       res.setHeader("Referrer-Policy", "no-referrer");
-      res.end("请返回 Obsidian 查看 日历连接结果。");
+      res.end("DailyFlow 已收到登录回调，请返回 Obsidian 查看最终连接结果。");
       try {
         const code = url.searchParams.get("code");
         if (!code) throw new Error("日历授权已取消。");

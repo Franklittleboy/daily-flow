@@ -34,19 +34,27 @@ test("Feishu login checks the callback, PKCE, offline grant, and rotates single-
       assert.equal(req.method, "POST");
       return primary("mine");
     }
-    assert.equal(req.url, "https://accounts.feishu.cn/oauth/v3/token");
-    const form = new URLSearchParams(req.body);
-    assert.equal(form.get("client_secret"), "test-secret");
-    if (form.get("grant_type") === "authorization_code") {
-      assert.equal(form.get("code"), "example");
-      assert.equal(form.get("redirect_uri"), calendar.redirect);
-      assert.equal(crypto.createHash("sha256").update(form.get("code_verifier")).digest("base64url"), auth.get("code_challenge"));
+    assert.equal(req.method, "POST");
+    const isLogin = req.url === "https://open.feishu.cn/open-apis/authen/v2/oauth/token";
+    if (isLogin) {
+      assert.match(req.contentType, /^application\/json/);
+      const fields = JSON.parse(req.body);
+      assert.equal(fields.grant_type, "authorization_code");
+      assert.equal(fields.client_id, auth.get("client_id"));
+      assert.equal(fields.client_secret, "test-secret");
+      assert.equal(fields.code, "example");
+      assert.equal(fields.redirect_uri, calendar.redirect);
+      assert.equal(crypto.createHash("sha256").update(fields.code_verifier).digest("base64url"), auth.get("code_challenge"));
     } else {
+      assert.equal(req.url, "https://accounts.feishu.cn/oauth/v3/token");
+      const form = new URLSearchParams(req.body);
+      if (form.has("code_verifier")) return { status: 400, json: { code: 20049 } };
+      assert.equal(form.get("client_secret"), "test-secret");
       assert.equal(form.get("grant_type"), "refresh_token");
       assert.equal(form.get("refresh_token"), "first");
     }
     return { status: 200, json: { code: 0, access_token: "example", expires_in: 7200,
-      refresh_token: form.has("code") ? "first" : "second", scope: auth.get("scope") } };
+      refresh_token: isLogin ? "first" : "second", scope: auth.get("scope") } };
   });
   assert.throws(() => calendar.importClient({ appId: "invalid", secret: "" }), /App ID/);
   calendar.importClient({ appId: "cli_demo", secret: "test-secret" });
@@ -77,6 +85,13 @@ test("Feishu login checks the callback, PKCE, offline grant, and rotates single-
     assert.equal(calendar.secrets().refresh_token, undefined);
     assert.equal(calendar.read("connected"), false);
   } finally { delete window.electron; }
+});
+
+test("Feishu identifies a PKCE rejection without exposing the response body", () => {
+  const { provider } = new FeishuCalendar(fixture().plugin);
+  const response = { status: 400, json: { code: 20049, error_description: "private" } };
+  assert.throws(() => provider.checkTokens(response), error =>
+    /PKCE.*20049/.test(error.message) && !/应用发布|private/.test(error.message));
 });
 
 test("Feishu rejects partial consent and explains missing refresh permission", () => {

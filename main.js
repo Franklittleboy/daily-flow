@@ -31057,12 +31057,13 @@ var require_google_calendar_auth = __commonJS({
       return { client_id: client.client_id, client_secret: client.client_secret };
     }
     async function exchange(request, fields, provider = GOOGLE) {
+      const jsonEndpoint = fields.grant_type === "authorization_code" && provider.jsonCodeEndpoint;
       const response = await request({
-        url: provider.token,
+        url: jsonEndpoint || provider.token,
         method: "POST",
         throw: false,
-        contentType: "application/x-www-form-urlencoded",
-        body: new URLSearchParams(fields).toString()
+        contentType: jsonEndpoint ? "application/json; charset=utf-8" : "application/x-www-form-urlencoded",
+        body: jsonEndpoint ? JSON.stringify(fields) : new URLSearchParams(fields).toString()
       });
       if (provider.checkTokens) return provider.checkTokens(response);
       if (response.status !== 200) {
@@ -31090,7 +31091,7 @@ var require_google_calendar_auth = __commonJS({
           res.setHeader("Content-Type", "text/plain; charset=utf-8");
           res.setHeader("Cache-Control", "no-store");
           res.setHeader("Referrer-Policy", "no-referrer");
-          res.end("\u8BF7\u8FD4\u56DE Obsidian \u67E5\u770B \u65E5\u5386\u8FDE\u63A5\u7ED3\u679C\u3002");
+          res.end("DailyFlow \u5DF2\u6536\u5230\u767B\u5F55\u56DE\u8C03\uFF0C\u8BF7\u8FD4\u56DE Obsidian \u67E5\u770B\u6700\u7EC8\u8FDE\u63A5\u7ED3\u679C\u3002");
           try {
             const code = url.searchParams.get("code");
             if (!code) throw new Error("\u65E5\u5386\u6388\u6743\u5DF2\u53D6\u6D88\u3002");
@@ -31443,6 +31444,8 @@ var require_feishu_calendar = __commonJS({
       host: "127.0.0.1",
       port: 47653,
       authorization: "https://accounts.feishu.cn/open-apis/authen/v1/authorize",
+      // Feishu v3 can reject S256 authorization codes with 20049. It accepts v2 refresh tokens.
+      jsonCodeEndpoint: "https://open.feishu.cn/open-apis/authen/v2/oauth/token",
       token: "https://accounts.feishu.cn/oauth/v3/token",
       scope: [...SCOPES, "offline_access"].join(" "),
       options: { prompt: "consent" },
@@ -31451,6 +31454,9 @@ var require_feishu_calendar = __commonJS({
       },
       checkTokens(response) {
         const tokens = responseBody(response);
+        if (tokens.code === 20049) {
+          throw new Error("\u98DE\u4E66\u767B\u5F55\u5B89\u5168\u6821\u9A8C\uFF08PKCE\uFF09\u5931\u8D25\uFF0820049\uFF09\u3002\u8BF7\u5173\u95ED\u65E7\u6388\u6743\u9875\uFF0C\u5728 DailyFlow \u91CD\u65B0\u70B9\u51FB\u300C\u767B\u5F55\u98DE\u4E66\u300D\u3002");
+        }
         if (tokens.code === 20002 || tokens.error === "invalid_client") {
           throw new Error("\u98DE\u4E66\u5E94\u7528\u51ED\u8BC1\u65E0\u6548\uFF0C\u8BF7\u6838\u5BF9 App ID \u548C App Secret\u3002");
         }
