@@ -3076,3 +3076,46 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
 .daily-flow-date-times input[type="time"]::-webkit-datetime-edit {
   font: inherit;
 }
+
+.daily-flow-mobile-feishu.setting-item,
+.daily-flow-mobile-feishu .setting-item {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.daily-flow-mobile-feishu .setting-item-control {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 10px;
+}
+
+.daily-flow-mobile-feishu .setting-item-control input {
+  width: 100%;
+  min-width: 0;
+  font-size: 16px;
+}
+
+.daily-flow-mobile-feishu code {
+  display: block;
+  text-align: center;
+  font-size: var(--font-ui-large);
+  letter-spacing: 0.1em;
+  overflow-wrap: anywhere;
+}
+
+.daily-flow-mobile-feishu button,
+.daily-flow-mobile-feishu a.mod-cta {
+  min-height: 44px;
+}
+
+.daily-flow-mobile-feishu a.mod-cta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 16px;
+  border-radius: var(--button-radius);
+  color: var(--text-on-accent);
+  background: var(--interactive-accent);
+  text-decoration: none;
+}
