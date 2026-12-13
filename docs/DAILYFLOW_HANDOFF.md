@@ -12,10 +12,17 @@ This section overrides any older preview wording later in this file.
 ## Current Baseline
 
 - Project: DailyFlow Obsidian plugin.
-- Current release and default baseline for parallel feature work: tag `1.0.0`.
+- Current release and default baseline for parallel feature work: tag `1.0.1`.
 - Do not push to GitHub or create a GitHub Release until Frank explicitly says the feature batch is finished.
 - Local Obsidian plugin directory:
   `/Users/frank/Library/CloudStorage/OneDrive-个人/5 others/ob/.obsidian/plugins/daily-flow/`
+
+## 1.0.1 手机端飞书同步
+
+- `feature/calendar-views` 的 `6131783` 增加手机设备授权和加密日程对应文件。测试见 `src/feishu-mobile.test.js`、`src/feishu-calendar.test.js`、`src/calendar-views.test.js`。共享改动涉及 `src/obsidian-plugin.js`、`src/google-calendar.js` 及构建产物 `main.js`。
+- `feature/mobile-layout` 的 `c0b5489` 调整 `styles.css` 的窄屏设置和授权按钮，测试见 `src/mobile-layout.test.js`。综合预览为 `4edffb9`。
+- 使用同一飞书自建应用和团队账号，分别在各设备授权。凭证只在设备端保存。同步整个 `DailyFlow/`，包括 `Calendar/Feishu/`。先在原电脑加载新版并同步，再连接手机。
+- 设备授权、令牌续期和跨设备日程更新使用模拟响应验证。仍需确认真实团队账号授权、手机回到前台、跨设备同步和锁屏通知。详见[发布说明](../release-notes/1.0.1.md)。
 
 ## 1.0.0 Changes
 
