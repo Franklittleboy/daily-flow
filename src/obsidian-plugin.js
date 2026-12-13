@@ -383,12 +383,14 @@ class DailyFlowView extends ItemView {
   }
 
   async onClose() {
+    this.stopComposerViewport?.();
     this.monthResizeObserver?.disconnect();
     this.closeFloatingPopup?.();
     this.destroyActiveMarkdownEditor();
   }
 
   render() {
+    this.stopComposerViewport?.();
     this.closeFloatingPopup?.();
     this.monthResizeObserver?.disconnect();
     this.rememberTaskListScrollPosition();
@@ -413,6 +415,13 @@ class DailyFlowView extends ItemView {
       this.renderFocus(main);
     } else {
       this.renderTasks(main);
+    }
+    if (Platform.isMobile && (this.section === "tasks" || this.section === "calendar")) {
+      const add = createButton("", "添加任务", false);
+      add.addClass("daily-flow-mobile-add");
+      add.appendChild(getIcon("plus"));
+      add.addEventListener("click", () => this.openMobileQuickAdd());
+      shell.appendChild(add);
     }
     this.renderTaskComposer(main);
     this.renderTaskContextMenu();
@@ -767,11 +776,7 @@ class DailyFlowView extends ItemView {
     header.appendChild(createEl("h2", "", title));
 
     const actions = createEl("div", "daily-flow-header-actions");
-    const add = createButton("+", "添加任务", false);
-    add.addEventListener("click", onAdd);
-    actions.appendChild(add);
     if (Platform.isMobile) {
-      add.addClass("daily-flow-mobile-add");
       const items = this.section === "calendar" ? [
         ["上一个" + (this.calendarMode === "month" ? "月" : "星期"), () => this.moveCalendar(-1)],
         ["今天", () => { this.resetCalendarViewport(); this.render(); }],
@@ -787,6 +792,9 @@ class DailyFlowView extends ItemView {
       return header;
     }
 
+    const add = createButton("+", "添加任务", false);
+    add.addEventListener("click", onAdd);
+    actions.appendChild(add);
     if (this.section === "calendar") {
       const mode = createEl("select", "daily-flow-select");
       for (const value of ["month", "week"]) {
@@ -1173,6 +1181,8 @@ class DailyFlowView extends ItemView {
       panel.style.top = `${main.scrollTop + clamp(y, main.clientHeight - panel.offsetHeight)}px`;
     };
     const outside = event => {
+      // Let the mobile backdrop dismiss the picker without also submitting the draft.
+      if (Platform.isMobile && event.target.classList?.contains("daily-flow-composer-layer")) return;
       if (!panel.contains(event.target) && !anchor.contains?.(event.target)) close();
     };
     const escape = event => {
@@ -1273,7 +1283,7 @@ class DailyFlowView extends ItemView {
     const title = Platform.isMobile && titleDate.getFullYear() === new Date().getFullYear()
       ? titleDate.toLocaleDateString("zh-CN", { month: "long" })
       : `${titleDate.getFullYear()}年${titleDate.getMonth() + 1}月`;
-    main.appendChild(this.renderHeader(title, () => this.openTaskModal({ dueDate: this.mobileAgendaDate || core.formatLocalDate(this.anchorDate) })));
+    main.appendChild(this.renderHeader(title, () => this.openTaskModal({ dueDate: core.formatLocalDate(this.anchorDate) })));
 
     if (this.calendarMode === "month") {
       this.renderMonth(main);
@@ -1413,7 +1423,7 @@ class DailyFlowView extends ItemView {
         const rowHeight = Math.max(82, Math.floor(viewport.clientHeight / weeks));
         grid.style.setProperty("--daily-flow-month-row-height", `${rowHeight}px`);
         const visible = Math.max(1, Math.floor((rowHeight - 42) / 17));
-        if (visible !== this.monthVisibleTaskCount) {
+        if (!this.activeTaskComposer && visible !== this.monthVisibleTaskCount) {
           this.monthVisibleTaskCount = visible;
           this.render();
         }
@@ -1910,6 +1920,30 @@ class DailyFlowView extends ItemView {
     return row;
   }
 
+  openMobileQuickAdd(now = new Date()) {
+    const dueDate = this.section === "calendar"
+      ? this.mobileAgendaDate || core.formatLocalDate(core.addDays(now, 1))
+      : core.formatLocalDate(now);
+    this.openTaskModal({ dueDate });
+  }
+
+  fitMobileComposer(layer) {
+    const viewport = layer.ownerDocument.defaultView.visualViewport;
+    if (!viewport) return;
+    const fit = () => {
+      const bottom = layer.parentElement.getBoundingClientRect().bottom;
+      layer.style.bottom = Math.max(0, bottom - viewport.offsetTop - viewport.height) + "px";
+    };
+    viewport.addEventListener("resize", fit);
+    viewport.addEventListener("scroll", fit);
+    this.stopComposerViewport = () => {
+      viewport.removeEventListener("resize", fit);
+      viewport.removeEventListener("scroll", fit);
+      this.stopComposerViewport = null;
+    };
+    fit();
+  }
+
   openTaskModal(task) {
     if (task.id) {
       this.openTaskDetail(task, task.anchor);
@@ -1935,6 +1969,7 @@ class DailyFlowView extends ItemView {
     const layer = createEl("div", "daily-flow-detail-layer daily-flow-composer-layer");
     layer.addEventListener("click", async (event) => {
       if (event.target === layer) {
+        if (Platform.isMobile && this.closeFloatingPopup) return this.closeFloatingPopup();
         await this.saveTaskComposer(false);
       }
     });
@@ -1942,25 +1977,45 @@ class DailyFlowView extends ItemView {
     const card = createEl("section", "daily-flow-modal-card");
     card.addEventListener("click", (event) => event.stopPropagation());
 
-    const header = createEl("div", "daily-flow-modal-header");
     const dateButton = createEl("button", "daily-flow-modal-date");
-    const dateLabel = createEl("span", "", formatChineseDate(draft.dueDate) + scheduleLabel(draft.schedule));
+    const dateLabel = createEl("span");
+    const updateDate = () => {
+      const { dueDate, schedule } = draft;
+      let label = formatChineseDate(dueDate);
+      if (Platform.isMobile) {
+        const date = core.parseLocalDate(dueDate);
+        const diff = date ? core.daysBetween(new Date(), date) : null;
+        if (date) {
+          if (diff === 0) label = "今天";
+          else if (diff === 1) label = "明天";
+          else if (Math.abs(diff) < 7) label = date.toLocaleDateString("zh-CN", { weekday: "short" });
+          else label = date.toLocaleDateString("zh-CN", { month: "long", day: "numeric" });
+        }
+        dateButton.setAttribute("aria-label", "设置日期和时间 · " + (dueDate || "无日期") + scheduleLabel(schedule));
+        dateButton.classList.toggle("is-overdue", diff < 0);
+      }
+      dateLabel.textContent = label + scheduleLabel(schedule);
+    };
+    updateDate();
     dateButton.append(createTickTickIcon("calendar-days"), dateLabel);
     dateButton.type = "button";
     dateButton.addEventListener("click", () => this.renderDetailDatePicker(dateButton, draft.dueDate, (value, schedule) => {
       draft.schedule = schedule;
       draft.dueDate = value;
-      dateLabel.textContent = value ? formatChineseDate(value) + scheduleLabel(schedule) : "无日期";
+      updateDate();
     }, draft.schedule));
-    header.appendChild(dateButton);
-    header.appendChild(createTickTickIcon("flag"));
-    card.appendChild(header);
+    if (!Platform.isMobile) {
+      const header = createEl("div", "daily-flow-modal-header");
+      header.append(dateButton, createTickTickIcon("flag"));
+      card.appendChild(header);
+    }
 
     const body = createEl("div", "daily-flow-modal-body");
     const titleRow = createEl("div", "daily-flow-modal-title-row");
     const title = createEl("input", "daily-flow-modal-title");
     title.type = "text";
     title.placeholder = "准备做什么？";
+    title.setAttribute("aria-label", title.placeholder);
     title.value = draft.title;
     title.addEventListener("input", () => {
       draft.title = title.value;
@@ -1976,26 +2031,49 @@ class DailyFlowView extends ItemView {
       }
     });
 
-    const checklistToggle = createTaskChecklistToggle();
-    titleRow.append(title, checklistToggle);
+    titleRow.appendChild(title);
     body.appendChild(titleRow);
-    body.appendChild(this.renderTaskMarkdownBody(draft, checklistToggle, (changes) => {
-      Object.assign(draft, changes);
-    }));
+    const showDetails = () => {
+      const checklistToggle = createTaskChecklistToggle();
+      titleRow.appendChild(checklistToggle);
+      body.appendChild(this.renderTaskMarkdownBody(draft, checklistToggle, changes => {
+        Object.assign(draft, changes);
+      }));
+    };
     card.appendChild(body);
 
     const footer = createEl("div", "daily-flow-modal-actions");
-    footer.appendChild(createEl("span", "daily-flow-modal-list", "▣ 收集箱"));
     if (Platform.isMobile) {
-      const save = createEl("button", "daily-flow-primary-button", "保存");
+      title.enterKeyHint = "done";
+      card.setAttribute("role", "dialog");
+      card.setAttribute("aria-label", "添加任务");
+      const more = createButton("", "更多选项", false);
+      more.appendChild(getIcon("ellipsis"));
+      const expand = () => {
+        draft.expanded = true;
+        card.addClass("is-expanded");
+        showDetails();
+        more.remove();
+      };
+      const save = createButton("", "保存", false);
+      save.addClass("daily-flow-mobile-save");
+      save.appendChild(getIcon("arrow-up"));
+      save.disabled = !title.value.trim();
+      title.addEventListener("input", () => { save.disabled = !title.value.trim(); });
       save.addEventListener("click", () => this.saveTaskComposer(true));
-      footer.appendChild(save);
+      footer.append(dateButton, more, save);
+      more.addEventListener("click", expand);
+      if (draft.expanded) expand();
+    } else {
+      showDetails();
+      footer.appendChild(createEl("span", "daily-flow-modal-list", "▣ 收集箱"));
     }
     card.appendChild(footer);
     layer.appendChild(card);
     main.appendChild(layer);
+    if (Platform.isMobile) this.fitMobileComposer(layer);
     this.positionTaskPopover(layer, card, draft.anchor);
-    title.focus();
+    title.focus({ preventScroll: Platform.isMobile });
   }
 
   positionTaskPopover(layer, card, anchor) {
