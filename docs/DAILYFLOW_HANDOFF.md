@@ -12,17 +12,17 @@ This section overrides any older preview wording later in this file.
 ## Current Baseline
 
 - Project: DailyFlow Obsidian plugin.
-- Current release and default baseline for parallel feature work: tag `0.10.1`.
+- Current release and default baseline for parallel feature work: tag `1.0.0`.
 - Do not push to GitHub or create a GitHub Release until Frank explicitly says the feature batch is finished.
 - Local Obsidian plugin directory:
   `/Users/frank/Library/CloudStorage/OneDrive-个人/5 others/ob/.obsidian/plugins/daily-flow/`
 
-## Calendar preview after 0.10.1
+## 1.0.0 Changes
 
 - `feature/calendar-views` adds Feishu primary calendar sync on Windows and macOS. In Feishu, grant user scopes `calendar:calendar:read`, `calendar:calendar.event:create`, `calendar:calendar.event:update`, `calendar:calendar.event:delete` and `offline_access`. Register `http://127.0.0.1:47653/callback` and publish the app version. Enter App ID and App Secret in DailyFlow settings on each desktop, then sign in through the browser.
 - Feishu S256 login uses the v2 JSON code exchange to address error 20049. Refresh uses v3, which accepts both v2 and v3 refresh tokens.
 - Optional iPhone setup under Apple 日历同步 requests `calendar:settings.caldav:create` on first use. Publish the additional user scope in Feishu before generating credentials. The plugin verifies the same primary calendar during consent and only displays the CalDAV password in the current dialog.
-- Timed tasks use a five-minute reminder. Event IDs are local to each primary calendar. `src/feishu-calendar.test.js` uses a loopback callback and simulated API responses. Verify real consent, event updates and iPhone notifications with the user's account.
+- See the [1.0.0 release notes](../release-notes/1.0.0.md) for setup. Timed tasks use a five-minute reminder. Event IDs are local to each primary calendar. Feishu team sign-in was confirmed on macOS. Tests use a loopback callback and simulated API responses. Windows sign-in, live CalDAV generation and iPhone notifications still need device verification.
 
 ## 0.10.1 Changes
 
