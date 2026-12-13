@@ -31211,19 +31211,22 @@ var require_google_calendar = __commonJS({
         this.saveSecrets({ client });
         this.write("configured", true);
       }
+      authorizeClient(client, provider = this.provider) {
+        return authorize({
+          client,
+          provider,
+          request: this.request,
+          signal: this.login.signal,
+          openBrowser: (url) => (window.electron?.shell || window.require("electron").shell).openExternal(url)
+        });
+      }
       async connect() {
         if (this.login || this.running) throw new Error("\u8BF7\u7B49\u5F85\u5F53\u524D\u64CD\u4F5C\u7ED3\u675F\u3002");
         const { client = this.defaultClient } = this.secrets();
         if (!client) throw new Error("\u8BF7\u5148\u914D\u7F6E " + this.provider.name + " \u684C\u9762\u5BA2\u6237\u7AEF\u3002");
         this.login = new AbortController();
         try {
-          const tokens = await authorize({
-            client,
-            provider: this.provider,
-            request: this.request,
-            signal: this.login.signal,
-            openBrowser: (url) => (window.electron?.shell || window.require("electron").shell).openExternal(url)
-          });
+          const tokens = await this.authorizeClient(client);
           if (this.closed) return;
           this.saveSecrets({ client, refresh_token: tokens.refresh_token });
           this.cacheToken(tokens);
@@ -31432,6 +31435,8 @@ var require_feishu_calendar = __commonJS({
       "calendar:calendar.event:update",
       "calendar:calendar.event:delete"
     ];
+    var CALDAV_SCOPE = "calendar:settings.caldav:create";
+    var CALDAV_HINT = "\u8BF7\u5728\u98DE\u4E66\u5F00\u653E\u5E73\u53F0\u5F00\u901A\u7528\u6237\u8EAB\u4EFD\u6743\u9650 " + CALDAV_SCOPE + "\uFF0C\u53D1\u5E03\u7248\u672C\u540E\u91CD\u8BD5\u3002";
     function responseBody(response) {
       try {
         return response.json || {};
@@ -31504,7 +31509,7 @@ var require_feishu_calendar = __commonJS({
     }
     var FeishuCalendar2 = class extends CalendarSync {
       constructor(plugin, request) {
-        super(plugin, request, FEISHU, "https://open.feishu.cn/open-apis/calendar/v4/calendars");
+        super(plugin, request, FEISHU, "https://open.feishu.cn/open-apis/calendar/v4");
       }
       get redirect() {
         return "http://" + FEISHU.host + ":" + FEISHU.port + "/callback";
@@ -31521,13 +31526,65 @@ var require_feishu_calendar = __commonJS({
         const hint = response.status === 403 || code === 99991672 ? "\u8BF7\u68C0\u67E5\u7528\u6237\u8EAB\u4EFD\u6743\u9650\u53CA\u5E94\u7528\u7248\u672C\u662F\u5426\u5DF2\u53D1\u5E03\u3002" : "\u8BF7\u68C0\u67E5\u7F51\u7EDC\u548C\u65E5\u5386\u6388\u6743\u540E\u91CD\u8BD5\u3002";
         throw new Error("\u98DE\u4E66\u65E5\u5386\u8BF7\u6C42\u5931\u8D25\uFF08" + (code || response.status) + "\uFF09\uFF0C" + hint);
       }
+      cacheToken(tokens) {
+        super.cacheToken(tokens);
+        this.canGenerateCalDav = tokens.scope.split(" ").includes(CALDAV_SCOPE);
+      }
+      primaryId(response) {
+        const primary = this.result(response).calendars?.find((item) => item.calendar?.type === "primary")?.calendar;
+        if (!primary?.calendar_id || primary.is_deleted) throw new Error("\u672A\u627E\u5230\u53EF\u7528\u7684\u98DE\u4E66\u4E3B\u65E5\u5386\uFF0C\u8BF7\u68C0\u67E5\u767B\u5F55\u8D26\u53F7\u3002");
+        return primary.calendar_id;
+      }
+      sync() {
+        if (this.generatingCalDav) {
+          this.pending = true;
+          return;
+        }
+        return super.sync();
+      }
+      async generateCalDav() {
+        if (this.login || this.running) throw new Error("\u8BF7\u7B49\u5F85\u5F53\u524D\u65E5\u5386\u64CD\u4F5C\u7ED3\u675F\u3002");
+        if (!this.read("connected") || !this.enabled) throw new Error("\u8BF7\u5148\u8FDE\u63A5\u5E76\u542F\u7528\u98DE\u4E66\u65E5\u5386\u3002");
+        this.generatingCalDav = true;
+        this.login = new AbortController();
+        try {
+          const current = this.primaryId(await this.call("POST", "/calendars/primary", {}));
+          if (this.closed || !this.enabled) throw new Error("\u65E5\u5386\u540C\u6B65\u5DF2\u6682\u505C");
+          if (!this.canGenerateCalDav) {
+            const { client } = this.secrets();
+            const tokens = await this.authorizeClient(client, { ...FEISHU, scope: FEISHU.scope + " " + CALDAV_SCOPE });
+            if (!tokens.scope.split(" ").includes(CALDAV_SCOPE)) throw new Error(CALDAV_HINT);
+            const verified = await this.request({
+              url: this.endpoint + "/calendars/primary",
+              method: "POST",
+              throw: false,
+              headers: { Authorization: "Bearer " + tokens.access_token },
+              contentType: "application/json",
+              body: "{}"
+            });
+            if (this.primaryId(verified) !== current) throw new Error("\u8BF7\u4F7F\u7528\u5DF2\u8FDE\u63A5\u98DE\u4E66\u4E3B\u65E5\u5386\u7684\u540C\u4E00\u56E2\u961F\u8D26\u53F7\u6388\u6743\u3002");
+            if (this.closed) throw new Error("\u65E5\u5386\u6388\u6743\u5DF2\u53D6\u6D88\u3002");
+            this.saveSecrets({ client, refresh_token: tokens.refresh_token });
+            this.cacheToken(tokens);
+          }
+          const response = await this.call("POST", "/settings/generate_caldav_conf", { device_name: "iPhone" });
+          if (response.status === 403 || responseBody(response).code === 99991672) throw new Error(CALDAV_HINT);
+          const data = this.result(response);
+          if (![data.server_address, data.user_name, data.password].every((value) => typeof value === "string" && value.trim())) {
+            throw new Error("\u98DE\u4E66\u8FD4\u56DE\u7684 CalDAV \u914D\u7F6E\u4E0D\u5B8C\u6574\uFF0C\u8BF7\u91CD\u8BD5\u3002");
+          }
+          return data;
+        } finally {
+          this.login = null;
+          this.generatingCalDav = false;
+          if (this.pending) this.sync();
+        }
+      }
       async drain() {
         if (!this.token || Date.now() >= this.expires || this.ledgerKey === "events") {
-          const data = this.result(await this.call("POST", "/primary", {}));
-          const primary = data.calendars?.find((item) => item.calendar?.type === "primary")?.calendar;
-          if (!primary?.calendar_id || primary.is_deleted) throw new Error("\u672A\u627E\u5230\u53EF\u7528\u7684\u98DE\u4E66\u4E3B\u65E5\u5386\uFF0C\u8BF7\u68C0\u67E5\u767B\u5F55\u8D26\u53F7\u3002");
-          this.path = "/" + encodeURIComponent(primary.calendar_id) + "/events";
-          this.ledgerKey = "events-" + primary.calendar_id;
+          const id = this.primaryId(await this.call("POST", "/calendars/primary", {}));
+          this.path = "/calendars/" + encodeURIComponent(id) + "/events";
+          this.ledgerKey = "events-" + id;
           this.ledger = this.read(this.ledgerKey) || {};
         }
         await super.drain();
@@ -36745,6 +36802,42 @@ var DailyFlowSettingTab = class extends PluginSettingTab {
     };
     modal.open();
   }
+  showCalDavConfig(config) {
+    const modal = new Modal(this.app);
+    modal.titleEl.setText("iPhone \u65E5\u5386\u914D\u7F6E");
+    const content = modal.contentEl;
+    content.createEl("p", { text: "\u5728 iPhone \u7684\u300C\u8BBE\u7F6E \u2192 App \u2192 \u65E5\u5386 \u2192 \u65E5\u5386\u8D26\u6237 \u2192 \u6DFB\u52A0\u8D26\u6237 \u2192 \u5176\u4ED6\u300D\u4E2D\u9009\u62E9 CalDAV \u8D26\u6237\u3002\u8BF7\u5728\u5173\u95ED\u6B64\u7A97\u53E3\u524D\u586B\u597D\u4EE5\u4E0B\u4FE1\u606F\u3002" });
+    const inputs = [];
+    for (const [label, key] of [["\u670D\u52A1\u5668", "server_address"], ["\u7528\u6237\u540D", "user_name"], ["\u5BC6\u7801", "password"]]) {
+      const row = new Setting(content).setName(label);
+      const input = row.controlEl.createEl("input");
+      input.type = key === "password" ? "password" : "text";
+      input.readOnly = true;
+      input.autocomplete = "off";
+      input.setAttribute("aria-label", label);
+      input.value = config[key];
+      inputs.push(input);
+      if (key === "password") {
+        row.addButton((button) => button.setButtonText("\u663E\u793A").onClick(() => {
+          input.type = input.type === "password" ? "text" : "password";
+          button.setButtonText(input.type === "password" ? "\u663E\u793A" : "\u9690\u85CF");
+        }));
+      }
+      row.addButton((button) => button.setButtonText("\u590D\u5236").setTooltip("\u590D\u5236" + label).onClick(async () => {
+        try {
+          await navigator.clipboard.writeText(input.value);
+          new Notice(label + "\u5DF2\u590D\u5236");
+        } catch {
+          new Notice("\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u624B\u52A8\u9009\u62E9\u5E76\u590D\u5236" + label + "\u3002");
+        }
+      }));
+    }
+    modal.onClose = () => {
+      for (const input of inputs) input.value = "";
+      content.empty();
+    };
+    modal.open();
+  }
   showCalendar(container, calendar) {
     const name = calendar.provider.name;
     const connected = calendar.read("connected");
@@ -36805,6 +36898,19 @@ var DailyFlowSettingTab = class extends PluginSettingTab {
       setting.addToggle((toggle) => toggle.setValue(calendar.enabled).setTooltip("\u542F\u7528 " + name + " \u65E5\u5386\u540C\u6B65").onChange((enabled) => run(() => calendar.setEnabled(enabled))));
       setting.addButton((b) => b.setDisabled(!calendar.enabled).setButtonText("\u7ACB\u5373\u540C\u6B65").onClick(() => run(() => calendar.sync())));
       setting.addButton((b) => b.setButtonText("\u65AD\u5F00\u8FDE\u63A5").onClick(() => run(() => calendar.disconnect())));
+      if (calendar instanceof FeishuCalendar) {
+        new Setting(container).setName("Apple \u65E5\u5386\u540C\u6B65").setDesc("\u9996\u6B21\u751F\u6210\u9700\u5728\u98DE\u4E66\u5F00\u901A\u5E76\u53D1\u5E03 calendar:settings.caldav:create \u7528\u6237\u6743\u9650\uFF0C\u518D\u7528\u540C\u4E00\u56E2\u961F\u8D26\u53F7\u6388\u6743\u3002").addButton((button) => button.setButtonText("\u751F\u6210 CalDAV \u914D\u7F6E").setDisabled(!calendar.enabled || calendar.generatingCalDav === true).onClick(async () => {
+          button.setDisabled(true).setButtonText("\u6B63\u5728\u751F\u6210\u2026");
+          try {
+            const config = await calendar.generateCalDav();
+            if (!calendar.closed) this.showCalDavConfig(config);
+          } catch (error) {
+            if (!calendar.closed) new Notice(error.message || "\u751F\u6210 CalDAV \u914D\u7F6E\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5\u3002");
+          } finally {
+            if (!calendar.closed) this.display();
+          }
+        }));
+      }
     }
   }
   display() {

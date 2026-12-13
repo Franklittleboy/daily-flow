@@ -53,14 +53,17 @@ class CalendarSync {
     this.saveSecrets({ client });
     this.write("configured", true);
   }
+  authorizeClient(client, provider = this.provider) {
+    return authorize({ client, provider, request: this.request, signal: this.login.signal,
+      openBrowser: url => (window.electron?.shell || window.require("electron").shell).openExternal(url) });
+  }
   async connect() {
     if (this.login || this.running) throw new Error("请等待当前操作结束。");
     const { client = this.defaultClient } = this.secrets();
     if (!client) throw new Error("请先配置 " + this.provider.name + " 桌面客户端。");
     this.login = new AbortController();
     try {
-      const tokens = await authorize({ client, provider: this.provider, request: this.request, signal: this.login.signal,
-        openBrowser: url => (window.electron?.shell || window.require("electron").shell).openExternal(url) });
+      const tokens = await this.authorizeClient(client);
       if (this.closed) return;
       this.saveSecrets({ client, refresh_token: tokens.refresh_token });
       this.cacheToken(tokens);

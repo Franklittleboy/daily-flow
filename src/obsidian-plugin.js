@@ -3475,6 +3475,41 @@ class DailyFlowSettingTab extends PluginSettingTab {
     modal.open();
   }
 
+  showCalDavConfig(config) {
+    const modal = new Modal(this.app);
+    modal.titleEl.setText("iPhone 日历配置");
+    const content = modal.contentEl;
+    content.createEl("p", { text: "在 iPhone 的「设置 → App → 日历 → 日历账户 → 添加账户 → 其他」中选择 CalDAV 账户。请在关闭此窗口前填好以下信息。" });
+    const inputs = [];
+    for (const [label, key] of [["服务器", "server_address"], ["用户名", "user_name"], ["密码", "password"]]) {
+      const row = new Setting(content).setName(label);
+      const input = row.controlEl.createEl("input");
+      input.type = key === "password" ? "password" : "text";
+      input.readOnly = true;
+      input.autocomplete = "off";
+      input.setAttribute("aria-label", label);
+      input.value = config[key];
+      inputs.push(input);
+      if (key === "password") {
+        row.addButton(button => button.setButtonText("显示").onClick(() => {
+          input.type = input.type === "password" ? "text" : "password";
+          button.setButtonText(input.type === "password" ? "显示" : "隐藏");
+        }));
+      }
+      row.addButton(button => button.setButtonText("复制").setTooltip("复制" + label).onClick(async () => {
+        try {
+          await navigator.clipboard.writeText(input.value);
+          new Notice(label + "已复制");
+        } catch { new Notice("复制失败，请手动选择并复制" + label + "。"); }
+      }));
+    }
+    modal.onClose = () => {
+      for (const input of inputs) input.value = "";
+      content.empty();
+    };
+    modal.open();
+  }
+
   showCalendar(container, calendar) {
     const name = calendar.provider.name;
     const connected = calendar.read("connected");
@@ -3530,6 +3565,22 @@ class DailyFlowSettingTab extends PluginSettingTab {
         .onChange(enabled => run(() => calendar.setEnabled(enabled))));
       setting.addButton(b => b.setDisabled(!calendar.enabled).setButtonText("立即同步").onClick(() => run(() => calendar.sync())));
       setting.addButton(b => b.setButtonText("断开连接").onClick(() => run(() => calendar.disconnect())));
+      if (calendar instanceof FeishuCalendar) {
+        new Setting(container).setName("Apple 日历同步")
+          .setDesc("首次生成需在飞书开通并发布 calendar:settings.caldav:create 用户权限，再用同一团队账号授权。")
+          .addButton(button => button.setButtonText("生成 CalDAV 配置")
+            .setDisabled(!calendar.enabled || calendar.generatingCalDav === true).onClick(async () => {
+              button.setDisabled(true).setButtonText("正在生成…");
+              try {
+                const config = await calendar.generateCalDav();
+                if (!calendar.closed) this.showCalDavConfig(config);
+              } catch (error) {
+                if (!calendar.closed) new Notice(error.message || "生成 CalDAV 配置失败，请重试。");
+              } finally {
+                if (!calendar.closed) this.display();
+              }
+            }));
+      }
     }
   }
 

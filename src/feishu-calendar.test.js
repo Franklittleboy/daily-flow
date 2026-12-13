@@ -94,6 +94,70 @@ test("Feishu identifies a PKCE rejection without exposing the response body", ()
     /PKCE.*20049/.test(error.message) && !/应用发布|private/.test(error.message));
 });
 
+test("CalDAV requests extra consent on demand, verifies the account and keeps credentials out of storage", async () => {
+  const { plugin, local } = fixture();
+  plugin.data.tasks = [];
+  const credentials = { server_address: "caldav.feishu.cn", user_name: "fixture-user", password: "fixture-password" };
+  const scope = "calendar:settings.caldav:create";
+  let account = "wrong";
+  let generated = 0;
+  let authorizations = 0;
+  const calendar = new FeishuCalendar(plugin, async req => {
+    if (req.url.endsWith("/primary")) {
+      return primary(req.headers.Authorization === "Bearer original" ? "mine" : account);
+    }
+    assert.equal(req.url, "https://open.feishu.cn/open-apis/calendar/v4/settings/generate_caldav_conf");
+    assert.equal(req.method, "POST");
+    assert.equal(req.headers.Authorization, "Bearer upgraded");
+    assert.deepEqual(JSON.parse(req.body), { device_name: "iPhone" });
+    generated++;
+    return ok(credentials);
+  });
+  const client = { client_id: "cli_test", client_secret: "fixture" };
+  calendar.saveSecrets({ client, refresh_token: "first" });
+  calendar.write("connected", true);
+  assert.ok(!calendar.provider.scope.includes(scope));
+  calendar.cacheToken({ access_token: "original", scope: calendar.provider.scope, expires_in: 3600 });
+  calendar.authorizeClient = async (saved, provider) => {
+    authorizations++;
+    assert.deepEqual(saved, client);
+    assert.equal(provider.scope, calendar.provider.scope + " " + scope);
+    return { access_token: "upgraded", refresh_token: "second", scope: provider.scope, expires_in: 3600 };
+  };
+  await assert.rejects(calendar.generateCalDav(), /同一团队/);
+  assert.equal(calendar.secrets().refresh_token, "first");
+  assert.equal(generated, 0);
+  account = "mine";
+  const pending = calendar.generateCalDav();
+  calendar.sync();
+  await assert.rejects(calendar.generateCalDav(), /等待/);
+  assert.deepEqual(await pending, credentials);
+  await calendar.running;
+  assert.equal(calendar.status, "已同步到主日历");
+  assert.equal(calendar.secrets().refresh_token, "second");
+  assert.deepEqual(await calendar.generateCalDav(), credentials);
+  assert.equal(authorizations, 2);
+  assert.equal(generated, 2);
+  assert.ok(!JSON.stringify([...local]).includes(credentials.password));
+  assert.ok(!JSON.stringify(calendar.secrets()).includes(credentials.password));
+});
+
+test("CalDAV handles insufficient permission and incomplete data without leaking secrets", async () => {
+  const { plugin } = fixture();
+  let response = { status: 403, json: { code: 99991672, msg: "private" } };
+  const calendar = new FeishuCalendar(plugin, async req => req.url.endsWith("/primary") ? primary("mine") : response);
+  await assert.rejects(calendar.generateCalDav(), /连接并启用/);
+  calendar.write("connected", true);
+  calendar.cacheToken({ access_token: "fixture", expires_in: 3600,
+    scope: calendar.provider.scope + " calendar:settings.caldav:create" });
+  await assert.rejects(calendar.generateCalDav(), error =>
+    error.message.includes("calendar:settings.caldav:create") && !error.message.includes("private"));
+  response = ok({ password: "private" });
+  await assert.rejects(calendar.generateCalDav(), /配置不完整/);
+  await calendar.setEnabled(false);
+  await assert.rejects(calendar.generateCalDav(), /连接并启用/);
+});
+
 test("Feishu rejects partial consent and explains missing refresh permission", () => {
   const { provider } = new FeishuCalendar(fixture().plugin);
   const json = { code: 0, access_token: "fixture", expires_in: 3600, scope: "calendar:calendar:read" };

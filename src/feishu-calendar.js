@@ -2,6 +2,8 @@ const { CalendarSync } = require("./google-calendar");
 
 const SCOPES = ["calendar:calendar:read", "calendar:calendar.event:create",
   "calendar:calendar.event:update", "calendar:calendar.event:delete"];
+const CALDAV_SCOPE = "calendar:settings.caldav:create";
+const CALDAV_HINT = "请在飞书开放平台开通用户身份权限 " + CALDAV_SCOPE + "，发布版本后重试。";
 
 function responseBody(response) {
   try { return response.json || {}; }
@@ -67,7 +69,7 @@ function feishuEvent(event) {
 
 class FeishuCalendar extends CalendarSync {
   constructor(plugin, request) {
-    super(plugin, request, FEISHU, "https://open.feishu.cn/open-apis/calendar/v4/calendars");
+    super(plugin, request, FEISHU, "https://open.feishu.cn/open-apis/calendar/v4");
   }
 
   get redirect() { return "http://" + FEISHU.host + ":" + FEISHU.port + "/callback"; }
@@ -87,13 +89,64 @@ class FeishuCalendar extends CalendarSync {
     throw new Error("飞书日历请求失败（" + (code || response.status) + "），" + hint);
   }
 
+  cacheToken(tokens) {
+    super.cacheToken(tokens);
+    this.canGenerateCalDav = tokens.scope.split(" ").includes(CALDAV_SCOPE);
+  }
+
+  primaryId(response) {
+    const primary = this.result(response).calendars?.find(item => item.calendar?.type === "primary")?.calendar;
+    if (!primary?.calendar_id || primary.is_deleted) throw new Error("未找到可用的飞书主日历，请检查登录账号。");
+    return primary.calendar_id;
+  }
+
+  sync() {
+    // A refresh token is single-use. Queue task changes during the extra authorization.
+    if (this.generatingCalDav) {
+      this.pending = true;
+      return;
+    }
+    return super.sync();
+  }
+
+  async generateCalDav() {
+    if (this.login || this.running) throw new Error("请等待当前日历操作结束。");
+    if (!this.read("connected") || !this.enabled) throw new Error("请先连接并启用飞书日历。");
+    this.generatingCalDav = true;
+    this.login = new AbortController();
+    try {
+      const current = this.primaryId(await this.call("POST", "/calendars/primary", {}));
+      if (this.closed || !this.enabled) throw new Error("日历同步已暂停");
+      if (!this.canGenerateCalDav) {
+        const { client } = this.secrets();
+        const tokens = await this.authorizeClient(client, { ...FEISHU, scope: FEISHU.scope + " " + CALDAV_SCOPE });
+        if (!tokens.scope.split(" ").includes(CALDAV_SCOPE)) throw new Error(CALDAV_HINT);
+        const verified = await this.request({ url: this.endpoint + "/calendars/primary", method: "POST", throw: false,
+          headers: { Authorization: "Bearer " + tokens.access_token }, contentType: "application/json", body: "{}" });
+        if (this.primaryId(verified) !== current) throw new Error("请使用已连接飞书主日历的同一团队账号授权。");
+        if (this.closed) throw new Error("日历授权已取消。");
+        this.saveSecrets({ client, refresh_token: tokens.refresh_token });
+        this.cacheToken(tokens);
+      }
+      const response = await this.call("POST", "/settings/generate_caldav_conf", { device_name: "iPhone" });
+      if (response.status === 403 || responseBody(response).code === 99991672) throw new Error(CALDAV_HINT);
+      const data = this.result(response);
+      if (![data.server_address, data.user_name, data.password].every(value => typeof value === "string" && value.trim())) {
+        throw new Error("飞书返回的 CalDAV 配置不完整，请重试。");
+      }
+      return data;
+    } finally {
+      this.login = null;
+      this.generatingCalDav = false;
+      if (this.pending) this.sync();
+    }
+  }
+
   async drain() {
     if (!this.token || Date.now() >= this.expires || this.ledgerKey === "events") {
-      const data = this.result(await this.call("POST", "/primary", {}));
-      const primary = data.calendars?.find(item => item.calendar?.type === "primary")?.calendar;
-      if (!primary?.calendar_id || primary.is_deleted) throw new Error("未找到可用的飞书主日历，请检查登录账号。");
-      this.path = "/" + encodeURIComponent(primary.calendar_id) + "/events";
-      this.ledgerKey = "events-" + primary.calendar_id;
+      const id = this.primaryId(await this.call("POST", "/calendars/primary", {}));
+      this.path = "/calendars/" + encodeURIComponent(id) + "/events";
+      this.ledgerKey = "events-" + id;
       this.ledger = this.read(this.ledgerKey) || {};
     }
     await super.drain();
