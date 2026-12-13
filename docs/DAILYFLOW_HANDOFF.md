@@ -12,15 +12,16 @@ This section overrides any older preview wording later in this file.
 ## Current Baseline
 
 - Project: DailyFlow Obsidian plugin.
-- Current release and default baseline for parallel feature work: tag `1.0.1`.
+- Current release and default baseline for parallel feature work: tag `1.0.2`.
 - Do not push to GitHub or create a GitHub Release until Frank explicitly says the feature batch is finished.
 - Local Obsidian plugin directory:
   `/Users/frank/Library/CloudStorage/OneDrive-个人/5 others/ob/.obsidian/plugins/daily-flow/`
 
-## 手机端快速新增待办 · 2026-12-13
+## 1.0.2 手机端新增和飞书同步修复 · 2026-12-13
 
-- `feature/mobile-layout` 在 `src/obsidian-plugin.js`、`styles.css` 和构建产物 `main.js` 中调整手机端新增入口。任务页默认今天，日历默认明天。展开某天的日程后使用所选日期，收起或翻月后恢复默认。
+- `feature/mobile-layout` 的 `c4049be` 在 `src/obsidian-plugin.js`、`styles.css` 和构建产物 `main.js` 中调整手机端新增入口。任务页默认今天，日历默认明天。展开某天的日程后使用所选日期，收起或翻月后恢复默认。
 - 测试见 `src/mobile-layout.test.js`。在 Chromium 模拟手机上验证了滚动、日期选择、保存、正文和检查事项。iPhone 和 Android 仍需实机检查软键盘与 Obsidian 底栏避让。
+- `feature/calendar-views` 的 `ce3bbd6` 在 `src/feishu-calendar.js`、`src/feishu-links.js` 和构建产物 `main.js` 中修复飞书日程被删除后的同步及跨设备更新。测试见 `src/feishu-calendar.test.js` 和 `src/feishu-mobile.test.js`。真实飞书账号仍需复测。
 
 ## 1.0.1 手机端飞书同步
 

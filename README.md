@@ -4,7 +4,7 @@
 
 待办和专注记录保存在当前笔记库中。**不连接任何日历账号，也能离线使用任务、日历和专注功能。**
 
-[下载最新版](https://github.com/Franklittleboy/daily-flow/releases/latest) · [1.0.1 版本说明](https://github.com/Franklittleboy/daily-flow/releases/tag/1.0.1) · [更新日志](https://github.com/Franklittleboy/daily-flow/blob/1.0.1/CHANGELOG.md)
+[下载最新版](https://github.com/Franklittleboy/daily-flow/releases/latest) · [1.0.2 版本说明](https://github.com/Franklittleboy/daily-flow/releases/tag/1.0.2) · [更新日志](https://github.com/Franklittleboy/daily-flow/blob/1.0.2/CHANGELOG.md)
 
 ## 安装与升级
 
@@ -88,10 +88,10 @@ Windows 和 macOS 可在「设置 → DailyFlow」连接以下三个日历，支
 
 ## 本地开发
 
-准备好 Git、Node.js 和 pnpm 后，可用以下命令下载 [1.0.1 源码](https://github.com/Franklittleboy/daily-flow/tree/1.0.1)、构建插件并运行测试。
+准备好 Git、Node.js 和 pnpm 后，可用以下命令下载 1.0.2 源码、构建插件并运行测试。[查看源码](https://github.com/Franklittleboy/daily-flow/tree/1.0.2)
 
 ```bash
-git clone --branch 1.0.1 --depth 1 https://github.com/Franklittleboy/daily-flow.git
+git clone --branch 1.0.2 --depth 1 https://github.com/Franklittleboy/daily-flow.git
 cd daily-flow
 pnpm install --frozen-lockfile
 pnpm run build
