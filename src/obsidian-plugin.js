@@ -1,4 +1,4 @@
-const { requestUrl, getIcon, ItemView, Menu, Notice, Platform, Plugin, PluginSettingTab, Setting } = require("obsidian");
+const { requestUrl, getIcon, ItemView, Menu, Modal, Notice, Platform, Plugin, PluginSettingTab, Setting } = require("obsidian");
 const { history, historyKeymap, defaultKeymap, indentWithTab } = require("@codemirror/commands");
 const { markdown } = require("@codemirror/lang-markdown");
 const { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } = require("@codemirror/state");
@@ -7,6 +7,7 @@ const core = require("./core");
 const tomatoIcon = require("./focus-tomato");
 const { renderFocusTrend } = require("./focus-trend");
 const { GoogleCalendar, OutlookCalendar } = require("./google-calendar");
+const { FeishuCalendar } = require("./feishu-calendar");
 const {
   FocusTimerController,
   formatSeconds
@@ -131,7 +132,8 @@ class DailyFlowPlugin extends Plugin {
 
     if (Platform.isDesktopApp && (Platform.isWin || Platform.isMacOS)) {
       const googleClient = typeof DAILYFLOW_GOOGLE_DESKTOP_CLIENT === "undefined" ? null : DAILYFLOW_GOOGLE_DESKTOP_CLIENT;
-      this.calendars = [new GoogleCalendar(this, requestUrl, googleClient), new OutlookCalendar(this, requestUrl)];
+      this.calendars = [new GoogleCalendar(this, requestUrl, googleClient), new OutlookCalendar(this, requestUrl),
+        new FeishuCalendar(this, requestUrl)];
       this.registerInterval(window.setInterval(() => this.syncCalendars(), 60000));
       this.syncCalendars();
     }
@@ -3447,6 +3449,32 @@ class DailyFlowSettingTab extends PluginSettingTab {
     this.plugin = plugin;
   }
 
+  configureFeishu(calendar, run) {
+    const modal = new Modal(this.app);
+    modal.titleEl.setText("连接飞书日历");
+    const content = modal.contentEl;
+    content.createEl("p", { text: "从飞书开放平台的「凭证与基础信息」复制应用凭证。凭证加密保存在本机。" });
+    let appId, secret;
+    new Setting(content).setName("App ID").addText(field => {
+      appId = field.setPlaceholder("cli_…").inputEl;
+    });
+    new Setting(content).setName("App Secret").addText(field => {
+      secret = field.inputEl;
+      secret.type = "password";
+      secret.autocomplete = "off";
+    });
+    content.createEl("p", { text: "请开通日历用户权限和 offline_access，在「安全设置」添加以下重定向 URL 后发布版本。" });
+    content.createEl("code", { text: calendar.redirect });
+    new Setting(content).addButton(button => button.setCta().setButtonText("保存并登录飞书").onClick(() => {
+      try { calendar.importClient({ appId: appId.value, secret: secret.value }); }
+      catch (error) { new Notice(error.message); return; }
+      modal.close();
+      run(() => calendar.connect());
+    }));
+    modal.onClose = () => { secret.value = ""; content.empty(); };
+    modal.open();
+  }
+
   showCalendar(container, calendar) {
     const name = calendar.provider.name;
     const connected = calendar.read("connected");
@@ -3462,6 +3490,15 @@ class DailyFlowSettingTab extends PluginSettingTab {
     };
     if (!connected) {
       const configured = calendar.read("configured");
+      if (calendar instanceof FeishuCalendar) {
+        setting.setDesc(configured ? "登录后同步带时间的待办，开始前 5 分钟提醒。" : "首次登录需填写飞书自建应用的 App ID 和 App Secret。");
+        if (configured) setting.addButton(b => b.setButtonText("修改应用凭证").onClick(() => this.configureFeishu(calendar, run)));
+        setting.addButton(b => b.setButtonText("登录飞书").setCta().onClick(() => {
+          if (configured) return run(() => calendar.connect());
+          this.configureFeishu(calendar, run);
+        }));
+        return;
+      }
       if (name === "Google") {
         const input = container.createEl("input", { attr: { type: "file", accept: ".json,application/json" } });
         input.hidden = true;

@@ -22,6 +22,7 @@ function parseClient(value) {
 async function exchange(request, fields, provider = GOOGLE) {
   const response = await request({ url: provider.token, method: "POST", throw: false,
     contentType: "application/x-www-form-urlencoded", body: new URLSearchParams(fields).toString() });
+  if (provider.checkTokens) return provider.checkTokens(response);
   if (response.status !== 200) {
     if (response.json?.error === "invalid_grant") throw new Error("授权已失效，请重新连接日历。");
     throw new Error(provider.name + " 授权失败，请检查网络和应用注册设置。");
@@ -54,7 +55,8 @@ function authorize({ client, request, openBrowser, signal, provider = GOOGLE }) 
         if (!code) throw new Error("日历授权已取消。");
         const tokens = await exchange(request, { ...client, grant_type: "authorization_code",
           code, redirect_uri: redirect, code_verifier: verifier }, provider);
-        if (!tokens.refresh_token || !tokens.access_token || !tokens.scope?.split(" ").some(value => value === provider.grant || value === "https://graph.microsoft.com/" + provider.grant)) {
+        if (!tokens.refresh_token || !tokens.access_token || (provider.grant &&
+            !tokens.scope?.split(" ").some(value => value === provider.grant || value === "https://graph.microsoft.com/" + provider.grant))) {
           throw new Error("未获得日程读写授权，请重新连接。");
         }
         finish(null, tokens);
@@ -68,9 +70,11 @@ function authorize({ client, request, openBrowser, signal, provider = GOOGLE }) 
       server.close();
       if (error) reject(error); else resolve(value);
     }
-    server.once("error", () => finish(new Error("无法打开本机授权回调，请检查网络权限。")));
+    server.once("error", error => finish(new Error(error.code === "EADDRINUSE" && provider.port
+      ? "本机端口 " + provider.port + " 已占用，请结束其他登录后重试。"
+      : "无法打开本机授权回调，请检查网络权限。")));
     signal.addEventListener("abort", cancel, { once: true });
-    server.listen(0, "127.0.0.1", async () => {
+    server.listen(provider.port || 0, "127.0.0.1", async () => {
       redirect = "http://" + provider.host + ":" + server.address().port + "/callback";
       const params = new URLSearchParams({ client_id: client.client_id, redirect_uri: redirect,
         response_type: "code", scope: provider.scope, ...provider.options,

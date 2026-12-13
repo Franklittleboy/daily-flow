@@ -20,7 +20,8 @@ class CalendarSync {
     this.plugin = plugin;
     this.request = request;
     this.status = "";
-    this.ledger = this.read("events") || {};
+    this.ledgerKey = "events";
+    this.ledger = this.read(this.ledgerKey) || {};
   }
 
   read(key) { return this.plugin.app.loadLocalStorage("daily-flow-" + this.provider.name.toLowerCase() + "-" + key); }
@@ -39,13 +40,13 @@ class CalendarSync {
     if (!safe?.isEncryptionAvailable()) throw new Error("当前桌面环境无法安全存储日历授权，请检查 Obsidian 桌面版本。");
     return safe;
   }
+  decrypt(value) { return JSON.parse(this.storage.decryptString(Buffer.from(value, "base64"))); }
+  encrypt(value) { return Buffer.from(this.storage.encryptString(JSON.stringify(value))).toString("base64"); }
   secrets() {
     const encrypted = this.read("auth");
-    return encrypted ? JSON.parse(this.storage.decryptString(Buffer.from(encrypted, "base64"))) : {};
+    return encrypted ? this.decrypt(encrypted) : {};
   }
-  saveSecrets(value) {
-    this.write("auth", Buffer.from(this.storage.encryptString(JSON.stringify(value))).toString("base64"));
-  }
+  saveSecrets(value) { this.write("auth", this.encrypt(value)); }
   importClient(json) {
     const client = this.parseClient(json);
     if (this.read("connected") || this.login) throw new Error("请先断开当前授权，再导入客户端。");
@@ -81,8 +82,10 @@ class CalendarSync {
     }
     this.saveSecrets({ client });
     this.write("connected", false);
+    // Account-specific event IDs are needed again when reconnecting the same calendar.
+    this.ledgerKey = "events";
     this.ledger = {};
-    this.write("events", this.ledger);
+    this.write(this.ledgerKey, this.ledger);
     this.token = this.status = "";
   }
   close() {
@@ -98,10 +101,11 @@ class CalendarSync {
         if (tokens.refresh_token && tokens.refresh_token !== refresh_token) this.saveSecrets({ client, refresh_token: tokens.refresh_token });
         this.cacheToken(tokens);
       }
+      if (this.closed || !this.enabled) throw new Error("日历同步已暂停");
       const response = await this.request({ url: this.endpoint + path, method, throw: false,
         headers: { Authorization: "Bearer " + this.token, ...headers },
         ...(body ? { contentType: "application/json", body: JSON.stringify(body) } : {}) });
-      if (response.status !== 401 || attempt === 1) return response;
+      if (attempt === 1 || (response.status !== 401 && !this.provider.tokenExpired?.(response))) return response;
       this.token = "";
     }
   }
@@ -133,12 +137,13 @@ class CalendarSync {
         const event = eventFor(task);
         const signature = hash(JSON.stringify(event));
         if (this.ledger[id]?.signature === signature) continue;
-        this.ledger[id] = { taskId: task.id };
-        this.write("events", this.ledger);
+        this.ledger[id] ??= { taskId: task.id };
+        delete this.ledger[id].signature;
+        this.write(this.ledgerKey, this.ledger);
         try {
           await this.send(id, task.id, event);
           this.ledger[id].signature = signature;
-          this.write("events", this.ledger);
+          this.write(this.ledgerKey, this.ledger);
         } catch (error) { errors.push(error.message); }
       }
       for (const [id, entry] of Object.entries(this.ledger)) {
@@ -149,7 +154,7 @@ class CalendarSync {
         try {
           await this.send(id, entry.taskId, null);
           delete this.ledger[id];
-          this.write("events", this.ledger);
+          this.write(this.ledgerKey, this.ledger);
         } catch (error) { errors.push(error.message); }
       }
       if (errors.length) {
@@ -226,4 +231,4 @@ class OutlookCalendar extends CalendarSync {
     this.check(await this.call(remote ? "PATCH" : "POST", path, body, headers));
   }
 }
-module.exports = { GoogleCalendar, OutlookCalendar, eventFor };
+module.exports = { CalendarSync, GoogleCalendar, OutlookCalendar, eventFor };

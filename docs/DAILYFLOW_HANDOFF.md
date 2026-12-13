@@ -17,6 +17,11 @@ This section overrides any older preview wording later in this file.
 - Local Obsidian plugin directory:
   `/Users/frank/Library/CloudStorage/OneDrive-个人/5 others/ob/.obsidian/plugins/daily-flow/`
 
+## Calendar preview after 0.10.1
+
+- `feature/calendar-views` adds Feishu primary calendar sync on Windows and macOS. In Feishu, grant user scopes `calendar:calendar:read`, `calendar:calendar.event:create`, `calendar:calendar.event:update`, `calendar:calendar.event:delete` and `offline_access`. Register `http://127.0.0.1:47653/callback` and publish the app version. Enter App ID and App Secret in DailyFlow settings on each desktop, then sign in through the browser.
+- Timed tasks use a five-minute reminder. Event IDs are local to each primary calendar. `src/feishu-calendar.test.js` uses a loopback callback and simulated API responses. Verify real consent, event updates and iPhone notifications with the user's account.
+
 ## 0.10.1 Changes
 
 See the [0.10.1 release notes](../release-notes/0.10.1.md) for the daily and weekly focus chart, history navigation, zoom, and expanded view. macOS Obsidian verified dragging, zoom buttons, and expanding and collapsing with the selected range preserved. Touch gestures were tested in Chromium. iPhone and Windows device testing remains pending.
