@@ -59,13 +59,13 @@ class CalendarSync {
   }
   async connect() {
     if (this.login || this.running) throw new Error("请等待当前操作结束。");
-    const { client = this.defaultClient } = this.secrets();
-    if (!client) throw new Error("请先配置 " + this.provider.name + " 桌面客户端。");
     this.login = new AbortController();
     try {
+      const { client = this.defaultClient } = await this.secrets();
+      if (!client) throw new Error("请先配置 " + this.provider.name + " 客户端。");
       const tokens = await this.authorizeClient(client);
       if (this.closed) return;
-      this.saveSecrets({ client, refresh_token: tokens.refresh_token });
+      await this.saveSecrets({ client, refresh_token: tokens.refresh_token });
       this.cacheToken(tokens);
       this.write("connected", true);
       await this.sync();
@@ -77,13 +77,13 @@ class CalendarSync {
   }
   async disconnect() {
     if (this.login || this.running) throw new Error("请等待当前操作结束。");
-    const { client, refresh_token } = this.secrets();
+    const { client, refresh_token } = await this.secrets();
     if (refresh_token && this.provider === GOOGLE) {
       const result = await this.request({ url: "https://oauth2.googleapis.com/revoke", method: "POST",
         contentType: "application/x-www-form-urlencoded", body: new URLSearchParams({ token: refresh_token }).toString(), throw: false });
       if (![200, 400].includes(result.status)) throw new Error("撤销授权失败，请检查网络后重试。");
     }
-    this.saveSecrets({ client });
+    await this.saveSecrets({ client });
     this.write("connected", false);
     // Account-specific event IDs are needed again when reconnecting the same calendar.
     this.ledgerKey = "events";
@@ -99,9 +99,9 @@ class CalendarSync {
     for (let attempt = 0; attempt < 2; attempt++) {
       if (this.closed || !this.enabled) throw new Error("日历同步已暂停");
       if (!this.token || Date.now() >= this.expires) {
-        const { client, refresh_token } = this.secrets();
+        const { client, refresh_token } = await this.secrets();
         const tokens = await exchange(this.request, { ...client, refresh_token, grant_type: "refresh_token" }, this.provider);
-        if (tokens.refresh_token && tokens.refresh_token !== refresh_token) this.saveSecrets({ client, refresh_token: tokens.refresh_token });
+        if (tokens.refresh_token && tokens.refresh_token !== refresh_token) await this.saveSecrets({ client, refresh_token: tokens.refresh_token });
         this.cacheToken(tokens);
       }
       if (this.closed || !this.enabled) throw new Error("日历同步已暂停");
@@ -125,20 +125,21 @@ class CalendarSync {
     }).finally(() => { this.running = null; });
     return this.running;
   }
+  hash(value) {
+    return window.require("node:crypto").createHash("sha256").update(value).digest("hex");
+  }
   async drain() {
-    const crypto = window.require("node:crypto");
     while (this.pending && !this.closed) {
       this.pending = false;
       const desired = new Set();
       const errors = [];
-      const hash = value => crypto.createHash("sha256").update(value).digest("hex");
       for (const task of this.plugin.data.tasks) {
         if (this.closed || !this.enabled) return;
         if (!task.schedule || !task.dueDate || task.completed || task.kind === "note") continue;
-        const id = hash(task.id + "/" + task.schedule.key);
+        const id = await this.hash(task.id + "/" + task.schedule.key);
         desired.add(id);
         const event = eventFor(task);
-        const signature = hash(JSON.stringify(event));
+        const signature = await this.hash(JSON.stringify(event));
         if (this.ledger[id]?.signature === signature) continue;
         this.ledger[id] ??= { taskId: task.id };
         delete this.ledger[id].signature;

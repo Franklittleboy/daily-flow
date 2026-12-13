@@ -1,4 +1,5 @@
 const { CalendarSync } = require("./google-calendar");
+const { FeishuLinks } = require("./feishu-links");
 
 const SCOPES = ["calendar:calendar:read", "calendar:calendar.event:create",
   "calendar:calendar.event:update", "calendar:calendar.event:delete"];
@@ -118,14 +119,14 @@ class FeishuCalendar extends CalendarSync {
       const current = this.primaryId(await this.call("POST", "/calendars/primary", {}));
       if (this.closed || !this.enabled) throw new Error("日历同步已暂停");
       if (!this.canGenerateCalDav) {
-        const { client } = this.secrets();
+        const { client } = await this.secrets();
         const tokens = await this.authorizeClient(client, { ...FEISHU, scope: FEISHU.scope + " " + CALDAV_SCOPE });
         if (!tokens.scope.split(" ").includes(CALDAV_SCOPE)) throw new Error(CALDAV_HINT);
         const verified = await this.request({ url: this.endpoint + "/calendars/primary", method: "POST", throw: false,
           headers: { Authorization: "Bearer " + tokens.access_token }, contentType: "application/json", body: "{}" });
         if (this.primaryId(verified) !== current) throw new Error("请使用已连接飞书主日历的同一团队账号授权。");
         if (this.closed) throw new Error("日历授权已取消。");
-        this.saveSecrets({ client, refresh_token: tokens.refresh_token });
+        await this.saveSecrets({ client, refresh_token: tokens.refresh_token });
         this.cacheToken(tokens);
       }
       const response = await this.call("POST", "/settings/generate_caldav_conf", { device_name: "iPhone" });
@@ -145,19 +146,30 @@ class FeishuCalendar extends CalendarSync {
   async drain() {
     if (!this.token || Date.now() >= this.expires || this.ledgerKey === "events") {
       const id = this.primaryId(await this.call("POST", "/calendars/primary", {}));
+      const adapter = this.plugin.app.vault?.adapter;
+      if (adapter) this.links = await FeishuLinks.open(adapter, (await this.secrets()).client, id);
       this.path = "/calendars/" + encodeURIComponent(id) + "/events";
       this.ledgerKey = "events-" + id;
       this.ledger = this.read(this.ledgerKey) || {};
+    }
+    if (this.links && !this.closed && this.enabled) {
+      await this.links.reconcile(this.ledger, this.plugin.data.tasks, value => this.hash(value), this.plugin.store);
     }
     await super.drain();
   }
 
   async send(id, taskId, event) {
     const entry = this.ledger[id];
+    await this.sendEvent(id, entry, event);
+    if (event) await this.links?.save(id, entry);
+    else await this.links?.remove(id);
+  }
+
+  async sendEvent(id, entry, event) {
     const body = event && feishuEvent(event);
     // Replay an interrupted create with its original key before applying a later edit or deletion.
     if (entry.pendingCreate) {
-      const original = this.decrypt(entry.pendingCreate);
+      const original = await this.decrypt(entry.pendingCreate);
       await this.create(id, entry, original);
       if (JSON.stringify(original) === JSON.stringify(body)) return;
     }
@@ -170,12 +182,12 @@ class FeishuCalendar extends CalendarSync {
       }
       if (!event) return;
       // An event removed in Feishu needs a fresh creation key.
-      entry.createKey = window.require("node:crypto").createHash("sha256").update(id + entry.eventId).digest("hex");
+      entry.createKey = await this.hash(id + entry.eventId);
       delete entry.eventId;
       this.write(this.ledgerKey, this.ledger);
     }
     if (!event) return;
-    entry.pendingCreate = this.encrypt(body);
+    entry.pendingCreate = await this.encrypt(body);
     this.write(this.ledgerKey, this.ledger);
     await this.create(id, entry, body);
   }

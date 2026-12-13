@@ -8,6 +8,7 @@ const tomatoIcon = require("./focus-tomato");
 const { renderFocusTrend } = require("./focus-trend");
 const { GoogleCalendar, OutlookCalendar } = require("./google-calendar");
 const { FeishuCalendar } = require("./feishu-calendar");
+const { MobileFeishuCalendar } = require("./feishu-mobile");
 const {
   FocusTimerController,
   formatSeconds
@@ -134,6 +135,30 @@ class DailyFlowPlugin extends Plugin {
       const googleClient = typeof DAILYFLOW_GOOGLE_DESKTOP_CLIENT === "undefined" ? null : DAILYFLOW_GOOGLE_DESKTOP_CLIENT;
       this.calendars = [new GoogleCalendar(this, requestUrl, googleClient), new OutlookCalendar(this, requestUrl),
         new FeishuCalendar(this, requestUrl)];
+    } else if (Platform.isMobile) {
+      const calendar = new MobileFeishuCalendar(this, requestUrl, (url, code) => {
+        const modal = new Modal(this.app);
+        modal.titleEl.setText("飞书设备授权");
+        const content = modal.contentEl;
+        content.addClass("daily-flow-mobile-feishu");
+        content.createEl("p", { text: "请用自己的飞书团队账号确认授权，再切回 Obsidian。等待期间不要关闭此窗口。" });
+        if (code) {
+          content.createEl("p", { text: "如需验证码，请核对以下代码。请勿转发。" });
+          content.createEl("code", { text: code });
+        }
+        content.createEl("a", { text: "前往飞书授权", cls: "mod-cta", href: url,
+          attr: { target: "_blank", rel: "noopener noreferrer" } });
+        const login = calendar.login;
+        modal.onClose = () => login.abort();
+        modal.open();
+        return () => { modal.onClose = () => {}; modal.close(); };
+      });
+      this.calendars = [calendar];
+      this.registerDomEvent(document, "visibilitychange", () => {
+        if (!document.hidden) this.syncCalendars();
+      });
+    }
+    if (this.calendars) {
       this.registerInterval(window.setInterval(() => this.syncCalendars(), 60000));
       this.syncCalendars();
     }
@@ -3453,7 +3478,10 @@ class DailyFlowSettingTab extends PluginSettingTab {
     const modal = new Modal(this.app);
     modal.titleEl.setText("连接飞书日历");
     const content = modal.contentEl;
-    content.createEl("p", { text: "从飞书开放平台的「凭证与基础信息」复制应用凭证。凭证加密保存在本机。" });
+    if (Platform.isMobile) content.addClass("daily-flow-mobile-feishu");
+    content.createEl("p", { text: Platform.isMobile
+      ? "请使用与电脑相同的飞书自建应用和团队账号。凭证加密保存在本机，打开 Obsidian 后自动同步。请只启用可信插件。"
+      : "从飞书开放平台的「凭证与基础信息」复制应用凭证。凭证加密保存在本机。" });
     let appId, secret;
     new Setting(content).setName("App ID").addText(field => {
       appId = field.setPlaceholder("cli_…").inputEl;
@@ -3463,11 +3491,14 @@ class DailyFlowSettingTab extends PluginSettingTab {
       secret.type = "password";
       secret.autocomplete = "off";
     });
-    content.createEl("p", { text: "请开通日历用户权限和 offline_access，在「安全设置」添加以下重定向 URL 后发布版本。" });
-    content.createEl("code", { text: calendar.redirect });
-    new Setting(content).addButton(button => button.setCta().setButtonText("保存并登录飞书").onClick(() => {
-      try { calendar.importClient({ appId: appId.value, secret: secret.value }); }
-      catch (error) { new Notice(error.message); return; }
+    if (!Platform.isMobile) {
+      content.createEl("p", { text: "请开通日历用户权限和 offline_access，在「安全设置」添加以下重定向 URL 后发布版本。" });
+      content.createEl("code", { text: calendar.redirect });
+    }
+    new Setting(content).addButton(button => button.setCta().setButtonText("保存并登录飞书").onClick(async () => {
+      button.setDisabled(true);
+      try { await calendar.importClient({ appId: appId.value, secret: secret.value }); }
+      catch (error) { new Notice(error.message); button.setDisabled(false); return; }
       modal.close();
       run(() => calendar.connect());
     }));
@@ -3514,6 +3545,7 @@ class DailyFlowSettingTab extends PluginSettingTab {
     const name = calendar.provider.name;
     const connected = calendar.read("connected");
     const setting = new Setting(container).setName(name + " 主日历");
+    if (Platform.isMobile) setting.settingEl.addClass("daily-flow-mobile-feishu");
     const status = () => setting.setDesc(calendar.status || (connected ? "已连接" :
       "连接后，带时间的待办会在开始前 5 分钟提醒。"));
     status();
@@ -3565,7 +3597,7 @@ class DailyFlowSettingTab extends PluginSettingTab {
         .onChange(enabled => run(() => calendar.setEnabled(enabled))));
       setting.addButton(b => b.setDisabled(!calendar.enabled).setButtonText("立即同步").onClick(() => run(() => calendar.sync())));
       setting.addButton(b => b.setButtonText("断开连接").onClick(() => run(() => calendar.disconnect())));
-      if (calendar instanceof FeishuCalendar) {
+      if (calendar instanceof FeishuCalendar && !Platform.isMobile) {
         new Setting(container).setName("Apple 日历同步")
           .setDesc("首次生成需在飞书开通并发布 calendar:settings.caldav:create 用户权限，再用同一团队账号授权。")
           .addButton(button => button.setButtonText("生成 CalDAV 配置")

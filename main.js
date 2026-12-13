@@ -31222,13 +31222,13 @@ var require_google_calendar = __commonJS({
       }
       async connect() {
         if (this.login || this.running) throw new Error("\u8BF7\u7B49\u5F85\u5F53\u524D\u64CD\u4F5C\u7ED3\u675F\u3002");
-        const { client = this.defaultClient } = this.secrets();
-        if (!client) throw new Error("\u8BF7\u5148\u914D\u7F6E " + this.provider.name + " \u684C\u9762\u5BA2\u6237\u7AEF\u3002");
         this.login = new AbortController();
         try {
+          const { client = this.defaultClient } = await this.secrets();
+          if (!client) throw new Error("\u8BF7\u5148\u914D\u7F6E " + this.provider.name + " \u5BA2\u6237\u7AEF\u3002");
           const tokens = await this.authorizeClient(client);
           if (this.closed) return;
-          this.saveSecrets({ client, refresh_token: tokens.refresh_token });
+          await this.saveSecrets({ client, refresh_token: tokens.refresh_token });
           this.cacheToken(tokens);
           this.write("connected", true);
           await this.sync();
@@ -31242,7 +31242,7 @@ var require_google_calendar = __commonJS({
       }
       async disconnect() {
         if (this.login || this.running) throw new Error("\u8BF7\u7B49\u5F85\u5F53\u524D\u64CD\u4F5C\u7ED3\u675F\u3002");
-        const { client, refresh_token } = this.secrets();
+        const { client, refresh_token } = await this.secrets();
         if (refresh_token && this.provider === GOOGLE) {
           const result = await this.request({
             url: "https://oauth2.googleapis.com/revoke",
@@ -31253,7 +31253,7 @@ var require_google_calendar = __commonJS({
           });
           if (![200, 400].includes(result.status)) throw new Error("\u64A4\u9500\u6388\u6743\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u540E\u91CD\u8BD5\u3002");
         }
-        this.saveSecrets({ client });
+        await this.saveSecrets({ client });
         this.write("connected", false);
         this.ledgerKey = "events";
         this.ledger = {};
@@ -31268,9 +31268,9 @@ var require_google_calendar = __commonJS({
         for (let attempt = 0; attempt < 2; attempt++) {
           if (this.closed || !this.enabled) throw new Error("\u65E5\u5386\u540C\u6B65\u5DF2\u6682\u505C");
           if (!this.token || Date.now() >= this.expires) {
-            const { client, refresh_token } = this.secrets();
+            const { client, refresh_token } = await this.secrets();
             const tokens = await exchange(this.request, { ...client, refresh_token, grant_type: "refresh_token" }, this.provider);
-            if (tokens.refresh_token && tokens.refresh_token !== refresh_token) this.saveSecrets({ client, refresh_token: tokens.refresh_token });
+            if (tokens.refresh_token && tokens.refresh_token !== refresh_token) await this.saveSecrets({ client, refresh_token: tokens.refresh_token });
             this.cacheToken(tokens);
           }
           if (this.closed || !this.enabled) throw new Error("\u65E5\u5386\u540C\u6B65\u5DF2\u6682\u505C");
@@ -31300,21 +31300,22 @@ var require_google_calendar = __commonJS({
         });
         return this.running;
       }
+      hash(value) {
+        return window.require("node:crypto").createHash("sha256").update(value).digest("hex");
+      }
       async drain() {
         var _a;
-        const crypto2 = window.require("node:crypto");
         while (this.pending && !this.closed) {
           this.pending = false;
           const desired = /* @__PURE__ */ new Set();
           const errors = [];
-          const hash = (value) => crypto2.createHash("sha256").update(value).digest("hex");
           for (const task of this.plugin.data.tasks) {
             if (this.closed || !this.enabled) return;
             if (!task.schedule || !task.dueDate || task.completed || task.kind === "note") continue;
-            const id = hash(task.id + "/" + task.schedule.key);
+            const id = await this.hash(task.id + "/" + task.schedule.key);
             desired.add(id);
             const event = eventFor(task);
-            const signature = hash(JSON.stringify(event));
+            const signature = await this.hash(JSON.stringify(event));
             if (this.ledger[id]?.signature === signature) continue;
             (_a = this.ledger)[id] ?? (_a[id] = { taskId: task.id });
             delete this.ledger[id].signature;
@@ -31425,10 +31426,107 @@ var require_google_calendar = __commonJS({
   }
 });
 
+// src/feishu-links.js
+var require_feishu_links = __commonJS({
+  "src/feishu-links.js"(exports2, module2) {
+    var directory = "DailyFlow/Calendar/Feishu";
+    var encoder = new TextEncoder();
+    var FeishuLinks = class _FeishuLinks {
+      constructor(adapter, prefix, key) {
+        this.adapter = adapter;
+        this.prefix = directory + "/" + prefix + "-";
+        this.key = key;
+        this.known = /* @__PURE__ */ new Map();
+      }
+      static async open(adapter, client, calendarId) {
+        const scope = JSON.stringify(["daily-flow-feishu-v1", client.client_id, calendarId]);
+        const digest = await crypto.subtle.digest("SHA-256", encoder.encode(scope));
+        const prefix = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+        const material = await crypto.subtle.importKey("raw", encoder.encode(client.client_secret), "HKDF", false, ["deriveKey"]);
+        const key = await crypto.subtle.deriveKey({
+          name: "HKDF",
+          hash: "SHA-256",
+          salt: digest,
+          info: encoder.encode("event-links")
+        }, material, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+        return new _FeishuLinks(adapter, prefix, key);
+      }
+      path(id) {
+        return this.prefix + id + ".json";
+      }
+      async read(id) {
+        try {
+          const path = this.path(id);
+          const { iv, bytes } = JSON.parse(await this.adapter.read(path));
+          const plaintext = await crypto.subtle.decrypt({
+            name: "AES-GCM",
+            iv: new Uint8Array(iv),
+            additionalData: encoder.encode(path)
+          }, this.key, new Uint8Array(bytes));
+          const { taskId, eventId } = JSON.parse(new TextDecoder().decode(plaintext));
+          if (!taskId || !eventId || typeof taskId !== "string" || typeof eventId !== "string") throw new Error();
+          return { taskId, eventId };
+        } catch {
+          throw new Error("\u98DE\u4E66\u65E5\u7A0B\u5BF9\u5E94\u6587\u4EF6\u8BFB\u53D6\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u4E24\u7AEF\u7684\u5E94\u7528\u51ED\u8BC1\u662F\u5426\u4E00\u81F4\u5E76\u7B49\u5F85\u6587\u4EF6\u540C\u6B65\u5B8C\u6210\u3002");
+        }
+      }
+      async save(id, { taskId, eventId }) {
+        if (this.known.get(id) === eventId) return;
+        for (const folder of ["DailyFlow/Calendar", directory]) {
+          if (!await this.adapter.exists(folder)) await this.adapter.mkdir(folder);
+        }
+        const path = this.path(id);
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const bytes = await crypto.subtle.encrypt(
+          { name: "AES-GCM", iv, additionalData: encoder.encode(path) },
+          this.key,
+          encoder.encode(JSON.stringify({ taskId, eventId }))
+        );
+        await this.adapter.write(path, JSON.stringify({ iv: Array.from(iv), bytes: Array.from(new Uint8Array(bytes)) }));
+        this.known.set(id, eventId);
+      }
+      async remove(id) {
+        const path = this.path(id);
+        if (await this.adapter.exists(path)) await this.adapter.remove(path);
+        this.known.delete(id);
+      }
+      async reconcile(ledger, tasks, hash, store) {
+        const byId = new Map(tasks.map((task) => [task.id, task]));
+        const files = await this.adapter.exists(directory) ? (await this.adapter.list(directory)).files : [];
+        const present = /* @__PURE__ */ new Set();
+        for (const path of files) {
+          if (!path.startsWith(this.prefix)) continue;
+          const name = path.slice(this.prefix.length);
+          if (!/^[a-f0-9]{64}\.json$/.test(name)) continue;
+          const id = name.slice(0, -5);
+          present.add(id);
+          if (this.known.has(id) && ledger[id]?.eventId === this.known.get(id)) continue;
+          const link = await this.read(id);
+          if (ledger[id]?.taskId && ledger[id].taskId !== link.taskId) throw new Error("\u98DE\u4E66\u65E5\u7A0B\u4E0E\u5F85\u529E\u7F16\u53F7\u4E0D\u5339\u914D\u3002");
+          const task = byId.get(link.taskId);
+          if (!ledger[id]) {
+            if (!task && !store?.hasTaskRecord(link.taskId)) continue;
+            if (task && (!task.schedule || await hash(task.id + "/" + task.schedule.key) !== id)) continue;
+          }
+          if (ledger[id]?.eventId !== link.eventId) ledger[id] = link;
+          this.known.set(id, link.eventId);
+        }
+        for (const [id, entry] of Object.entries(ledger)) {
+          if (entry.eventId && !present.has(id) && !this.known.has(id) && byId.get(entry.taskId)?.schedule) {
+            await this.save(id, entry);
+          }
+        }
+      }
+    };
+    module2.exports = { FeishuLinks };
+  }
+});
+
 // src/feishu-calendar.js
 var require_feishu_calendar = __commonJS({
   "src/feishu-calendar.js"(exports2, module2) {
     var { CalendarSync } = require_google_calendar();
+    var { FeishuLinks } = require_feishu_links();
     var SCOPES = [
       "calendar:calendar:read",
       "calendar:calendar.event:create",
@@ -31551,7 +31649,7 @@ var require_feishu_calendar = __commonJS({
           const current = this.primaryId(await this.call("POST", "/calendars/primary", {}));
           if (this.closed || !this.enabled) throw new Error("\u65E5\u5386\u540C\u6B65\u5DF2\u6682\u505C");
           if (!this.canGenerateCalDav) {
-            const { client } = this.secrets();
+            const { client } = await this.secrets();
             const tokens = await this.authorizeClient(client, { ...FEISHU, scope: FEISHU.scope + " " + CALDAV_SCOPE });
             if (!tokens.scope.split(" ").includes(CALDAV_SCOPE)) throw new Error(CALDAV_HINT);
             const verified = await this.request({
@@ -31564,7 +31662,7 @@ var require_feishu_calendar = __commonJS({
             });
             if (this.primaryId(verified) !== current) throw new Error("\u8BF7\u4F7F\u7528\u5DF2\u8FDE\u63A5\u98DE\u4E66\u4E3B\u65E5\u5386\u7684\u540C\u4E00\u56E2\u961F\u8D26\u53F7\u6388\u6743\u3002");
             if (this.closed) throw new Error("\u65E5\u5386\u6388\u6743\u5DF2\u53D6\u6D88\u3002");
-            this.saveSecrets({ client, refresh_token: tokens.refresh_token });
+            await this.saveSecrets({ client, refresh_token: tokens.refresh_token });
             this.cacheToken(tokens);
           }
           const response = await this.call("POST", "/settings/generate_caldav_conf", { device_name: "iPhone" });
@@ -31583,17 +31681,27 @@ var require_feishu_calendar = __commonJS({
       async drain() {
         if (!this.token || Date.now() >= this.expires || this.ledgerKey === "events") {
           const id = this.primaryId(await this.call("POST", "/calendars/primary", {}));
+          const adapter = this.plugin.app.vault?.adapter;
+          if (adapter) this.links = await FeishuLinks.open(adapter, (await this.secrets()).client, id);
           this.path = "/calendars/" + encodeURIComponent(id) + "/events";
           this.ledgerKey = "events-" + id;
           this.ledger = this.read(this.ledgerKey) || {};
+        }
+        if (this.links && !this.closed && this.enabled) {
+          await this.links.reconcile(this.ledger, this.plugin.data.tasks, (value) => this.hash(value), this.plugin.store);
         }
         await super.drain();
       }
       async send(id, taskId, event) {
         const entry = this.ledger[id];
+        await this.sendEvent(id, entry, event);
+        if (event) await this.links?.save(id, entry);
+        else await this.links?.remove(id);
+      }
+      async sendEvent(id, entry, event) {
         const body = event && feishuEvent(event);
         if (entry.pendingCreate) {
-          const original = this.decrypt(entry.pendingCreate);
+          const original = await this.decrypt(entry.pendingCreate);
           await this.create(id, entry, original);
           if (JSON.stringify(original) === JSON.stringify(body)) return;
         }
@@ -31605,12 +31713,12 @@ var require_feishu_calendar = __commonJS({
             return;
           }
           if (!event) return;
-          entry.createKey = window.require("node:crypto").createHash("sha256").update(id + entry.eventId).digest("hex");
+          entry.createKey = await this.hash(id + entry.eventId);
           delete entry.eventId;
           this.write(this.ledgerKey, this.ledger);
         }
         if (!event) return;
-        entry.pendingCreate = this.encrypt(body);
+        entry.pendingCreate = await this.encrypt(body);
         this.write(this.ledgerKey, this.ledger);
         await this.create(id, entry, body);
       }
@@ -31632,6 +31740,201 @@ var require_feishu_calendar = __commonJS({
       }
     };
     module2.exports = { FeishuCalendar: FeishuCalendar2 };
+  }
+});
+
+// src/feishu-mobile.js
+var require_feishu_mobile = __commonJS({
+  "src/feishu-mobile.js"(exports2, module2) {
+    var { FeishuCalendar: FeishuCalendar2 } = require_feishu_calendar();
+    var encoder = new TextEncoder();
+    var accounts = "https://accounts.feishu.cn";
+    async function deviceKey(name, create) {
+      const key = create && await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+      return new Promise((resolve, reject) => {
+        const open = indexedDB.open("daily-flow-feishu", 1);
+        open.onupgradeneeded = () => open.result.createObjectStore("keys");
+        open.onerror = open.onblocked = () => reject(new Error("\u65E0\u6CD5\u6253\u5F00\u672C\u673A\u5BC6\u94A5\u5E93"));
+        open.onsuccess = () => {
+          const db = open.result;
+          try {
+            const tx = db.transaction("keys", create ? "readwrite" : "readonly");
+            const store = tx.objectStore("keys");
+            const op = create ? store.add(key, name) : store.get(name);
+            tx.oncomplete = () => resolve(key || op.result);
+            tx.onabort = () => reject(new Error("\u65E0\u6CD5\u8BBF\u95EE\u672C\u673A\u5BC6\u94A5\u5E93"));
+          } catch (error) {
+            reject(error);
+          } finally {
+            db.close();
+          }
+        };
+      });
+    }
+    function wait(ms, signal) {
+      return new Promise((resolve) => {
+        const done = () => {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", done);
+          resolve();
+        };
+        const timer = setTimeout(done, ms);
+        signal.addEventListener("abort", done, { once: true });
+      });
+    }
+    async function authorizeDevice(request, client, provider, signal, show, sleep = wait) {
+      const check = () => {
+        if (signal.aborted) throw new Error("\u98DE\u4E66\u6388\u6743\u5DF2\u53D6\u6D88\u3002");
+      };
+      const post = async (url, fields, headers = {}) => {
+        check();
+        let timer;
+        let cancel;
+        try {
+          const timeout = new Promise((_, reject) => {
+            cancel = () => reject(new Error());
+            timer = setTimeout(cancel, 3e4);
+            signal.addEventListener("abort", cancel, { once: true });
+          });
+          const response = await Promise.race([timeout, request({
+            url,
+            method: "POST",
+            throw: false,
+            headers,
+            contentType: "application/x-www-form-urlencoded",
+            body: new URLSearchParams(fields).toString()
+          })]);
+          check();
+          return { status: response.status, json: response.json };
+        } catch {
+          check();
+          throw new Error("\u98DE\u4E66\u6388\u6743\u8BF7\u6C42\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u540E\u91CD\u65B0\u767B\u5F55\u3002");
+        } finally {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", cancel);
+        }
+      };
+      if (!/^[\x21-\x7e]+$/.test(client.client_secret)) throw new Error("\u8BF7\u68C0\u67E5\u98DE\u4E66 App Secret \u662F\u5426\u586B\u5199\u6B63\u786E\u3002");
+      const start = await post(
+        accounts + "/oauth/v1/device_authorization",
+        { client_id: client.client_id, scope: provider.scope },
+        { Authorization: "Basic " + btoa(client.client_id + ":" + client.client_secret) }
+      );
+      const data = start.json || {};
+      if (start.status !== 200 || !data.device_code || !(data.expires_in > 0)) {
+        const code = Number.isInteger(data.code) ? data.code : start.status;
+        throw new Error("\u65E0\u6CD5\u542F\u52A8\u98DE\u4E66\u8BBE\u5907\u6388\u6743\uFF08" + code + "\uFF09\uFF0C\u8BF7\u68C0\u67E5\u81EA\u5EFA\u5E94\u7528\u51ED\u8BC1\u3001\u7528\u6237\u6743\u9650\u548C\u53D1\u5E03\u72B6\u6001\u3002");
+      }
+      let link;
+      try {
+        link = new URL(data.verification_uri_complete || data.verification_uri);
+      } catch {
+        throw new Error("\u98DE\u4E66\u8FD4\u56DE\u7684\u6388\u6743\u5730\u5740\u65E0\u6548\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u3002");
+      }
+      if (link.origin !== accounts || link.username || link.password || link.pathname !== "/oauth/v1/device/verify" || !data.verification_uri_complete && !data.user_code) throw new Error("\u98DE\u4E66\u8FD4\u56DE\u7684\u6388\u6743\u5730\u5740\u65E0\u6548\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u3002");
+      const deadline = Date.now() + Math.min(data.expires_in, 900) * 1e3;
+      let delay = Math.max(1, Number(data.interval) || 5) * 1e3;
+      const close = show(link.href, data.user_code);
+      try {
+        while (Date.now() < deadline) {
+          check();
+          await sleep(Math.min(delay, deadline - Date.now()), signal);
+          check();
+          if (Date.now() >= deadline) break;
+          const result = await post(provider.token, {
+            ...client,
+            device_code: data.device_code,
+            grant_type: "urn:ietf:params:oauth:grant-type:device_code"
+          });
+          const payload = result.json || {};
+          if (payload.error === "authorization_pending") continue;
+          if (payload.error === "slow_down" || result.status === 429) {
+            delay += 5e3;
+            continue;
+          }
+          if (payload.error === "access_denied") throw new Error("\u98DE\u4E66\u6388\u6743\u5DF2\u62D2\u7EDD\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u3002");
+          if (["expired_token", "invalid_grant"].includes(payload.error)) break;
+          if (payload.error === "invalid_client") throw new Error("\u98DE\u4E66\u5E94\u7528\u51ED\u8BC1\u65E0\u6548\uFF0C\u8BF7\u6838\u5BF9 App ID \u548C App Secret\u3002");
+          if (!payload.access_token && !payload.code) throw new Error("\u98DE\u4E66\u6388\u6743\u672A\u5B8C\u6210\uFF0C\u8BF7\u68C0\u67E5\u5E94\u7528\u6743\u9650\u540E\u91CD\u8BD5\u3002");
+          return provider.checkTokens({ status: result.status, json: { code: 0, ...payload } });
+        }
+        throw new Error("\u98DE\u4E66\u6388\u6743\u5DF2\u8D85\u65F6\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u3002");
+      } finally {
+        close();
+      }
+    }
+    var MobileFeishuCalendar2 = class extends FeishuCalendar2 {
+      constructor(plugin, request, show) {
+        super(plugin, request);
+        this.showAuthorization = show;
+      }
+      async hash(value) {
+        const digest = await crypto.subtle.digest("SHA-256", encoder.encode(value));
+        return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+      }
+      async key() {
+        if (this.localKey) return this.localKey;
+        try {
+          const name = this.read("key-id");
+          const id = name || Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
+          const key = await deviceKey(id, !name);
+          if (!key) throw new Error();
+          if (!name) this.write("key-id", id);
+          this.localKey = key;
+          return key;
+        } catch {
+          throw new Error("\u65E0\u6CD5\u4F7F\u7528\u672C\u673A\u52A0\u5BC6\u5B58\u50A8\uFF0C\u8BF7\u68C0\u67E5\u7CFB\u7EDF\u548C Obsidian \u7248\u672C\u3002\u6CA1\u6709\u4FDD\u5B58\u660E\u6587\u51ED\u8BC1\u3002");
+        }
+      }
+      async encrypt(value) {
+        const key = await this.key();
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const bytes = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, encoder.encode(JSON.stringify(value)));
+        return { iv: Array.from(iv), bytes: Array.from(new Uint8Array(bytes)) };
+      }
+      async decrypt(value) {
+        try {
+          const bytes = await crypto.subtle.decrypt(
+            { name: "AES-GCM", iv: new Uint8Array(value.iv) },
+            await this.key(),
+            new Uint8Array(value.bytes)
+          );
+          return JSON.parse(new TextDecoder().decode(bytes));
+        } catch {
+          throw new Error("\u65E0\u6CD5\u89E3\u5BC6\u672C\u673A\u98DE\u4E66\u6570\u636E\uFF0C\u8BF7\u65AD\u5F00\u540E\u91CD\u65B0\u914D\u7F6E\u3002");
+        }
+      }
+      async disconnect() {
+        if (this.login || this.running) throw new Error("\u8BF7\u7B49\u5F85\u5F53\u524D\u65E5\u5386\u64CD\u4F5C\u7ED3\u675F\u3002");
+        this.write("connected", false);
+        this.write("configured", false);
+        this.write("auth", null);
+        this.token = this.status = "";
+        this.links = null;
+        this.ledgerKey = "events";
+        this.ledger = {};
+      }
+      async saveSecrets(value) {
+        this.write("auth", await this.encrypt(value));
+      }
+      async importClient(input) {
+        const client = this.parseClient(input);
+        if (this.read("connected") || this.login) throw new Error("\u8BF7\u5148\u65AD\u5F00\u5F53\u524D\u6388\u6743\u3002");
+        if (this.read("key-id") && !this.localKey) {
+          try {
+            await this.key();
+          } catch {
+            this.write("key-id", null);
+          }
+        }
+        await this.saveSecrets({ client });
+        this.write("configured", true);
+      }
+      authorizeClient(client) {
+        return authorizeDevice(this.request, client, this.provider, this.login.signal, this.showAuthorization);
+      }
+    };
+    module2.exports = { MobileFeishuCalendar: MobileFeishuCalendar2, authorizeDevice };
   }
 });
 
@@ -33585,6 +33888,7 @@ var tomatoIcon = require_focus_tomato();
 var { renderFocusTrend } = require_focus_trend();
 var { GoogleCalendar, OutlookCalendar } = require_google_calendar();
 var { FeishuCalendar } = require_feishu_calendar();
+var { MobileFeishuCalendar } = require_feishu_mobile();
 var {
   FocusTimerController,
   formatSeconds
@@ -33708,6 +34012,38 @@ var DailyFlowPlugin = class extends Plugin {
         new OutlookCalendar(this, requestUrl),
         new FeishuCalendar(this, requestUrl)
       ];
+    } else if (Platform.isMobile) {
+      const calendar = new MobileFeishuCalendar(this, requestUrl, (url, code) => {
+        const modal = new Modal(this.app);
+        modal.titleEl.setText("\u98DE\u4E66\u8BBE\u5907\u6388\u6743");
+        const content = modal.contentEl;
+        content.addClass("daily-flow-mobile-feishu");
+        content.createEl("p", { text: "\u8BF7\u7528\u81EA\u5DF1\u7684\u98DE\u4E66\u56E2\u961F\u8D26\u53F7\u786E\u8BA4\u6388\u6743\uFF0C\u518D\u5207\u56DE Obsidian\u3002\u7B49\u5F85\u671F\u95F4\u4E0D\u8981\u5173\u95ED\u6B64\u7A97\u53E3\u3002" });
+        if (code) {
+          content.createEl("p", { text: "\u5982\u9700\u9A8C\u8BC1\u7801\uFF0C\u8BF7\u6838\u5BF9\u4EE5\u4E0B\u4EE3\u7801\u3002\u8BF7\u52FF\u8F6C\u53D1\u3002" });
+          content.createEl("code", { text: code });
+        }
+        content.createEl("a", {
+          text: "\u524D\u5F80\u98DE\u4E66\u6388\u6743",
+          cls: "mod-cta",
+          href: url,
+          attr: { target: "_blank", rel: "noopener noreferrer" }
+        });
+        const login = calendar.login;
+        modal.onClose = () => login.abort();
+        modal.open();
+        return () => {
+          modal.onClose = () => {
+          };
+          modal.close();
+        };
+      });
+      this.calendars = [calendar];
+      this.registerDomEvent(document, "visibilitychange", () => {
+        if (!document.hidden) this.syncCalendars();
+      });
+    }
+    if (this.calendars) {
       this.registerInterval(window.setInterval(() => this.syncCalendars(), 6e4));
       this.syncCalendars();
     }
@@ -36774,7 +37110,8 @@ var DailyFlowSettingTab = class extends PluginSettingTab {
     const modal = new Modal(this.app);
     modal.titleEl.setText("\u8FDE\u63A5\u98DE\u4E66\u65E5\u5386");
     const content = modal.contentEl;
-    content.createEl("p", { text: "\u4ECE\u98DE\u4E66\u5F00\u653E\u5E73\u53F0\u7684\u300C\u51ED\u8BC1\u4E0E\u57FA\u7840\u4FE1\u606F\u300D\u590D\u5236\u5E94\u7528\u51ED\u8BC1\u3002\u51ED\u8BC1\u52A0\u5BC6\u4FDD\u5B58\u5728\u672C\u673A\u3002" });
+    if (Platform.isMobile) content.addClass("daily-flow-mobile-feishu");
+    content.createEl("p", { text: Platform.isMobile ? "\u8BF7\u4F7F\u7528\u4E0E\u7535\u8111\u76F8\u540C\u7684\u98DE\u4E66\u81EA\u5EFA\u5E94\u7528\u548C\u56E2\u961F\u8D26\u53F7\u3002\u51ED\u8BC1\u52A0\u5BC6\u4FDD\u5B58\u5728\u672C\u673A\uFF0C\u6253\u5F00 Obsidian \u540E\u81EA\u52A8\u540C\u6B65\u3002\u8BF7\u53EA\u542F\u7528\u53EF\u4FE1\u63D2\u4EF6\u3002" : "\u4ECE\u98DE\u4E66\u5F00\u653E\u5E73\u53F0\u7684\u300C\u51ED\u8BC1\u4E0E\u57FA\u7840\u4FE1\u606F\u300D\u590D\u5236\u5E94\u7528\u51ED\u8BC1\u3002\u51ED\u8BC1\u52A0\u5BC6\u4FDD\u5B58\u5728\u672C\u673A\u3002" });
     let appId, secret;
     new Setting(content).setName("App ID").addText((field) => {
       appId = field.setPlaceholder("cli_\u2026").inputEl;
@@ -36784,13 +37121,17 @@ var DailyFlowSettingTab = class extends PluginSettingTab {
       secret.type = "password";
       secret.autocomplete = "off";
     });
-    content.createEl("p", { text: "\u8BF7\u5F00\u901A\u65E5\u5386\u7528\u6237\u6743\u9650\u548C offline_access\uFF0C\u5728\u300C\u5B89\u5168\u8BBE\u7F6E\u300D\u6DFB\u52A0\u4EE5\u4E0B\u91CD\u5B9A\u5411 URL \u540E\u53D1\u5E03\u7248\u672C\u3002" });
-    content.createEl("code", { text: calendar.redirect });
-    new Setting(content).addButton((button) => button.setCta().setButtonText("\u4FDD\u5B58\u5E76\u767B\u5F55\u98DE\u4E66").onClick(() => {
+    if (!Platform.isMobile) {
+      content.createEl("p", { text: "\u8BF7\u5F00\u901A\u65E5\u5386\u7528\u6237\u6743\u9650\u548C offline_access\uFF0C\u5728\u300C\u5B89\u5168\u8BBE\u7F6E\u300D\u6DFB\u52A0\u4EE5\u4E0B\u91CD\u5B9A\u5411 URL \u540E\u53D1\u5E03\u7248\u672C\u3002" });
+      content.createEl("code", { text: calendar.redirect });
+    }
+    new Setting(content).addButton((button) => button.setCta().setButtonText("\u4FDD\u5B58\u5E76\u767B\u5F55\u98DE\u4E66").onClick(async () => {
+      button.setDisabled(true);
       try {
-        calendar.importClient({ appId: appId.value, secret: secret.value });
+        await calendar.importClient({ appId: appId.value, secret: secret.value });
       } catch (error) {
         new Notice(error.message);
+        button.setDisabled(false);
         return;
       }
       modal.close();
@@ -36842,6 +37183,7 @@ var DailyFlowSettingTab = class extends PluginSettingTab {
     const name = calendar.provider.name;
     const connected = calendar.read("connected");
     const setting = new Setting(container).setName(name + " \u4E3B\u65E5\u5386");
+    if (Platform.isMobile) setting.settingEl.addClass("daily-flow-mobile-feishu");
     const status = () => setting.setDesc(calendar.status || (connected ? "\u5DF2\u8FDE\u63A5" : "\u8FDE\u63A5\u540E\uFF0C\u5E26\u65F6\u95F4\u7684\u5F85\u529E\u4F1A\u5728\u5F00\u59CB\u524D 5 \u5206\u949F\u63D0\u9192\u3002"));
     status();
     const run = async (action) => {
@@ -36898,7 +37240,7 @@ var DailyFlowSettingTab = class extends PluginSettingTab {
       setting.addToggle((toggle) => toggle.setValue(calendar.enabled).setTooltip("\u542F\u7528 " + name + " \u65E5\u5386\u540C\u6B65").onChange((enabled) => run(() => calendar.setEnabled(enabled))));
       setting.addButton((b) => b.setDisabled(!calendar.enabled).setButtonText("\u7ACB\u5373\u540C\u6B65").onClick(() => run(() => calendar.sync())));
       setting.addButton((b) => b.setButtonText("\u65AD\u5F00\u8FDE\u63A5").onClick(() => run(() => calendar.disconnect())));
-      if (calendar instanceof FeishuCalendar) {
+      if (calendar instanceof FeishuCalendar && !Platform.isMobile) {
         new Setting(container).setName("Apple \u65E5\u5386\u540C\u6B65").setDesc("\u9996\u6B21\u751F\u6210\u9700\u5728\u98DE\u4E66\u5F00\u901A\u5E76\u53D1\u5E03 calendar:settings.caldav:create \u7528\u6237\u6743\u9650\uFF0C\u518D\u7528\u540C\u4E00\u56E2\u961F\u8D26\u53F7\u6388\u6743\u3002").addButton((button) => button.setButtonText("\u751F\u6210 CalDAV \u914D\u7F6E").setDisabled(!calendar.enabled || calendar.generatingCalDav === true).onClick(async () => {
           button.setDisabled(true).setButtonText("\u6B63\u5728\u751F\u6210\u2026");
           try {
