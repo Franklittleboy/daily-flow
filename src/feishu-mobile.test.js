@@ -186,3 +186,79 @@ test("Feishu backfills desktop links, authenticates the file and separates calen
   adapter.files.set(file, JSON.stringify(record));
   await assert.rejects(links.read(id), /对应文件读取失败/);
 });
+
+test("mobile 193003 during creation recovers once and saves the new link with a five-minute reminder", async () => {
+  const adapter = sharedFolder();
+  const sent = [];
+  const phone = fixture(async req => {
+    if (req.url.endsWith("/primary")) return { status: 200, json: { code: 0, data: { calendars: [
+      { calendar: { type: "primary", calendar_id: "primary" } }] } } };
+    sent.push(req);
+    if (sent.length === 1) return { status: 403, json: { code: 193003 } };
+    return { status: 200, json: { code: 0, data: { event: { event_id: "replacement" } } } };
+  });
+  phone.plugin.app.vault = { adapter };
+  phone.plugin.data.tasks = [{ id: "task", title: "会议", dueDate: "2026-12-31",
+    schedule: { key: "k", start: "10:00", end: "10:30", zone: "Asia/Shanghai" } }];
+  phone.localKey = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  phone.secrets = () => ({ client });
+  phone.write("connected", true);
+  phone.cacheToken(tokens);
+  await phone.sync();
+  assert.equal(phone.status, "已同步到主日历");
+  await phone.sync();
+  assert.equal(sent.length, 2);
+  assert.notEqual(sent[0].url, sent[1].url);
+  assert.equal(sent[0].body, sent[1].body);
+  assert.deepEqual(JSON.parse(sent[1].body).reminders, [{ minutes: 5 }]);
+  const link = await phone.links.read(await phone.hash("task/k"));
+  assert.equal(link.eventId, "replacement");
+  assert.equal(link.createKey, new URL(sent[1].url).searchParams.get("idempotency_key"));
+});
+
+test("mobile 193003 recovery keeps one encrypted replacement across restart and completion on another device", async () => {
+  const adapter = sharedFolder();
+  const task = { id: "task", title: "会议", dueDate: "2026-12-31",
+    schedule: { key: "k", start: "10:00", end: "", zone: "Asia/Shanghai" } };
+  const calls = [];
+  const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  const start = (local = new Map()) => {
+    const calendar = fixture(async req => {
+      if (req.url.endsWith("/primary")) return { status: 200, json: { code: 0, data: { calendars: [
+        { calendar: { type: "primary", calendar_id: "primary" } }] } } };
+      calls.push(req);
+      if (req.url.endsWith("/old") && calls.length > 2) return { status: 403, json: { code: 193003 } };
+      if (calls.length === 4) throw new Error("lost");
+      return { status: 200, json: { code: 0, data: { event: { event_id: calls.length === 1 ? "old" : "replacement" } } } };
+    }, local);
+    calendar.plugin.app.vault = { adapter };
+    calendar.plugin.data.tasks = [task];
+    calendar.localKey = key;
+    calendar.secrets = () => ({ client });
+    calendar.write("connected", true);
+    calendar.cacheToken(tokens);
+    return calendar;
+  };
+  const other = start();
+  await other.sync();
+  const local = new Map();
+  const phone = start(local);
+  await phone.sync();
+  task.schedule.start = "11:00";
+  await phone.sync();
+  assert.match(phone.status, /会议.*lost/);
+  assert.equal(calls[2].method, "PATCH");
+  assert.notEqual(calls[3].url, calls[0].url);
+  const restart = start(local);
+  await restart.sync();
+  assert.equal(restart.status, "已同步到主日历");
+  assert.equal(calls[4].url, calls[3].url);
+  assert.deepEqual(JSON.parse(calls[4].body).reminders, [{ minutes: 5 }]);
+  assert.doesNotMatch(JSON.stringify([...adapter.files]), /会议|replacement|test-secret/);
+  task.completed = true;
+  await other.sync();
+  assert.equal(calls[5].method, "DELETE");
+  assert.ok(calls[5].url.endsWith("/events/replacement"));
+  assert.equal(calls.length, 6);
+  assert.equal(adapter.files.size, 0);
+});

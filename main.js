@@ -31463,14 +31463,15 @@ var require_feishu_links = __commonJS({
             iv: new Uint8Array(iv),
             additionalData: encoder.encode(path)
           }, this.key, new Uint8Array(bytes));
-          const { taskId, eventId } = JSON.parse(new TextDecoder().decode(plaintext));
+          const { taskId, eventId, createKey } = JSON.parse(new TextDecoder().decode(plaintext));
           if (!taskId || !eventId || typeof taskId !== "string" || typeof eventId !== "string") throw new Error();
-          return { taskId, eventId };
+          if (createKey && !/^[a-f0-9]{64}$/.test(createKey)) throw new Error();
+          return createKey ? { taskId, eventId, createKey } : { taskId, eventId };
         } catch {
           throw new Error("\u98DE\u4E66\u65E5\u7A0B\u5BF9\u5E94\u6587\u4EF6\u8BFB\u53D6\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u4E24\u7AEF\u7684\u5E94\u7528\u51ED\u8BC1\u662F\u5426\u4E00\u81F4\u5E76\u7B49\u5F85\u6587\u4EF6\u540C\u6B65\u5B8C\u6210\u3002");
         }
       }
-      async save(id, { taskId, eventId }) {
+      async save(id, { taskId, eventId, createKey }) {
         if (this.known.get(id) === eventId) return;
         for (const folder of ["DailyFlow/Calendar", directory]) {
           if (!await this.adapter.exists(folder)) await this.adapter.mkdir(folder);
@@ -31480,7 +31481,7 @@ var require_feishu_links = __commonJS({
         const bytes = await crypto.subtle.encrypt(
           { name: "AES-GCM", iv, additionalData: encoder.encode(path) },
           this.key,
-          encoder.encode(JSON.stringify({ taskId, eventId }))
+          encoder.encode(JSON.stringify({ taskId, eventId, createKey }))
         );
         await this.adapter.write(path, JSON.stringify({ iv: Array.from(iv), bytes: Array.from(new Uint8Array(bytes)) }));
         this.known.set(id, eventId);
@@ -31489,6 +31490,15 @@ var require_feishu_links = __commonJS({
         const path = this.path(id);
         if (await this.adapter.exists(path)) await this.adapter.remove(path);
         this.known.delete(id);
+      }
+      // Another device can replace an event while this device still has its old ID cached.
+      async beforeChange(id, entry) {
+        if (!entry.eventId || !this.known.has(id) || !await this.adapter.exists(this.path(id))) return entry;
+        const link = await this.read(id);
+        if (link.taskId !== entry.taskId) throw new Error("\u98DE\u4E66\u65E5\u7A0B\u4E0E\u5F85\u529E\u7F16\u53F7\u4E0D\u5339\u914D\u3002");
+        if (link.eventId === entry.eventId || link.eventId === entry.replaces) return entry;
+        this.known.set(id, link.eventId);
+        return link;
       }
       async reconcile(ledger, tasks, hash, store) {
         const byId = new Map(tasks.map((task) => [task.id, task]));
@@ -31503,6 +31513,7 @@ var require_feishu_links = __commonJS({
           if (this.known.has(id) && ledger[id]?.eventId === this.known.get(id)) continue;
           const link = await this.read(id);
           if (ledger[id]?.taskId && ledger[id].taskId !== link.taskId) throw new Error("\u98DE\u4E66\u65E5\u7A0B\u4E0E\u5F85\u529E\u7F16\u53F7\u4E0D\u5339\u914D\u3002");
+          if (ledger[id]?.replaces === link.eventId) continue;
           const task = byId.get(link.taskId);
           if (!ledger[id]) {
             if (!task && !store?.hasTaskRecord(link.taskId)) continue;
@@ -31525,7 +31536,7 @@ var require_feishu_links = __commonJS({
 // src/feishu-calendar.js
 var require_feishu_calendar = __commonJS({
   "src/feishu-calendar.js"(exports2, module2) {
-    var { CalendarSync } = require_google_calendar();
+    var { CalendarSync, eventFor } = require_google_calendar();
     var { FeishuLinks } = require_feishu_links();
     var SCOPES = [
       "calendar:calendar:read",
@@ -31621,6 +31632,7 @@ var require_feishu_calendar = __commonJS({
       result(response) {
         const { code, data } = responseBody(response);
         if (response.status === 200 && code === 0 && data) return data;
+        if (Number(code) === 193003) throw new Error("\u98DE\u4E66\u65E5\u7A0B\u5DF2\u5220\u9664\uFF08193003\uFF09\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002");
         const hint = response.status === 403 || code === 99991672 ? "\u8BF7\u68C0\u67E5\u7528\u6237\u8EAB\u4EFD\u6743\u9650\u53CA\u5E94\u7528\u7248\u672C\u662F\u5426\u5DF2\u53D1\u5E03\u3002" : "\u8BF7\u68C0\u67E5\u7F51\u7EDC\u548C\u65E5\u5386\u6388\u6743\u540E\u91CD\u8BD5\u3002";
         throw new Error("\u98DE\u4E66\u65E5\u5386\u8BF7\u6C42\u5931\u8D25\uFF08" + (code || response.status) + "\uFF09\uFF0C" + hint);
       }
@@ -31693,34 +31705,56 @@ var require_feishu_calendar = __commonJS({
         await super.drain();
       }
       async send(id, taskId, event) {
-        const entry = this.ledger[id];
-        await this.sendEvent(id, entry, event);
-        if (event) await this.links?.save(id, entry);
-        else await this.links?.remove(id);
+        try {
+          if (this.links) this.ledger[id] = await this.links.beforeChange(id, this.ledger[id]);
+          const entry = this.ledger[id];
+          await this.sendEvent(id, entry, event);
+          if (!event) await this.links?.remove(id);
+          else if (entry.eventId) await this.links?.save(id, entry);
+        } catch (error) {
+          const title = event?.summary || this.plugin.data.tasks.find((task) => task.id === taskId)?.title;
+          throw new Error((title ? "\u300C" + title + "\u300D" : "\u5DF2\u5220\u9664\u7684\u5F85\u529E") + " \xB7 " + error.message);
+        }
       }
       async sendEvent(id, entry, event) {
         const body = event && feishuEvent(event);
         if (entry.pendingCreate) {
           const original = await this.decrypt(entry.pendingCreate);
-          await this.create(id, entry, original);
+          if (!await this.create(id, entry, original)) return this.recover(id, entry, event);
           if (JSON.stringify(original) === JSON.stringify(body)) return;
         }
         if (entry.eventId) {
           const path = this.path + "/" + encodeURIComponent(entry.eventId);
           const response = await this.call(event ? "PATCH" : "DELETE", path, body);
-          if (![193001, 193003].includes(responseBody(response).code)) {
+          if (![193001, 193003].includes(Number(responseBody(response).code))) {
             this.result(response);
             return;
           }
-          if (!event) return;
-          entry.createKey = await this.hash(id + entry.eventId);
-          delete entry.eventId;
-          this.write(this.ledgerKey, this.ledger);
+          return this.recover(id, entry, event);
         }
         if (!event) return;
         entry.pendingCreate = await this.encrypt(body);
         this.write(this.ledgerKey, this.ledger);
-        await this.create(id, entry, body);
+        if (!await this.create(id, entry, body)) await this.recover(id, entry, event);
+      }
+      async recover(id, entry, event) {
+        if (!event) return;
+        const task = this.plugin.data.tasks.find((item) => item.id === entry.taskId);
+        if (!task?.schedule || !task.dueDate || task.completed || task.kind === "note" || await this.hash(task.id + "/" + task.schedule.key) !== id) return;
+        if (entry.eventId) await this.retireKey(id, entry);
+        const body = feishuEvent(eventFor(task));
+        entry.pendingCreate = await this.encrypt(body);
+        this.write(this.ledgerKey, this.ledger);
+        if (!await this.create(id, entry, body)) {
+          throw new Error("\u98DE\u4E66\u65E5\u7A0B\u5DF2\u5220\u9664\uFF08193003\uFF09\uFF0C\u672C\u6B21\u672A\u80FD\u91CD\u5EFA\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002");
+        }
+      }
+      async retireKey(id, entry) {
+        entry.createKey = await this.hash("feishu-recreate/" + (entry.createKey || id));
+        if (entry.eventId) entry.replaces = entry.eventId;
+        delete entry.eventId;
+        delete entry.pendingCreate;
+        this.write(this.ledgerKey, this.ledger);
       }
       async create(id, entry, body) {
         const response = await this.call(
@@ -31728,6 +31762,10 @@ var require_feishu_calendar = __commonJS({
           this.path + "?idempotency_key=" + (entry.createKey || id),
           { ...body, vchat: { vc_type: "no_meeting" } }
         );
+        if (Number(responseBody(response).code) === 193003) {
+          await this.retireKey(id, entry);
+          return false;
+        }
         if (response.status >= 400 && response.status < 500) {
           delete entry.pendingCreate;
           this.write(this.ledgerKey, this.ledger);
@@ -31737,6 +31775,7 @@ var require_feishu_calendar = __commonJS({
         entry.eventId = created.event.event_id;
         delete entry.pendingCreate;
         this.write(this.ledgerKey, this.ledger);
+        return true;
       }
     };
     module2.exports = { FeishuCalendar: FeishuCalendar2 };

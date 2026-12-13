@@ -29,15 +29,16 @@ class FeishuLinks {
       const { iv, bytes } = JSON.parse(await this.adapter.read(path));
       const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv: new Uint8Array(iv),
         additionalData: encoder.encode(path) }, this.key, new Uint8Array(bytes));
-      const { taskId, eventId } = JSON.parse(new TextDecoder().decode(plaintext));
+      const { taskId, eventId, createKey } = JSON.parse(new TextDecoder().decode(plaintext));
       if (!taskId || !eventId || typeof taskId !== "string" || typeof eventId !== "string") throw new Error();
-      return { taskId, eventId };
+      if (createKey && !/^[a-f0-9]{64}$/.test(createKey)) throw new Error();
+      return createKey ? { taskId, eventId, createKey } : { taskId, eventId };
     } catch {
       throw new Error("飞书日程对应文件读取失败，请检查两端的应用凭证是否一致并等待文件同步完成。");
     }
   }
 
-  async save(id, { taskId, eventId }) {
+  async save(id, { taskId, eventId, createKey }) {
     if (this.known.get(id) === eventId) return;
     for (const folder of ["DailyFlow/Calendar", directory]) {
       if (!await this.adapter.exists(folder)) await this.adapter.mkdir(folder);
@@ -45,7 +46,7 @@ class FeishuLinks {
     const path = this.path(id);
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const bytes = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: encoder.encode(path) },
-      this.key, encoder.encode(JSON.stringify({ taskId, eventId })));
+      this.key, encoder.encode(JSON.stringify({ taskId, eventId, createKey })));
     await this.adapter.write(path, JSON.stringify({ iv: Array.from(iv), bytes: Array.from(new Uint8Array(bytes)) }));
     this.known.set(id, eventId);
   }
@@ -54,6 +55,16 @@ class FeishuLinks {
     const path = this.path(id);
     if (await this.adapter.exists(path)) await this.adapter.remove(path);
     this.known.delete(id);
+  }
+
+  // Another device can replace an event while this device still has its old ID cached.
+  async beforeChange(id, entry) {
+    if (!entry.eventId || !this.known.has(id) || !await this.adapter.exists(this.path(id))) return entry;
+    const link = await this.read(id);
+    if (link.taskId !== entry.taskId) throw new Error("飞书日程与待办编号不匹配。");
+    if (link.eventId === entry.eventId || link.eventId === entry.replaces) return entry;
+    this.known.set(id, link.eventId);
+    return link;
   }
 
   async reconcile(ledger, tasks, hash, store) {
@@ -69,6 +80,8 @@ class FeishuLinks {
       if (this.known.has(id) && ledger[id]?.eventId === this.known.get(id)) continue;
       const link = await this.read(id);
       if (ledger[id]?.taskId && ledger[id].taskId !== link.taskId) throw new Error("飞书日程与待办编号不匹配。");
+      // An old synced link must not overwrite a pending recovery after a lost response.
+      if (ledger[id]?.replaces === link.eventId) continue;
       // Remotely Save can deliver a link before the corresponding task edit.
       const task = byId.get(link.taskId);
       if (!ledger[id]) {

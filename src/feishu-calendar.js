@@ -1,4 +1,4 @@
-const { CalendarSync } = require("./google-calendar");
+const { CalendarSync, eventFor } = require("./google-calendar");
 const { FeishuLinks } = require("./feishu-links");
 
 const SCOPES = ["calendar:calendar:read", "calendar:calendar.event:create",
@@ -85,6 +85,7 @@ class FeishuCalendar extends CalendarSync {
   result(response) {
     const { code, data } = responseBody(response);
     if (response.status === 200 && code === 0 && data) return data;
+    if (Number(code) === 193003) throw new Error("飞书日程已删除（193003），请稍后重试。");
     const hint = response.status === 403 || code === 99991672
       ? "请检查用户身份权限及应用版本是否已发布。" : "请检查网络和日历授权后重试。";
     throw new Error("飞书日历请求失败（" + (code || response.status) + "），" + hint);
@@ -159,10 +160,16 @@ class FeishuCalendar extends CalendarSync {
   }
 
   async send(id, taskId, event) {
-    const entry = this.ledger[id];
-    await this.sendEvent(id, entry, event);
-    if (event) await this.links?.save(id, entry);
-    else await this.links?.remove(id);
+    try {
+      if (this.links) this.ledger[id] = await this.links.beforeChange(id, this.ledger[id]);
+      const entry = this.ledger[id];
+      await this.sendEvent(id, entry, event);
+      if (!event) await this.links?.remove(id);
+      else if (entry.eventId) await this.links?.save(id, entry);
+    } catch (error) {
+      const title = event?.summary || this.plugin.data.tasks.find(task => task.id === taskId)?.title;
+      throw new Error((title ? "「" + title + "」" : "已删除的待办") + " · " + error.message);
+    }
   }
 
   async sendEvent(id, entry, event) {
@@ -170,31 +177,54 @@ class FeishuCalendar extends CalendarSync {
     // Replay an interrupted create with its original key before applying a later edit or deletion.
     if (entry.pendingCreate) {
       const original = await this.decrypt(entry.pendingCreate);
-      await this.create(id, entry, original);
+      if (!await this.create(id, entry, original)) return this.recover(id, entry, event);
       if (JSON.stringify(original) === JSON.stringify(body)) return;
     }
     if (entry.eventId) {
       const path = this.path + "/" + encodeURIComponent(entry.eventId);
       const response = await this.call(event ? "PATCH" : "DELETE", path, body);
-      if (![193001, 193003].includes(responseBody(response).code)) {
+      if (![193001, 193003].includes(Number(responseBody(response).code))) {
         this.result(response);
         return;
       }
-      if (!event) return;
-      // An event removed in Feishu needs a fresh creation key.
-      entry.createKey = await this.hash(id + entry.eventId);
-      delete entry.eventId;
-      this.write(this.ledgerKey, this.ledger);
+      return this.recover(id, entry, event);
     }
     if (!event) return;
     entry.pendingCreate = await this.encrypt(body);
     this.write(this.ledgerKey, this.ledger);
-    await this.create(id, entry, body);
+    if (!await this.create(id, entry, body)) await this.recover(id, entry, event);
+  }
+
+  async recover(id, entry, event) {
+    if (!event) return;
+    const task = this.plugin.data.tasks.find(item => item.id === entry.taskId);
+    if (!task?.schedule || !task.dueDate || task.completed || task.kind === "note" ||
+        await this.hash(task.id + "/" + task.schedule.key) !== id) return;
+    if (entry.eventId) await this.retireKey(id, entry);
+    const body = feishuEvent(eventFor(task));
+    entry.pendingCreate = await this.encrypt(body);
+    this.write(this.ledgerKey, this.ledger);
+    if (!await this.create(id, entry, body)) {
+      throw new Error("飞书日程已删除（193003），本次未能重建，请稍后重试。");
+    }
+  }
+
+  async retireKey(id, entry) {
+    // Devices seeing a deleted event via PATCH or POST must pick the same next key.
+    entry.createKey = await this.hash("feishu-recreate/" + (entry.createKey || id));
+    if (entry.eventId) entry.replaces = entry.eventId;
+    delete entry.eventId;
+    delete entry.pendingCreate;
+    this.write(this.ledgerKey, this.ledger);
   }
 
   async create(id, entry, body) {
     const response = await this.call("POST", this.path + "?idempotency_key=" + (entry.createKey || id),
       { ...body, vchat: { vc_type: "no_meeting" } });
+    if (Number(responseBody(response).code) === 193003) {
+      await this.retireKey(id, entry);
+      return false;
+    }
     if (response.status >= 400 && response.status < 500) {
       delete entry.pendingCreate;
       this.write(this.ledgerKey, this.ledger);
@@ -204,6 +234,7 @@ class FeishuCalendar extends CalendarSync {
     entry.eventId = created.event.event_id;
     delete entry.pendingCreate;
     this.write(this.ledgerKey, this.ledger);
+    return true;
   }
 }
 

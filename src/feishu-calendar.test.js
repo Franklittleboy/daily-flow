@@ -247,3 +247,82 @@ test("Feishu isolates event IDs by primary calendar and handles an already remov
   assert.deepEqual(calls, [["POST", "one/events"], ["POST", "two/events"],
     ["PATCH", "one/events/one-id"], ["DELETE", "two/events/two-id"]]);
 });
+
+const removed = { status: 403, json: { code: 193003, msg: "event is deleted" } };
+
+function syncFixture(reply) {
+  const { plugin, task } = fixture();
+  const calls = [];
+  const start = () => {
+    const calendar = new FeishuCalendar(plugin, async req => {
+      if (req.url.endsWith("/primary")) return primary("mine");
+      calls.push({ method: req.method, url: req.url, key: new URL(req.url).searchParams.get("idempotency_key"),
+        body: req.body && JSON.parse(req.body) });
+      return reply(calls.length, req);
+    });
+    calendar.write("connected", true);
+    calendar.token = "test";
+    calendar.expires = Infinity;
+    return calendar;
+  };
+  return { plugin, task, calls, start };
+}
+
+test("Feishu replaces a deleted create key once and keeps the replacement through a lost reply and restart", async () => {
+  const { start, calls, task } = syncFixture(n => {
+    if (n === 1) return removed;
+    if (n === 2) throw new Error("offline");
+    return created("replacement");
+  });
+  let calendar = start();
+  await calendar.sync();
+  assert.match(calendar.status, /会议.*offline/);
+  assert.equal(calls.length, 2);
+  assert.notEqual(calls[0].key, calls[1].key);
+  assert.deepEqual(calls[1].body.reminders, [{ minutes: 5 }]);
+  task.title = "改期";
+  calendar = start();
+  await calendar.sync();
+  assert.equal(calendar.status, "已同步到主日历");
+  assert.deepEqual(calls[2], calls[1]);
+  assert.equal(calls[3].method, "PATCH");
+  assert.ok(calls[3].url.endsWith("/replacement"));
+  assert.equal(calls[3].body.summary, "改期");
+  await calendar.sync();
+  assert.equal(calls.length, 4);
+});
+
+test("Feishu limits retries and distinguishes removed events from real permission errors", async () => {
+  const { start, calls } = syncFixture(n => n <= 2 ? removed : { status: 403, json: { code: 99991672 } });
+  const calendar = start();
+  await calendar.sync();
+  assert.equal(calls.length, 2);
+  assert.match(calendar.status, /1 项待同步.*会议.*193003/);
+  assert.doesNotMatch(calendar.status, /权限|发布/);
+  await calendar.sync();
+  assert.equal(calls.length, 3);
+  assert.notEqual(calls[1].key, calls[2].key);
+  assert.match(calendar.status, /会议.*99991672.*权限/);
+  await calendar.sync();
+  assert.equal(calls[3].key, calls[2].key);
+});
+
+test("Feishu skips recovery when a task is completed during the request or removed before replay", async () => {
+  const a = syncFixture(() => { a.task.completed = true; return removed; });
+  const calendar = a.start();
+  await calendar.sync();
+  assert.equal(a.calls.length, 1);
+  assert.equal(calendar.status, "已同步到主日历");
+  const b = syncFixture(n => {
+    if (n === 1) throw new Error("lost");
+    return removed;
+  });
+  await b.start().sync();
+  b.plugin.data.tasks = [];
+  const restart = b.start();
+  await restart.sync();
+  assert.equal(restart.status, "已同步到主日历");
+  assert.deepEqual(restart.ledger, {});
+  assert.deepEqual(b.calls[1], b.calls[0]);
+  assert.equal(b.calls.length, 2);
+});
