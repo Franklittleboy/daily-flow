@@ -30828,7 +30828,7 @@ var require_task_drag = __commonJS({
         const start = touch ? event.touches[0] : event;
         const controller = new AbortController();
         const options = { capture: true, passive: false, signal: controller.signal };
-        let ghost, target, timer, frame;
+        let ghost, target, timer, frame, source, lift;
         let point = start;
         function clearTarget() {
           target?.element.removeAttribute("data-drop");
@@ -30842,6 +30842,10 @@ var require_task_drag = __commonJS({
           clearTarget();
           target = hit && locate(hit, y);
           if (target) target.element.dataset.drop = target.side || "inside";
+          if (lift) {
+            lift.style.transform = "translate3d(" + (x - start.clientX) + "px," + (y - start.clientY) + "px,0) scale(1.04)";
+            ghost.hidden = !target?.hint;
+          }
           ghost.textContent = target?.hint || label;
           ghost.style.left = Math.max(4, Math.min(x - 18, doc.documentElement.clientWidth - ghost.offsetWidth - 4)) + "px";
           ghost.style.top = Math.max(0, y - 42) + "px";
@@ -30859,6 +30863,30 @@ var require_task_drag = __commonJS({
           ghost = doc.createElement("div");
           ghost.className = "daily-flow-drag-ghost";
           doc.body.append(ghost);
+          if (touch) {
+            source = handle.closest(".daily-flow-task-row, .daily-flow-composer-check-row, .daily-flow-agenda-task") || handle;
+            const rect = source.getBoundingClientRect();
+            lift = doc.createElement("div");
+            lift.className = "daily-flow-touch-lift";
+            if (handle.closest(".is-calendar")) lift.classList.add("is-calendar");
+            lift.inert = true;
+            lift.setAttribute("aria-hidden", "true");
+            Object.assign(lift.style, {
+              left: rect.left + "px",
+              top: rect.top + "px",
+              width: rect.width + "px",
+              height: rect.height + "px",
+              transformOrigin: start.clientX - rect.left + "px " + (start.clientY - rect.top) + "px"
+            });
+            const copy = source.cloneNode(true);
+            copy.removeAttribute("data-task-id");
+            copy.removeAttribute("id");
+            for (const el of copy.querySelectorAll("[id]")) el.removeAttribute("id");
+            lift.append(copy);
+            (handle.closest(".daily-flow-shell") || doc.body).append(lift);
+            source.classList.add("is-lifted");
+            doc.addEventListener("contextmenu", (e) => e.preventDefault(), options);
+          }
           handle.classList.add("is-dragging");
           paint();
         }
@@ -30880,6 +30908,8 @@ var require_task_drag = __commonJS({
           if (frame) cancelAnimationFrame(frame);
           clearTarget();
           ghost?.remove();
+          lift?.remove();
+          source?.classList.remove("is-lifted");
           handle.classList.remove("is-dragging");
         }
         function end(e) {
@@ -34936,7 +34966,9 @@ var DailyFlowView = class extends ItemView {
       }
       this.render();
     };
-    bindTaskDrag(handle, task.title, locate, move);
+    if (!Platform.isMobile || task.id !== this.activeTaskDetailId) {
+      bindTaskDrag(Platform.isMobile ? row : handle, task.title, locate, move);
+    }
     row.addEventListener("contextmenu", (event) => {
       if (!event.defaultPrevented) this.openTaskContextMenu(task, event);
     });
@@ -34952,7 +34984,6 @@ var DailyFlowView = class extends ItemView {
         body.appendChild(createEl("span", "daily-flow-task-excerpt", task.note.trim().split(/\r?\n/)[0]));
       }
       body.addEventListener("click", () => this.openTaskDetail(task));
-      if (Platform.isMobile) bindTaskDrag(body, task.title, locate, move);
     }
     const overdueDays = this.taskOverdueDays(task);
     const date = createEl("button", "daily-flow-task-date", this.taskDateLabel(task));

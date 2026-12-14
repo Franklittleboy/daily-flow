@@ -920,7 +920,9 @@ class DailyFlowView extends ItemView {
       catch { new Notice("待办排序未保存，请重试。"); }
       this.render();
     };
-    bindTaskDrag(handle, task.title, locate, move);
+    if (!Platform.isMobile || task.id !== this.activeTaskDetailId) {
+      bindTaskDrag(Platform.isMobile ? row : handle, task.title, locate, move);
+    }
     row.addEventListener("contextmenu", (event) => {
       if (!event.defaultPrevented) this.openTaskContextMenu(task, event);
     });
@@ -937,7 +939,6 @@ class DailyFlowView extends ItemView {
         body.appendChild(createEl("span", "daily-flow-task-excerpt", task.note.trim().split(/\r?\n/)[0]));
       }
       body.addEventListener("click", () => this.openTaskDetail(task));
-      if (Platform.isMobile) bindTaskDrag(body, task.title, locate, move);
     }
 
     const overdueDays = this.taskOverdueDays(task);

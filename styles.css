@@ -34,6 +34,23 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   cursor: grab;
 }
 .daily-flow-draggable.is-dragging { opacity: .45; }
+.daily-flow-touch-lift {
+  position: fixed;
+  z-index: 9999;
+  border-radius: 6px;
+  background: var(--background-primary);
+  box-shadow: 0 4px 18px #10193030, 0 1px 4px #10193019;
+}
+.daily-flow-touch-lift, .daily-flow-touch-lift * { pointer-events: none; }
+.daily-flow-touch-lift > :first-child {
+  position: static;
+  width: 100% !important;
+  height: 100% !important;
+  max-height: none;
+  margin: 0;
+  box-sizing: border-box;
+}
+.daily-flow-root .is-lifted { opacity: 0; }
 .daily-flow-drag-ghost {
   position: fixed;
   z-index: 10000;

@@ -150,3 +150,12 @@ test("dragging between tied inline positions preserves checklist identities and 
   assert.equal(result.tasks[2].dueDate, "2026-12-16");
   assert.equal(core.updateTask(result, "c", { dueDate: "2026-12-17" }).tasks[2].listRank, undefined);
 });
+
+test("touch drag lifts the whole task or checklist row, keeping the original grab point", () => {
+  const drag = readFileSync(path.resolve(__dirname, "task-drag.js"), "utf8");
+  assert.match(source, /bindTaskDrag\(Platform\.isMobile \? row : handle/);
+  assert.match(drag, /source\.cloneNode\(true\)/);
+  assert.match(drag, /transformOrigin: \(start\.clientX - rect\.left\)/);
+  assert.match(drag, /lift\.inert = true/);
+  assert.match(drag, /lift\?\.remove\(\)/);
+});
