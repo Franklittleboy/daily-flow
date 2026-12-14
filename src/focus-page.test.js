@@ -154,3 +154,27 @@ test("Mac menu agenda uses the shared task store and leaves the running session 
   assert.notEqual(payload.calendar.label, shownMonth);
   assert.equal(timer.snapshot().activeFocus.sessionId, started.activeFocus.sessionId);
 });
+
+test("expanded month and day preview share ordered local details without inflating the tomato count", () => {
+  const core = require("./core");
+  const session = { startedAt: "2026-12-14T10:05:00", endedAt: "2026-12-14T10:30:00",
+    actualMinutes: 25, completed: true, mode: "pomodoro", taskId: "a" };
+  const focusSessions = [
+    session, { ...session, mode: "break" },
+    { ...session, startedAt: "2026-12-14T09:00:00", mode: "stopwatch", taskId: null },
+    { ...session, completed: false, startedAt: "2026-12-14T11:00:00", actualMinutes: 3,
+      allocations: [{taskTitle: "甲"}, {taskTitle: "乙"}, {taskTitle: "甲"}] },
+    { ...session, startedAt: "invalid", completed: false },
+    { ...session, startedAt: "2026-11-30T23:55:00", completed: false }
+  ];
+  const days = core.focusMonthDetails({ tasks: [{ id: "a", title: "报告" }], focusSessions }, 2026, 11);
+  assert.equal(days.size, 1);
+  assert.deepEqual(days.get("2026-12-14"), [
+    { time: "09:00", title: "自由专注", minutes: 25 },
+    { time: "10:05", title: "报告", minutes: 25 },
+    { time: "11:00", title: "甲、乙", minutes: 3 }
+  ]);
+  assert.equal(core.countPomodoros(focusSessions).total, 1);
+  assert.match(source, /this\.appendPomodoroDetails\(popup, entries\)/);
+  assert.match(source, /this\.appendPomodoroDetails\(day, entries\)/);
+});

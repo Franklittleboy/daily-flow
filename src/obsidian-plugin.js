@@ -479,6 +479,7 @@ class DailyFlowView extends ItemView {
           this.focusPanel = "month";
           this.pomodoroMonth = new Date();
           this.focusTrend = null;
+          this.pomodoroExpanded = false;
         }
         this.section = section;
         if (Platform.isMobile) {
@@ -1624,6 +1625,12 @@ class DailyFlowView extends ItemView {
   }
 
   renderFocus(main) {
+    if (this.pomodoroExpanded) {
+      const expanded = createEl("section", "daily-flow-pomodoro-expanded");
+      main.appendChild(expanded);
+      this.renderPomodoroMonth(expanded, core.countPomodoros(this.plugin.data.focusSessions).byDate);
+      return;
+    }
     if (this.focusTrend?.expanded) {
       const expanded = createEl("section", "daily-flow-trend-expanded");
       main.appendChild(expanded);
@@ -1783,14 +1790,21 @@ class DailyFlowView extends ItemView {
   renderTrendPanel(section) {
     this.focusTrend ??= { unit: "day", day: { size: 7, offset: 0 }, week: { size: 8, offset: 0 } };
     const expanded = this.focusTrend.expanded;
-    const toggle = createButton("", expanded ? "收起专注趋势" : "展开专注趋势", false);
-    toggle.addClass("daily-flow-trend-expand");
+    const toggle = this.focusExpandButton(section, "专注趋势", "daily-flow-trend-expand", expanded, () => {
+      this.focusTrend.expanded = !expanded;
+    });
+    renderFocusTrend(section, this.plugin.data, this.focusTrend, createEl, toggle);
+  }
+
+  focusExpandButton(section, name, className, expanded, change) {
+    const toggle = createButton("", (expanded ? "收起" : "展开") + name, false);
+    toggle.addClass(className);
     toggle.setAttribute("aria-expanded", String(!!expanded));
     toggle.appendChild(getIcon(expanded ? "minimize-2" : "maximize-2"));
     toggle.addEventListener("click", () => {
-      this.focusTrend.expanded = !expanded;
+      change();
       this.render();
-      const button = this.containerEl.querySelector(".daily-flow-trend-expand");
+      const button = this.containerEl.querySelector("." + className);
       button.focus({ preventScroll: true });
       button.scrollIntoView({ block: "nearest" });
     });
@@ -1799,7 +1813,7 @@ class DailyFlowView extends ItemView {
         if (event.key === "Escape") toggle.click();
       });
     }
-    renderFocusTrend(section, this.plugin.data, this.focusTrend, createEl, toggle);
+    return toggle;
   }
 
   renderFocusHistory(byDate) {
@@ -1854,7 +1868,9 @@ class DailyFlowView extends ItemView {
   }
 
   renderPomodoroMonth(section, byDate) {
+    const expanded = this.pomodoroExpanded;
     const bar = createEl("div", "daily-flow-pomodoro-bar");
+    if (expanded) bar.appendChild(createEl("h2", "", "番茄统计"));
     const label = createEl("strong");
     label.setAttribute("aria-live", "polite");
     bar.appendChild(label);
@@ -1864,23 +1880,59 @@ class DailyFlowView extends ItemView {
       const month = this.pomodoroMonth.getMonth();
       label.textContent = `${year}年${month + 1}月`;
       grid.replaceChildren();
-      for (const weekday of this.weekdayLabels()) {
+      grid.scrollTop = 0;
+      const details = core.focusMonthDetails(this.plugin.data, year, month);
+      const weekdays = this.weekdayLabels();
+      for (const weekday of weekdays) {
         grid.appendChild(createEl("span", "daily-flow-pomodoro-weekday", weekday));
       }
       const cells = core.getMonthGrid(year, month, this.plugin.data.settings.weekStartsOn);
-      for (const { date, inMonth } of cells) {
+      for (const [index, { date, inMonth }] of cells.entries()) {
         const day = createEl("div");
         grid.appendChild(day);
         if (!inMonth) continue;
         day.addClass("daily-flow-pomodoro-day");
-        day.appendChild(createEl("span", "", String(Number(date.slice(8)))));
+        const header = expanded ? createEl("div", "daily-flow-pomodoro-date") : day;
+        if (expanded) day.appendChild(header);
+        header.appendChild(createEl("span", "", String(Number(date.slice(8)))));
+        if (expanded) {
+          const weekday = weekdays[index % 7];
+          header.appendChild(createEl("span", "daily-flow-pomodoro-label", "日 " + weekday));
+        }
         if (core.isToday(date)) day.setAttribute("aria-current", "date");
         const count = byDate.get(date);
         if (count) {
           day.style.setProperty("--heat", `${Math.min(count, 6) * 6 + 6}%`);
-          appendPomodoroCount(day, count);
+          appendPomodoroCount(header, count);
+        }
+        const entries = details.get(date) || [];
+        if (expanded) {
+          this.appendPomodoroDetails(day, entries);
+        } else if (!Platform.isMobile) {
+          day.addEventListener("mouseenter", () => {
+            if (this.popupAnchor === day) return;
+            const popup = createEl("div", "daily-flow-pomodoro-preview");
+            popup.appendChild(createEl("strong", "", (month + 1) + "月" + Number(date.slice(8)) + "日 · " + weekdays[index % 7]));
+            this.appendPomodoroDetails(popup, entries);
+            if (!entries.length) popup.appendChild(createEl("span", "daily-flow-empty", "当天暂无专注记录"));
+            let timer;
+            const leave = () => {
+              clearTimeout(timer);
+              timer = setTimeout(() => {
+                if (!day.matches(":hover") && !popup.matches(":hover")) this.closeFloatingPopup?.();
+              }, 150);
+            };
+            popup.addEventListener("mouseenter", () => clearTimeout(timer));
+            popup.addEventListener("mouseleave", leave);
+            day.addEventListener("mouseleave", leave);
+            this.showFloatingPopup(popup, day, false, () => {
+              clearTimeout(timer);
+              day.removeEventListener("mouseleave", leave);
+            });
+          });
         }
       }
+      if (expanded && !details.size) grid.appendChild(createEl("p", "daily-flow-empty", "本月暂无专注记录"));
     };
     for (const [step, name, icon] of [[-1, "上个月", "chevron-left"], [1, "下个月", "chevron-right"]]) {
       const button = createButton("", name, false);
@@ -1891,8 +1943,20 @@ class DailyFlowView extends ItemView {
       });
       bar.appendChild(button);
     }
+    bar.appendChild(this.focusExpandButton(section, "番茄统计", "daily-flow-pomodoro-expand", expanded, () => {
+      this.pomodoroExpanded = !expanded;
+    }));
     renderDays();
     section.append(bar, grid);
+  }
+
+  appendPomodoroDetails(parent, entries) {
+    for (const entry of entries) {
+      const row = createEl("div", "daily-flow-pomodoro-entry");
+      row.append(createEl("time", "", entry.time), createEl("span", "", entry.minutes + " 分钟"),
+        createEl("div", "", entry.title));
+      parent.appendChild(row);
+    }
   }
 
   renderFocusRecord(session) {

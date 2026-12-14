@@ -537,6 +537,23 @@ function groupInboxTasks(tasks, now = new Date()) {
   return groups;
 }
 
+function focusMonthDetails(data, year, month) {
+  const titles = new Map(data.tasks.map(task => [task.id, task.title]));
+  const days = new Map();
+  for (const session of data.focusSessions) {
+    const start = new Date(session.startedAt);
+    if (session.mode === "break" || start.getFullYear() !== year || start.getMonth() !== month) continue;
+    const date = formatLocalDate(start);
+    const parts = session.allocations?.map(part => part.taskTitle || titles.get(part.taskId) || "自由专注");
+    const title = parts?.length ? [...new Set(parts)].join("、")
+      : session.taskId ? titles.get(session.taskId) || "已删除待办" : "自由专注";
+    if (!days.has(date)) days.set(date, []);
+    days.get(date).push({ title, time: pad2(start.getHours()) + ":" + pad2(start.getMinutes()), minutes: session.actualMinutes });
+  }
+  for (const entries of days.values()) entries.sort((a, b) => a.time.localeCompare(b.time));
+  return days;
+}
+
 function focusOverview(sessions, now = new Date()) {
   const today = formatLocalDate(now);
   const first = formatLocalDate(addDays(now, -6));
@@ -612,6 +629,7 @@ module.exports = {
   completeTask,
   deleteTask,
   focusOverview,
+  focusMonthDetails,
   getTodayTasks,
   getNextDaysTasks,
   groupInboxTasks,
