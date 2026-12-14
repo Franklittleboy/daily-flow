@@ -30454,10 +30454,10 @@ var require_core = __commonJS({
       };
     }
     function scheduleFields(date, schedule) {
-      const clock = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
-      if (!parseLocalDate(date) || !schedule || !clock.test(schedule.start)) return {};
+      const clock2 = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+      if (!parseLocalDate(date) || !schedule || !clock2.test(schedule.start)) return {};
       const end = schedule.end || "";
-      if (end && (!clock.test(end) || end <= schedule.start)) return {};
+      if (end && (!clock2.test(end) || end <= schedule.start)) return {};
       return { schedule: {
         start: schedule.start,
         end,
@@ -30790,6 +30790,143 @@ var require_core = __commonJS({
   }
 });
 
+// src/task-drag.js
+var require_task_drag = __commonJS({
+  "src/task-drag.js"(exports2, module2) {
+    function bindTaskDrag2(handle, label, locate, drop) {
+      handle.classList.add("daily-flow-draggable");
+      handle.addEventListener("contextmenu", (event) => {
+        if (event.button !== 2 || event.pointerType === "touch") event.preventDefault();
+      });
+      function begin(event) {
+        const touch = event.type === "touchstart";
+        if (touch ? event.touches.length !== 1 : event.button !== 0) return;
+        const doc = handle.ownerDocument;
+        if (!touch) event.preventDefault();
+        const start = touch ? event.touches[0] : event;
+        const controller = new AbortController();
+        const options = { capture: true, passive: false, signal: controller.signal };
+        let ghost, target, timer, frame, source, lift;
+        let point = start;
+        function clearTarget() {
+          target?.element.removeAttribute("data-drop");
+          target = null;
+        }
+        function paint() {
+          frame = 0;
+          if (!handle.isConnected) return cancel();
+          const { clientX: x, clientY: y } = point;
+          const hit = doc.elementFromPoint(x, y);
+          clearTarget();
+          target = hit && locate(hit, y);
+          if (target) target.element.dataset.drop = target.side || "inside";
+          if (lift) {
+            lift.style.transform = "translate3d(" + (x - start.clientX) + "px," + (y - start.clientY) + "px,0) scale(1.04)";
+            ghost.hidden = !target?.hint;
+          }
+          ghost.textContent = target?.hint || label;
+          ghost.style.left = Math.max(4, Math.min(x - 18, doc.documentElement.clientWidth - ghost.offsetWidth - 4)) + "px";
+          ghost.style.top = Math.max(0, y - 42) + "px";
+          const scroll = hit?.closest(".daily-flow-task-list-scroll, .daily-flow-detail-content, .daily-flow-modal-body, .daily-flow-week-time-scroll, .daily-flow-month-viewport, .daily-flow-week-column");
+          if (scroll) {
+            const box = scroll.getBoundingClientRect();
+            const old = scroll.scrollTop;
+            if (y < box.top + 24) scroll.scrollTop -= 6;
+            else if (y > box.bottom - 24) scroll.scrollTop += 6;
+            if (old !== scroll.scrollTop) frame = requestAnimationFrame(paint);
+          }
+        }
+        function activate() {
+          if (!handle.isConnected) return cancel();
+          ghost = doc.createElement("div");
+          ghost.className = "daily-flow-drag-ghost";
+          doc.body.append(ghost);
+          if (touch) {
+            source = handle.closest(".daily-flow-task-row, .daily-flow-composer-check-row, .daily-flow-agenda-task") || handle;
+            const rect = source.getBoundingClientRect();
+            lift = doc.createElement("div");
+            lift.className = "daily-flow-touch-lift";
+            if (handle.closest(".is-calendar")) lift.classList.add("is-calendar");
+            lift.inert = true;
+            lift.setAttribute("aria-hidden", "true");
+            Object.assign(lift.style, {
+              left: rect.left + "px",
+              top: rect.top + "px",
+              width: rect.width + "px",
+              height: rect.height + "px",
+              transformOrigin: start.clientX - rect.left + "px " + (start.clientY - rect.top) + "px"
+            });
+            const copy = source.cloneNode(true);
+            copy.removeAttribute("data-task-id");
+            copy.removeAttribute("id");
+            for (const el of copy.querySelectorAll("[id]")) el.removeAttribute("id");
+            lift.append(copy);
+            (handle.closest(".daily-flow-shell") || doc.body).append(lift);
+            source.classList.add("is-lifted");
+            doc.addEventListener("contextmenu", (e) => e.preventDefault(), options);
+          }
+          handle.classList.add("is-dragging");
+          paint();
+        }
+        function move(e) {
+          if (touch && e.touches.length !== 1) return cancel();
+          point = touch ? e.touches[0] : e;
+          if (!ghost) {
+            if (Math.hypot(point.clientX - start.clientX, point.clientY - start.clientY) < 7) return;
+            if (touch) return cancel();
+            activate();
+          }
+          if (e.cancelable) e.preventDefault();
+          e.stopPropagation();
+          if (!frame) frame = requestAnimationFrame(paint);
+        }
+        function cancel() {
+          controller.abort();
+          clearTimeout(timer);
+          if (frame) cancelAnimationFrame(frame);
+          clearTarget();
+          ghost?.remove();
+          lift?.remove();
+          source?.classList.remove("is-lifted");
+          handle.classList.remove("is-dragging");
+        }
+        function end(e) {
+          if (!ghost) return cancel();
+          if (e.cancelable) e.preventDefault();
+          e.stopPropagation();
+          const last = touch ? e.changedTouches[0] : e;
+          const hit = doc.elementFromPoint(last.clientX, last.clientY);
+          const result = hit && locate(hit, last.clientY);
+          cancel();
+          if (!touch) {
+            const suppress = (click) => {
+              click.preventDefault();
+              click.stopPropagation();
+            };
+            doc.addEventListener("click", suppress, { capture: true, once: true });
+            setTimeout(() => doc.removeEventListener("click", suppress, true), 0);
+          }
+          if (result && Math.hypot(last.clientX - start.clientX, last.clientY - start.clientY) >= 7) drop(result);
+        }
+        if (touch) {
+          timer = setTimeout(activate, 380);
+          doc.addEventListener("touchcancel", cancel, options);
+          doc.addEventListener("touchstart", cancel, options);
+        }
+        doc.addEventListener(touch ? "touchmove" : "mousemove", move, options);
+        doc.addEventListener(touch ? "touchend" : "mouseup", end, options);
+        doc.addEventListener("keydown", (e) => {
+          if (e.key === "Escape") cancel();
+        }, options);
+        doc.defaultView.addEventListener("blur", cancel, { signal: controller.signal });
+      }
+      handle.addEventListener("mousedown", begin);
+      handle.addEventListener("touchstart", begin, { passive: true });
+    }
+    module2.exports = { bindTaskDrag: bindTaskDrag2 };
+  }
+});
+
 // src/focus-tomato.js
 var require_focus_tomato = __commonJS({
   "src/focus-tomato.js"(exports2, module2) {
@@ -31040,6 +31177,91 @@ var require_focus_trend = __commonJS({
       }, { passive: false });
     }
     module2.exports = { trendSeries, trendWindow, zoomRange, renderFocusTrend: renderFocusTrend2 };
+  }
+});
+
+// src/calendar-layout.js
+var require_calendar_layout = __commonJS({
+  "src/calendar-layout.js"(exports2, module2) {
+    var { formatLocalDate } = require_core();
+    function minutes(time) {
+      const [h, m] = time.split(":").map(Number);
+      return h * 60 + m;
+    }
+    function clock2(value) {
+      return [Math.floor(value / 60), value % 60].map((n) => String(n).padStart(2, "0")).join(":");
+    }
+    function scheduleAt2(schedule, minute) {
+      const duration = schedule?.end ? minutes(schedule.end) - minutes(schedule.start) : 0;
+      const start = Math.round(minute / 15) * 15;
+      if (start < 0 || start + duration >= 1440) return null;
+      return { ...schedule, start: clock2(start), end: duration ? clock2(start + duration) : "" };
+    }
+    function focusByDate2(data) {
+      const tasks = new Map(data.tasks.map((task) => [task.id, task]));
+      const freeByDay = /* @__PURE__ */ new Map();
+      const days = /* @__PURE__ */ new Map();
+      for (const session of data.focusSessions) {
+        const date = new Date(session.startedAt);
+        if (session.mode === "break" || !Number.isFinite(date.getTime())) continue;
+        const day = formatLocalDate(date);
+        const start = date.getHours() * 60 + date.getMinutes();
+        const elapsed = Math.round((Date.parse(session.endedAt) - date.getTime()) / 6e4);
+        if (!days.has(day)) days.set(day, []);
+        const part = session.allocations?.find((item) => item.taskId);
+        const taskId = session.taskId || part?.taskId;
+        if (!taskId) {
+          if (!freeByDay.has(day)) {
+            const summary = { session, start, title: "\u81EA\u7531\u4E13\u6CE8", completed: true, freeSessions: [] };
+            freeByDay.set(day, summary);
+            days.get(day).push(summary);
+          }
+          freeByDay.get(day).freeSessions.push(session);
+          continue;
+        }
+        const linked = tasks.get(taskId);
+        const title = linked?.title || session.allocations?.find((item) => item.taskId === taskId)?.taskTitle || "\u5DF2\u5220\u9664\u5F85\u529E";
+        days.get(day).push({
+          session,
+          title,
+          completed: linked ? !!linked.completed : true,
+          start,
+          end: Math.min(1440, start + (elapsed || session.actualMinutes || 1))
+        });
+      }
+      for (const entries of days.values()) entries.sort((a, b) => a.start - b.start);
+      for (const { freeSessions } of freeByDay.values()) {
+        freeSessions.sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
+      }
+      return days;
+    }
+    function timedEntries2(tasks, sessions) {
+      const entries = sessions.filter((entry) => !entry.freeSessions);
+      for (const task of tasks) {
+        if (!task.schedule) continue;
+        const start = minutes(task.schedule.start);
+        entries.push({ task, start, end: task.schedule.end ? minutes(task.schedule.end) : start + 1 });
+      }
+      entries.sort((a, b) => a.start - b.start || b.end - a.end);
+      let group = [], ends = [], until = 0;
+      function finish() {
+        for (const entry of group) entry.columns = ends.length;
+        group = [];
+        ends = [];
+      }
+      for (const entry of entries) {
+        if (entry.start >= until) finish();
+        const free = ends.findIndex((end) => end <= entry.start);
+        entry.column = free < 0 ? ends.length : free;
+        const bottom = Math.max(entry.start + 20, entry.end);
+        ends[entry.column] = bottom;
+        until = Math.max(until, bottom);
+        group.push(entry);
+      }
+      finish();
+      return entries;
+    }
+    module2.exports = { scheduleAt: scheduleAt2, clock: clock2, focusByDate: focusByDate2, timedEntries: timedEntries2 };
   }
 });
 
@@ -31403,6 +31625,7 @@ var require_google_calendar = __commonJS({
     var OutlookCalendar2 = class extends CalendarSync {
       constructor(plugin, request) {
         super(plugin, request, OUTLOOK, "https://graph.microsoft.com/v1.0/me/calendar/events");
+        this.defaultClient = { client_id: "3b60e53f-f8a1-46ae-9bb2-e6eb9a10fddb" };
       }
       parseClient(value) {
         const id = String(value).trim();
@@ -32754,8 +32977,8 @@ var require_desktop_task_reminders = __commonJS({
           for (let offset = 1; offset <= LEAD_MINUTES; offset++) {
             const timestamp2 = minute + offset * MINUTE;
             const parts = Object.fromEntries(formatter.formatToParts(timestamp2).map(({ type, value }) => [type, value]));
-            const clock = parts.year + "-" + parts.month + "-" + parts.day + "T" + parts.hour + ":" + parts.minute;
-            if (!window2.has(clock)) window2.set(clock, timestamp2);
+            const clock2 = parts.year + "-" + parts.month + "-" + parts.day + "T" + parts.hour + ":" + parts.minute;
+            if (!window2.has(clock2)) window2.set(clock2, timestamp2);
           }
           windows.set(zone, window2);
         }
@@ -33946,8 +34169,10 @@ var { markdown } = require_dist18();
 var { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } = require_dist2();
 var { Decoration, EditorView, ViewPlugin, WidgetType, keymap, placeholder } = require_dist4();
 var core = require_core();
+var { bindTaskDrag } = require_task_drag();
 var tomatoIcon = require_focus_tomato();
 var { renderFocusTrend } = require_focus_trend();
+var { scheduleAt, clock, focusByDate, timedEntries } = require_calendar_layout();
 var { GoogleCalendar, OutlookCalendar } = require_google_calendar();
 var { FeishuCalendar } = require_feishu_calendar();
 var { MobileFeishuCalendar } = require_feishu_mobile();
@@ -34254,8 +34479,9 @@ var DailyFlowPlugin = class extends Plugin {
     this.desktopFocus?.update(this.focusTimer.snapshot());
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)) {
       if (!(leaf.view instanceof DailyFlowView)) continue;
-      if (pomodoroCompleted && leaf.view.section === "calendar") {
-        leaf.view.updateCalendarPomodoros();
+      if (leaf.view.section === "calendar" && (pomodoroCompleted || !timerOnly && this.data && leaf.view.calendarRecordCount !== this.data.focusSessions.length)) {
+        if (leaf.view.activeTaskComposer || leaf.view.activeTaskDetailId) leaf.view.updateCalendarPomodoros();
+        else leaf.view.render();
       }
       if (leaf.view.section !== "focus") continue;
       if (timerOnly) {
@@ -34318,6 +34544,11 @@ var DailyFlowView = class extends ItemView {
     this.destroyActiveMarkdownEditor();
   }
   render() {
+    const weekScroll = this.containerEl.querySelectorAll(".daily-flow-week-time-scroll");
+    if (weekScroll.length) {
+      const viewport = this.containerEl.querySelector(".daily-flow-week-viewport");
+      this.weekScrollTop = weekScroll[Math.round(viewport.scrollLeft / viewport.clientWidth)]?.scrollTop;
+    }
     this.stopComposerViewport?.();
     this.closeFloatingPopup?.();
     this.monthResizeObserver?.disconnect();
@@ -35138,9 +35369,12 @@ var DailyFlowView = class extends ItemView {
       this.resetCalendarViewport(this.calendarMode);
       this.calendarSessionFresh = false;
     }
+    this.calendarRecordCount = this.plugin.data.focusSessions.length;
+    this.calendarFocus = focusByDate(this.plugin.data);
     const titleDate = !Platform.isMobile && this.calendarMode === "month" ? core.addDays(this.anchorDate, 14) : this.anchorDate;
     const title = Platform.isMobile && titleDate.getFullYear() === (/* @__PURE__ */ new Date()).getFullYear() ? titleDate.toLocaleDateString("zh-CN", { month: "long" }) : `${titleDate.getFullYear()}\u5E74${titleDate.getMonth() + 1}\u6708`;
-    main.appendChild(this.renderHeader(title, () => this.openTaskModal({ dueDate: core.formatLocalDate(this.anchorDate) })));
+    const heading = !Platform.isMobile && this.calendarMode === "week" ? title + " \xB7 \u7B2C" + this.isoWeekNumber(core.addDays(titleDate, 3)) + "\u5468" : title;
+    main.appendChild(this.renderHeader(heading, () => this.openTaskModal({ dueDate: core.formatLocalDate(this.anchorDate) })));
     if (this.calendarMode === "month") {
       this.renderMonth(main);
     } else {
@@ -35178,6 +35412,8 @@ var DailyFlowView = class extends ItemView {
     for (const cell of visibleCells) {
       const day = createEl("section", "daily-flow-day-cell");
       day.dataset.date = cell.date;
+      const date = core.parseLocalDate(cell.date);
+      if ([0, 6].includes(date.getDay())) day.addClass("is-weekend");
       if (cell.date === this.mobileAgendaDate) day.addClass("is-selected-day");
       if (!cell.inMonth) {
         day.addClass("is-muted");
@@ -35188,7 +35424,8 @@ var DailyFlowView = class extends ItemView {
       const dayTop = createEl("div", "daily-flow-day-top");
       const dateLine = createEl("div", "daily-flow-date-line");
       dateLine.dataset.pomodoroDate = cell.date;
-      const dayNumber = createEl("button", "daily-flow-day-number", String(Number(cell.date.slice(8, 10))));
+      const dayLabel = !Platform.isMobile && date.getDate() === 1 && !core.isToday(cell.date) ? date.getMonth() + 1 + "\u67081\u65E5" : String(date.getDate());
+      const dayNumber = createEl("button", "daily-flow-day-number", dayLabel);
       const selectDay = () => {
         if (Platform.isMobile) {
           this.openMobileAgenda(cell.date);
@@ -35203,7 +35440,9 @@ var DailyFlowView = class extends ItemView {
       });
       const lunar = core.formatLunarDay(cell.date);
       dateLine.appendChild(dayNumber);
-      if (lunar) {
+      if (!Platform.isMobile && date.getDay() === 1) {
+        dateLine.appendChild(createEl("span", "daily-flow-lunar", this.isoWeekNumber(date) + "\u5468"));
+      } else if (lunar) {
         dateLine.appendChild(createEl("span", "daily-flow-lunar", lunar));
       }
       const add = createEl("button", "daily-flow-day-add", "\uFF0B");
@@ -35215,44 +35454,35 @@ var DailyFlowView = class extends ItemView {
       dayTop.appendChild(dateLine);
       dayTop.appendChild(add);
       day.appendChild(dayTop);
-      const tasks = this.tasksForDate(cell.date);
+      const entries = [...this.tasksForDate(cell.date), ...this.calendarFocus.get(cell.date) || []];
       const taskList = createEl("div", "daily-flow-day-task-list");
       const visibleCount = this.getVisibleMonthTaskCount();
-      const visibleTasks = tasks.slice(0, visibleCount);
-      const plainTasks = tasks.length > visibleCount ? visibleTasks.slice(0, -1) : visibleTasks;
-      for (const task of plainTasks) {
-        const bar = createEl("button", "daily-flow-calendar-task", task.title);
-        this.styleCalendarTask(bar, task);
-        bar.addEventListener("click", (event) => {
-          event.stopPropagation();
-          this.openTaskDetail(task, day.getBoundingClientRect());
-        });
-        taskList.appendChild(bar);
-      }
-      if (tasks.length > visibleCount && visibleTasks.length) {
-        const overflowRow = createEl("div", "daily-flow-day-overflow-row");
-        const lastTask = visibleTasks.at(-1);
-        const lastBar = createEl("button", "daily-flow-calendar-task", lastTask.title);
-        this.styleCalendarTask(lastBar, lastTask);
-        lastBar.addEventListener("click", (event) => {
-          event.stopPropagation();
-          this.openTaskDetail(lastTask, day.getBoundingClientRect());
-        });
-        overflowRow.appendChild(lastBar);
-        const more = createEl("button", "daily-flow-more-button", `+${tasks.length - visibleCount}`);
-        more.addEventListener("click", (event) => {
-          event.stopPropagation();
-          this.openMonthDayList(cell.date);
-        });
-        overflowRow.appendChild(more);
-        taskList.appendChild(overflowRow);
-      } else if (tasks.length > visibleCount) {
-        const more = createEl("button", "daily-flow-more-button", `+${tasks.length}`);
-        more.addEventListener("click", (event) => {
-          event.stopPropagation();
-          this.openMonthDayList(cell.date);
-        });
-        taskList.appendChild(more);
+      for (const [index, task] of entries.slice(0, visibleCount).entries()) {
+        let row = taskList;
+        const overflow = index === visibleCount - 1 && entries.length > visibleCount;
+        if (overflow) {
+          row = createEl("div", "daily-flow-day-overflow-row");
+          taskList.appendChild(row);
+        }
+        if (task.session) {
+          row.appendChild(this.focusBar(task));
+        } else {
+          const bar = createEl("button", "daily-flow-calendar-task", task.title);
+          this.styleCalendarTask(bar, task);
+          bar.addEventListener("click", (event) => {
+            event.stopPropagation();
+            this.openTaskDetail(task, day.getBoundingClientRect());
+          });
+          row.appendChild(bar);
+        }
+        if (overflow) {
+          const more = createEl("button", "daily-flow-more-button", "+" + (entries.length - visibleCount));
+          more.addEventListener("click", (event) => {
+            event.stopPropagation();
+            this.openMonthDayList(cell.date);
+          });
+          row.appendChild(more);
+        }
       }
       day.appendChild(taskList);
       day.addEventListener("click", selectDay);
@@ -35316,9 +35546,8 @@ var DailyFlowView = class extends ItemView {
     collapse.addEventListener("click", () => this.openMobileAgenda(null));
     card.appendChild(collapse);
     const list = createEl("div", "daily-flow-agenda-list");
-    const sessions = this.plugin.data.focusSessions.filter((session) => core.formatLocalDate(new Date(session.startedAt)) === date);
-    for (const session of sessions.sort((a, b) => b.startedAt.localeCompare(a.startedAt))) {
-      list.appendChild(this.renderFocusRecord(session));
+    for (const entry of [...this.calendarFocus.get(date) || []].reverse()) {
+      list.appendChild(entry.freeSessions ? this.focusBar(entry) : this.renderFocusRecord(entry.session));
     }
     for (const task of this.tasksForDate(date)) {
       const row = createEl("div", "daily-flow-agenda-task");
@@ -35327,6 +35556,7 @@ var DailyFlowView = class extends ItemView {
       const title = createEl("button", "daily-flow-agenda-title", task.title);
       if (task.completed) title.addClass("is-completed");
       title.addEventListener("click", () => this.openTaskDetail(task));
+      this.bindCalendarDrag(title, task);
       row.append(check, title);
       list.appendChild(row);
     }
@@ -35358,6 +35588,7 @@ var DailyFlowView = class extends ItemView {
       const allDay = createEl("div", "daily-flow-week-all-day");
       for (const date of days) {
         const column = createEl("section", "daily-flow-week-column");
+        column.dataset.date = date;
         if (core.isToday(date)) {
           column.addClass("is-today");
         }
@@ -35375,6 +35606,7 @@ var DailyFlowView = class extends ItemView {
         column.appendChild(title);
         const tasks = this.tasksForDate(date);
         for (const task of tasks) {
+          if (task.schedule) continue;
           const taskButton = createEl("button", "daily-flow-week-task", task.title);
           this.styleCalendarTask(taskButton, task);
           taskButton.addEventListener("click", (event) => {
@@ -35383,6 +35615,8 @@ var DailyFlowView = class extends ItemView {
           });
           column.appendChild(taskButton);
         }
+        const free = this.calendarFocus.get(date)?.find((entry) => entry.freeSessions);
+        if (free) column.appendChild(this.focusBar(free));
         column.addEventListener("click", () => this.openTaskModal({ dueDate: date, anchor: column.getBoundingClientRect() }));
         allDay.appendChild(column);
       }
@@ -35396,9 +35630,31 @@ var DailyFlowView = class extends ItemView {
         timeGrid.appendChild(createEl("div", "daily-flow-week-time-label", this.hourLabel(hour)));
         for (const date of days) {
           const slot = createEl("button", "daily-flow-week-time-cell");
+          slot.dataset.date = date;
+          slot.setAttribute("aria-label", date + " " + clock(hour * 60));
           slot.addEventListener("click", () => this.openTaskModal({ dueDate: date, anchor: slot.getBoundingClientRect() }));
           timeGrid.appendChild(slot);
         }
+      }
+      for (const [index, date] of days.entries()) {
+        const lane = createEl("div", "daily-flow-week-lane");
+        lane.dataset.date = date;
+        lane.style.gridColumn = index + 2 + " / " + (index + 3);
+        const entries = timedEntries(this.tasksForDate(date), this.calendarFocus.get(date) || []);
+        for (const entry of entries) {
+          const { task, start, end, columns, column } = entry;
+          const bar = task ? createEl("button", "daily-flow-week-task", task.title) : this.focusBar(entry);
+          if (task) {
+            this.styleCalendarTask(bar, task);
+            bar.addEventListener("click", () => this.openTaskDetail(task, bar.getBoundingClientRect()));
+          }
+          bar.style.top = Math.min(start, 1420) / 1440 * 100 + "%";
+          bar.style.height = Math.max(20, Math.min(1440, end) - start) / 1440 * 100 + "%";
+          bar.style.left = column * 100 / columns + "%";
+          bar.style.width = "calc(" + 100 / columns + "% - 2px)";
+          lane.appendChild(bar);
+        }
+        timeGrid.appendChild(lane);
       }
       timeScroll.appendChild(timeGrid);
       week.appendChild(timeScroll);
@@ -35420,9 +35676,7 @@ var DailyFlowView = class extends ItemView {
     return date ? labels[date.getDay()] : "";
   }
   hourLabel(hour) {
-    const suffix = hour < 12 ? "AM" : "PM";
-    const display = hour === 12 ? 12 : hour % 12;
-    return `${display} ${suffix}`;
+    return clock(hour * 60);
   }
   isoWeekNumber(date) {
     const target = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
@@ -35441,7 +35695,7 @@ var DailyFlowView = class extends ItemView {
     const startHeight = allDay.getBoundingClientRect().height;
     const doc = week.ownerDocument;
     const move = (moveEvent) => {
-      const next = Math.max(180, Math.min(640, startHeight + moveEvent.clientY - startY));
+      const next = Math.max(58, Math.min(week.clientHeight - 130, startHeight + moveEvent.clientY - startY));
       this.weekAllDayHeight = next;
       week.style.setProperty("--daily-flow-week-all-day-height", `${next}px`);
     };
@@ -36525,7 +36779,67 @@ var DailyFlowView = class extends ItemView {
   tasksForDate(date) {
     return this.plugin.data.tasks.filter((task) => task.dueDate === date).sort((a, b) => Number(a.completed) - Number(b.completed) || a.createdAt.localeCompare(b.createdAt));
   }
+  focusBar(entry) {
+    const bar = createEl("button", "daily-flow-calendar-focus");
+    bar.addClass(entry.completed ? "is-completed" : "is-todo");
+    const free = entry.freeSessions;
+    if (free) bar.addClass("is-free-summary");
+    const time = free ? "\xD7 " + free.length : clock(entry.start);
+    bar.title = free ? entry.title + " " + time : entry.title + " \xB7 " + this.focusTimeRange(entry.session) + " \xB7 " + entry.session.actualMinutes + " \u5206\u949F";
+    bar.setAttribute("aria-label", "\u4E13\u6CE8 \xB7 " + bar.title);
+    bar.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (Platform.isMobile && this.calendarMode === "month" && bar.closest(".daily-flow-day-cell")) {
+        this.openMobileAgenda(core.formatLocalDate(new Date(entry.session.startedAt)));
+        return;
+      }
+      if (free) {
+        const list = createEl("div", "daily-flow-free-records");
+        for (const session of free) list.appendChild(this.renderFocusRecord(session));
+        this.showFloatingPopup(list, bar);
+      } else {
+        this.showFloatingPopup(this.renderFocusRecord(entry.session), bar);
+      }
+    });
+    bar.append(getIcon("timer"), createEl("span", "daily-flow-bar-title", entry.title), createEl(free ? "span" : "time", "daily-flow-focus-value", time));
+    return bar;
+  }
+  bindCalendarDrag(button, task) {
+    bindTaskDrag(button, task.title, (hit, y) => {
+      const cell = hit.closest(".daily-flow-day-cell, .daily-flow-week-column, .daily-flow-week-time-cell, .daily-flow-week-lane");
+      if (!cell || !this.containerEl.contains(cell)) return;
+      const dueDate = cell.dataset.date;
+      const grid = cell.closest(".daily-flow-week-time-grid");
+      let schedule = task.schedule;
+      let element = cell;
+      if (grid) {
+        const rect = grid.getBoundingClientRect();
+        const minute = Math.min(1425, Math.round((y - rect.top) * 96 / rect.height) * 15);
+        schedule = scheduleAt(task.schedule, minute);
+        element = grid.querySelectorAll(".daily-flow-week-time-cell[data-date='" + dueDate + "']")[Math.floor(minute / 60)];
+        if (!element) return;
+        if (!schedule) return { element, invalid: true, hint: "\u65F6\u6BB5\u8DE8\u5929\uFF0C\u8BF7\u9009\u62E9\u66F4\u65E9\u7684\u65F6\u95F4" };
+      } else if (cell.classList.contains("daily-flow-week-column")) {
+        schedule = null;
+      }
+      const hint = dueDate + (schedule ? scheduleLabel(schedule) : " \u5168\u5929");
+      return { element, dueDate, schedule, hint };
+    }, async ({ invalid, dueDate, schedule }) => {
+      if (invalid) return new Notice("\u65F6\u6BB5\u8DE8\u5929\uFF0C\u8BF7\u9009\u62E9\u66F4\u65E9\u7684\u65F6\u95F4\u3002");
+      if (task.dueDate === dueDate && scheduleLabel(task.schedule) === scheduleLabel(schedule)) return;
+      this.closeMonthDayList();
+      try {
+        await this.setTaskDueDate(task, dueDate, schedule);
+      } catch {
+        new Notice("\u672A\u80FD\u4FDD\u5B58\u65E5\u5386\u6539\u52A8\uFF0C\u8BF7\u91CD\u8BD5\u3002");
+      }
+    });
+  }
   styleCalendarTask(button, task) {
+    button.title = task.title + scheduleLabel(task.schedule);
+    button.replaceChildren(createEl("span", "daily-flow-bar-title", task.title));
+    if (task.schedule) button.appendChild(createEl("time", "", task.schedule.start));
+    this.bindCalendarDrag(button, task);
     if (task.completed) {
       button.addClass("is-completed");
     } else {
@@ -36539,7 +36853,13 @@ var DailyFlowView = class extends ItemView {
       next.setDate(1);
       next.setMonth(next.getMonth() + direction);
     } else if (this.calendarMode === "month") {
-      next.setDate(next.getDate() + direction * 35);
+      const month = core.addDays(next, 14);
+      month.setDate(1);
+      month.setMonth(month.getMonth() + direction);
+      this.anchorDate = core.startOfWeek(month, this.plugin.data.settings.weekStartsOn);
+      this.closeMonthDayList();
+      this.render();
+      return;
     } else {
       next.setDate(next.getDate() + direction * 7);
     }
@@ -36553,7 +36873,9 @@ var DailyFlowView = class extends ItemView {
     this.clearCalendarSnapTimer("week");
     this.closeMonthDayList();
     if (mode === "month") {
-      this.anchorDate = Platform.isMobile ? /* @__PURE__ */ new Date() : core.startOfWeek(core.addDays(/* @__PURE__ */ new Date(), -14), this.plugin.data.settings.weekStartsOn);
+      const first = /* @__PURE__ */ new Date();
+      first.setDate(1);
+      this.anchorDate = Platform.isMobile ? /* @__PURE__ */ new Date() : core.startOfWeek(first, this.plugin.data.settings.weekStartsOn);
     } else {
       this.anchorDate = core.startOfWeek(/* @__PURE__ */ new Date(), this.plugin.data.settings.weekStartsOn);
     }
@@ -36565,12 +36887,7 @@ var DailyFlowView = class extends ItemView {
     }
   }
   getSlidingWeekPanels(anchorDate) {
-    const currentWeekStart = core.startOfWeek(anchorDate, this.plugin.data.settings.weekStartsOn);
-    return [
-      core.addDays(currentWeekStart, -1),
-      currentWeekStart,
-      core.addDays(currentWeekStart, 1)
-    ];
+    return [core.addDays(anchorDate, -1), anchorDate, core.addDays(anchorDate, 1)];
   }
   getVisibleWeekDays(anchorDate) {
     return Array.from({ length: 7 }, (_, index) => core.formatLocalDate(core.addDays(anchorDate, index)));
@@ -36593,7 +36910,10 @@ var DailyFlowView = class extends ItemView {
     }
     viewport.scrollLeft = viewport.clientWidth * initialIndex;
     for (const timeScroll of timeScrolls) {
-      timeScroll.scrollTop = 8 * 64;
+      if (this.weekScrollTop == null) timeScroll.scrollTop = 8 * 64;
+      else timeScroll.scrollTop = this.weekScrollTop;
+      const week = timeScroll.parentElement;
+      week.style.setProperty("--week-scrollbar", timeScroll.offsetWidth - timeScroll.clientWidth + "px");
     }
     viewport.dataset.rangeStart = core.formatLocalDate(firstPanelStart);
     viewport.addEventListener("scroll", () => this.scheduleWeekSnap(viewport), { passive: true });
@@ -36615,6 +36935,10 @@ var DailyFlowView = class extends ItemView {
       const start = core.parseLocalDate(viewport.dataset.rangeStart);
       if (start) {
         this.anchorDate = core.addDays(start, targetIndex);
+        if (!Platform.isMobile) {
+          const date = this.anchorDate;
+          viewport.closest("main").querySelector(".daily-flow-header h2").textContent = date.getFullYear() + "\u5E74" + (date.getMonth() + 1) + "\u6708 \xB7 \u7B2C" + this.isoWeekNumber(core.addDays(date, 3)) + "\u5468";
+        }
       }
     }, 140);
   }
@@ -36622,8 +36946,10 @@ var DailyFlowView = class extends ItemView {
     if (!viewport.isConnected) {
       return;
     }
-    const rowHeight = Math.max(120, Math.floor(viewport.clientHeight / 5));
-    const visibleTaskCount = Math.max(2, Math.floor((rowHeight - 34) / 18));
+    const month = core.addDays(this.anchorDate, 14);
+    const weeks = core.getMonthGrid(month.getFullYear(), month.getMonth(), this.plugin.data.settings.weekStartsOn).length / 7;
+    const rowHeight = Math.max(100, Math.floor(viewport.clientHeight / weeks));
+    const visibleTaskCount = Math.max(2, Math.floor((rowHeight - 34) / 22));
     if (this.monthRowHeight !== rowHeight || this.monthVisibleTaskCount !== visibleTaskCount) {
       this.monthRowHeight = rowHeight;
       this.monthVisibleTaskCount = visibleTaskCount;
@@ -36632,6 +36958,14 @@ var DailyFlowView = class extends ItemView {
     }
     viewport.style.setProperty("--daily-flow-month-row-height", `${rowHeight}px`);
     viewport.scrollTop = rowHeight * initialWeekIndex;
+    viewport.previousElementSibling.style.width = viewport.clientWidth + 1 + "px";
+    const height = viewport.clientHeight;
+    this.monthResizeObserver = new ResizeObserver(() => {
+      if (!viewport.isConnected) return;
+      viewport.previousElementSibling.style.width = viewport.clientWidth + 1 + "px";
+      if (!this.activeTaskComposer && !this.activeTaskDetailId && height !== viewport.clientHeight) this.render();
+    });
+    this.monthResizeObserver.observe(viewport);
     viewport.dataset.rangeStart = core.formatLocalDate(core.startOfWeek(core.addDays(this.anchorDate, -35), this.plugin.data.settings.weekStartsOn));
     viewport.addEventListener("scroll", () => this.scheduleMonthSnap(viewport), { passive: true });
   }
@@ -36652,6 +36986,11 @@ var DailyFlowView = class extends ItemView {
       const start = core.parseLocalDate(viewport.dataset.rangeStart);
       if (start) {
         this.anchorDate = core.addDays(start, targetIndex * 7);
+        const middle = core.addDays(this.anchorDate, 14);
+        viewport.closest("main").querySelector(".daily-flow-header h2").textContent = middle.getFullYear() + "\u5E74" + (middle.getMonth() + 1) + "\u6708";
+        for (const day of viewport.querySelectorAll(".daily-flow-day-cell")) {
+          day.classList.toggle("is-muted", core.parseLocalDate(day.dataset.date).getMonth() !== middle.getMonth());
+        }
       }
     }, 140);
   }
@@ -36684,6 +37023,9 @@ var DailyFlowView = class extends ItemView {
       this.styleCalendarTask(item, task);
       item.addEventListener("click", () => this.openTaskDetail(task, item.getBoundingClientRect()));
       list.appendChild(item);
+    }
+    for (const entry of this.calendarFocus.get(this.activeMonthDayListDate) || []) {
+      list.appendChild(this.focusBar(entry));
     }
     card.appendChild(list);
     layer.appendChild(card);
@@ -37424,18 +37766,30 @@ var DailyFlowSettingTab = class extends PluginSettingTab {
         });
         setting.addButton((b) => b.setButtonText("\u5BFC\u5165\u5BA2\u6237\u7AEF").onClick(() => input.click()));
       } else {
-        let clientId = "";
-        setting.addText((text) => text.setPlaceholder(configured ? "\u8F93\u5165\u65B0 ID \u53EF\u66FF\u6362" : "\u5E94\u7528\u7A0B\u5E8F\uFF08\u5BA2\u6237\u7AEF\uFF09ID").onChange((value) => {
-          clientId = value.trim();
+        setting.addButton((b) => b.setButtonText("\u81EA\u5B9A\u4E49 ID").onClick(() => {
+          const modal = new Modal(this.app);
+          modal.titleEl.setText("Outlook \u5E94\u7528\u7A0B\u5E8F\uFF08\u5BA2\u6237\u7AEF\uFF09ID");
+          let clientId = "";
+          new Setting(modal.contentEl).addText((text) => text.setPlaceholder("\u8F93\u5165\u81EA\u5B9A\u4E49 ID").onChange((value) => {
+            clientId = value.trim();
+          }));
+          new Setting(modal.contentEl).addButton((save) => save.setButtonText("\u4FDD\u5B58 ID").onClick(async () => {
+            try {
+              await calendar.importClient(clientId);
+            } catch (error) {
+              new Notice(error.message);
+              return;
+            }
+            modal.close();
+            this.display();
+          }));
+          modal.open();
         }));
-        setting.addButton((b) => b.setButtonText("\u4FDD\u5B58 ID").onClick(() => run(() => calendar.importClient(clientId))));
-        if (configured) setting.setDesc("\u5BA2\u6237\u7AEF ID \u5DF2\u4FDD\u5B58\u3002\u70B9\u51FB\u300C\u8FDE\u63A5 Outlook \u65E5\u5386\u300D\uFF0C\u5728\u6D4F\u89C8\u5668\u4E2D\u767B\u5F55 Microsoft \u8D26\u53F7\u3002");
+        setting.setDesc((configured ? "\u4F7F\u7528\u81EA\u5B9A\u4E49\u5BA2\u6237\u7AEF\u3002" : "\u5DF2\u5185\u7F6E\u5BA2\u6237\u7AEF\u3002") + "\u767B\u5F55\u540E\u540C\u6B65\u5E26\u65F6\u95F4\u7684\u5F85\u529E\uFF0C\u5F00\u59CB\u524D 5 \u5206\u949F\u63D0\u9192\u3002");
       }
-      setting.addButton((b) => b.setButtonText("\u8FDE\u63A5 " + name + " \u65E5\u5386").setDisabled(name === "Outlook" && !configured).setCta().onClick(() => run(() => calendar.connect())));
-      if (!configured && calendar.defaultClient) {
-        setting.setDesc("\u5BA2\u6237\u7AEF\u5DF2\u914D\u7F6E\u3002\u70B9\u51FB\u300C\u8FDE\u63A5 Google \u65E5\u5386\u300D\uFF0C\u5728\u6D4F\u89C8\u5668\u4E2D\u767B\u5F55 Google \u8D26\u53F7\u3002");
-      } else if (!configured) {
-        setting.setDesc(name === "Google" ? "\u9996\u6B21\u5BFC\u5165\u5DF2\u542F\u7528 Calendar API \u7684\u684C\u9762 OAuth \u5BA2\u6237\u7AEF JSON\u3002" : "\u9996\u6B21\u586B\u5199 Microsoft Entra \u7684\u684C\u9762\u5E94\u7528 ID\u3002\u56DE\u8C03\u5730\u5740\u4E3A http://localhost/callback\uFF0C\u59D4\u6258\u6743\u9650\u4E3A Calendars.ReadWrite\u3002");
+      setting.addButton((b) => b.setButtonText("\u8FDE\u63A5 " + name + " \u65E5\u5386").setCta().onClick(() => run(() => calendar.connect())));
+      if (name === "Google" && !configured) {
+        setting.setDesc(calendar.defaultClient ? "\u5BA2\u6237\u7AEF\u5DF2\u914D\u7F6E\u3002\u70B9\u51FB\u300C\u8FDE\u63A5 Google \u65E5\u5386\u300D\uFF0C\u5728\u6D4F\u89C8\u5668\u4E2D\u767B\u5F55 Google \u8D26\u53F7\u3002" : "\u9996\u6B21\u5BFC\u5165\u5DF2\u542F\u7528 Calendar API \u7684\u684C\u9762 OAuth \u5BA2\u6237\u7AEF JSON\u3002");
       }
     } else {
       if (!calendar.enabled) setting.setDesc("\u5DF2\u6682\u505C\u3002\u5DF2\u6709\u65E5\u7A0B\u4ECD\u6309\u539F\u8BBE\u7F6E\u63D0\u9192\uFF0C\u6062\u590D\u540E\u66F4\u65B0\u3002");

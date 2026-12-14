@@ -205,7 +205,10 @@ class GoogleCalendar extends CalendarSync {
 const OUTLOOK_KEY = "String {54e51f27-48cc-4b79-b2b2-851f386c6289} Name DailyFlowEvent";
 
 class OutlookCalendar extends CalendarSync {
-  constructor(plugin, request) { super(plugin, request, OUTLOOK, "https://graph.microsoft.com/v1.0/me/calendar/events"); }
+  constructor(plugin, request) {
+    super(plugin, request, OUTLOOK, "https://graph.microsoft.com/v1.0/me/calendar/events");
+    this.defaultClient = { client_id: "3b60e53f-f8a1-46ae-9bb2-e6eb9a10fddb" };
+  }
   parseClient(value) {
     const id = String(value).trim();
     if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) throw new Error("请填写 Microsoft Entra 应用注册中的应用程序（客户端）ID。");

@@ -8,6 +8,7 @@ test("Outlook accepts a manually entered application ID and preserves it after i
   const values = new Map();
   const plugin = { app: { loadLocalStorage: key => values.get(key), saveLocalStorage: (key, value) => values.set(key, value) } };
   const calendar = new OutlookCalendar(plugin);
+  assert.equal(calendar.defaultClient.client_id, "3b60e53f-f8a1-46ae-9bb2-e6eb9a10fddb");
   let saved;
   calendar.saveSecrets = value => { saved = value; };
   const id = "01234567-89ab-cdef-0123-456789abcdef";

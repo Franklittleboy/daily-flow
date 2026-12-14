@@ -17,6 +17,22 @@ This section overrides any older preview wording later in this file.
 - Local Obsidian plugin directory:
   `/Users/frank/Library/CloudStorage/OneDrive-个人/5 others/ob/.obsidian/plugins/daily-flow/`
 
+## 长按拖动和番茄明细 · 2026-12-14
+
+- 以 `feature/release-polish` 的 `73b1576` 为基线。任务、日历、专注共同改动 `src/obsidian-plugin.js` 和构建产物 `main.js`，四个分支均改动 `styles.css`。
+- `feature/task-detail-popover` 的 `2c60eff` 与 `feature/calendar-views` 本次提交共用同一份 `src/task-drag.js`。触摸长按 380 ms 后复制整行并跟随触点，提前滑动则取消。测试见 `src/task-detail-popover.test.js`。
+- `feature/calendar-views` 在本次提交的 `src/calendar-layout.js` 按开始日合并自由专注，按关联待办状态配色。周视图把次数放在全天区，点击次数可查看明细。测试见 `src/calendar-views.test.js`。
+- `feature/focus-page` 的 `ed49ade` 在 `src/core.js` 按本地开始日整理专注明细，小月历悬停与展开视图共用。完整番茄仍按结束日统计。测试见 `src/focus-page.test.js`。
+- `feature/mobile-layout` 的 `07cbf39` 负责拖动卡片边距、窄格次数与放大统计的导航留白。测试见 `src/mobile-layout.test.js`。iOS、Android 仍需实测长按与滚动。
+
+## 1.0.2 后的本地综合预览 · 2026-12-14
+
+- 基线为 `73b1576`。任务和日历共用 `src/task-drag.js`，两个分支都带有相同的鼠标和长按处理。任务、日历和移动端共同修改 `src/obsidian-plugin.js`、`styles.css`，四个分支均构建 `main.js`。综合预览使用四个分支。
+- `feature/task-detail-popover` 在 `src/core.js` 保存手动顺序。最近七天按日期分组。跨到具体日期保留时间，组内拖动只排序。检查事项支持换行和排序。测试见 `src/task-detail-popover.test.js` 和 `src/vault-store.test.js`。
+- `feature/calendar-views` 在 `src/calendar-layout.js` 计算重叠时间块和 15 分钟落点。月视图保留时间，周视图全天区清除时间。周月加入专注记录并保留番茄数。`src/google-calendar.js` 提供 Outlook 默认客户端。测试见 `src/calendar-views.test.js`、`src/layout-and-add.test.js`、`src/outlook-calendar.test.js`。
+- `feature/mobile-layout` 的 `src/feishu-mobile.js` 复用设备授权和本机加密，手机 Outlook 用微软设备码登录。应用注册需要允许公共客户端流和日历读写委托权限。测试见 `src/mobile-layout.test.js`。微软登录、真实日程与通知及 iOS 和 Android 手势待实机确认。
+- `feature/focus-page` 在 `src/desktop-focus-display.js` 复用已打开的 Windows 专注小窗。测试见 `src/desktop-focus-display.test.js`，Windows 多显示器移动待实测。
+
 ## 1.0.2 手机端新增和飞书同步修复 · 2026-12-13
 
 - `feature/mobile-layout` 的 `c4049be` 在 `src/obsidian-plugin.js`、`styles.css` 和构建产物 `main.js` 中调整手机端新增入口。任务页默认今天，日历默认明天。展开某天的日程后使用所选日期，收起或翻月后恢复默认。
