@@ -142,3 +142,37 @@ test("mobile lift keeps the card gutter and expanded statistics clear the floati
   assert.match(styles, /\.daily-flow-mobile \.daily-flow-touch-lift:has\(> \.daily-flow-task-row\)[^{]*\{[^}]*border-radius: 14px/);
   assert.match(styles, /\.daily-flow-mobile \.daily-flow-pomodoro-expanded \.daily-flow-pomodoro-grid \{ padding-bottom: 76px/);
 });
+
+test("only desktop Outlook offers a custom client ID before connecting", () => {
+  const source = readFileSync(path.resolve(__dirname, "obsidian-plugin.js"), "utf8");
+  const pluginModule = { exports: {} };
+  const Platform = { isMobile: true };
+  const buttons = [];
+  class Setting {
+    settingEl = { addClass() {} };
+    setName() { return this; }
+    setDesc(text) { this.description = text; return this; }
+    addButton(create) { create(this); return this; }
+    setButtonText(label) { buttons.push(label); return this; }
+    setCta() { return this; }
+    onClick() { return this; }
+  }
+  runInNewContext(source + "\nmodule.exports.Tab = DailyFlowSettingTab;", {
+    module: pluginModule,
+    require: name => name === "obsidian" ? {
+      Platform, Setting, ItemView: class {}, Modal: class {}, Plugin: class {}, PluginSettingTab: class {}
+    } : require(name)
+  });
+  const calendar = { provider: { name: "Outlook" }, read: key => key === "configured" };
+  const tab = new pluginModule.exports.Tab();
+  tab.showCalendar({}, calendar);
+  assert.deepEqual(buttons, ["连接 Outlook 日历"]);
+  buttons.length = 0;
+  Platform.isMobile = false;
+  tab.showCalendar({}, calendar);
+  assert.deepEqual(buttons, ["自定义 ID", "连接 Outlook 日历"]);
+});
+
+test("mobile task and agenda titles stay flat", () => {
+  assert.match(styles, /button\.daily-flow-task-body, button\.daily-flow-agenda-title\)\s*{[^}]*background: transparent !important;[^}]*box-shadow: none !important;/);
+});

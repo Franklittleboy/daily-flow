@@ -3254,6 +3254,13 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   padding: 8px 0;
   border: 0;
 }
+.daily-flow-root .daily-flow-mobile :is(button.daily-flow-task-body, button.daily-flow-agenda-title) {
+  background: transparent !important;
+  box-shadow: none !important;
+  -webkit-tap-highlight-color: transparent;
+  text-align: left;
+}
+.daily-flow-root .daily-flow-mobile button.daily-flow-agenda-title { justify-content: flex-start; }
 .daily-flow-mobile .daily-flow-task-body { grid-column: 2 / -1; padding: 0; min-width: 0; height: auto; }
 .daily-flow-mobile .daily-flow-task-row .daily-flow-task-title { font-size: 16px; }
 .daily-flow-mobile .daily-flow-task-row .daily-flow-task-date {
@@ -3371,7 +3378,7 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
 }
 .has-day-agenda .daily-flow-day-cell { overflow: hidden; }
 .daily-flow-mobile .is-selected-day { border-radius: 6px; background: var(--daily-flow-accent-soft); }
-.daily-flow-mobile .is-selected-day .daily-flow-day-number { color: white; background: var(--daily-flow-accent); }
+.daily-flow-root .daily-flow-mobile .daily-flow-day-cell.is-selected-day .daily-flow-day-number { color: white; background: var(--daily-flow-accent); }
 .daily-flow-day-agenda {
   grid-column: 1 / -1;
   display: flex;

@@ -3928,7 +3928,7 @@ class DailyFlowSettingTab extends PluginSettingTab {
         });
         setting.addButton(b => b.setButtonText("导入客户端").onClick(() => input.click()));
       } else {
-        setting.addButton(b => b.setButtonText("自定义 ID").onClick(() => {
+        if (!Platform.isMobile) setting.addButton(b => b.setButtonText("自定义 ID").onClick(() => {
           const modal = new Modal(this.app);
           modal.titleEl.setText("Outlook 应用程序（客户端）ID");
           let clientId = "";
@@ -3941,7 +3941,8 @@ class DailyFlowSettingTab extends PluginSettingTab {
           }));
           modal.open();
         }));
-        setting.setDesc((configured ? "使用自定义客户端。" : "已内置客户端。") + "登录后同步带时间的待办，开始前 5 分钟提醒。");
+        const clientHint = configured ? "使用自定义客户端。" : "已内置客户端。";
+        setting.setDesc((Platform.isMobile ? "" : clientHint) + "登录后同步带时间的待办，开始前 5 分钟提醒。");
       }
       setting.addButton(b => b.setButtonText("连接 " + name + " 日历").setCta().onClick(() => run(() => calendar.connect())));
       if (name === "Google" && !configured) {
