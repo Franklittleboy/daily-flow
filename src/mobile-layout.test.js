@@ -76,7 +76,7 @@ test("Outlook device login uses Microsoft endpoints and validates the grant, URL
       const json = replies.shift();
       return { status: json.error ? 400 : 200, json };
     }, client, OUTLOOK, controller.signal, (url, code) => {
-      assert.equal(url, device.verification_uri);
+      assert.equal(url, start.verification_uri);
       assert.equal(code, device.user_code);
       return () => {};
     }, async ms => assert.equal(ms, 3000));
@@ -90,7 +90,14 @@ test("Outlook device login uses Microsoft endpoints and validates the grant, URL
   await assert.rejects(run({ ...tokens, scope: "User.Read" }), /读写/);
   await assert.rejects(run({ error: "authorization_declined" }), /拒绝/);
   await assert.rejects(run({ error: "invalid_client" }), /公共客户端流/);
-  await assert.rejects(run(tokens, { ...device, verification_uri: "https://microsoft.com.fake.test/devicelogin" }), /地址无效/);
+  const current = "https://login.microsoft.com/device";
+  assert.deepEqual(await run(tokens, { ...device, verification_uri: current }), tokens);
+  for (const verification_uri of ["https://microsoft.com.fake.test/devicelogin",
+    "https://login.microsoft.com.fake.test/device", "http://login.microsoft.com/device",
+    current + "?redirect_uri=https://example.org", "https://login.microsoft.com/other"]) {
+    await assert.rejects(run(tokens, { ...device, verification_uri }), /地址无效/);
+  }
+  await assert.rejects(run(tokens, { ...device, verification_uri: current, user_code: "" }), /地址无效/);
   controller.abort();
   await assert.rejects(run(tokens), /取消/);
 });

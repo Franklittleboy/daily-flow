@@ -32067,6 +32067,12 @@ var require_feishu_mobile = __commonJS({
     var { OUTLOOK } = require_google_calendar_auth();
     var encoder = new TextEncoder();
     var accounts = "https://accounts.feishu.cn";
+    var outlookVerificationUrls = /* @__PURE__ */ new Set([
+      "https://login.microsoft.com/device",
+      "https://microsoft.com/devicelogin",
+      "https://www.microsoft.com/devicelogin",
+      "https://login.microsoftonline.com/common/oauth2/deviceauth"
+    ]);
     async function deviceKey(name, create) {
       const key = create && await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
       return new Promise((resolve, reject) => {
@@ -32159,7 +32165,7 @@ var require_feishu_mobile = __commonJS({
       } catch {
         throw new Error(name + "\u8FD4\u56DE\u7684\u6388\u6743\u5730\u5740\u65E0\u6548\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u3002");
       }
-      const valid = outlook ? ["https://microsoft.com/devicelogin", "https://www.microsoft.com/devicelogin", "https://login.microsoftonline.com/common/oauth2/deviceauth"].includes(link.href) && data.user_code : link.origin === accounts && link.pathname === "/oauth/v1/device/verify" && (data.verification_uri_complete || data.user_code);
+      const valid = outlook ? outlookVerificationUrls.has(link.href) && data.user_code : link.origin === accounts && link.pathname === "/oauth/v1/device/verify" && (data.verification_uri_complete || data.user_code);
       if (!valid || link.username || link.password) throw new Error(name + "\u8FD4\u56DE\u7684\u6388\u6743\u5730\u5740\u65E0\u6548\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u3002");
       const deadline = Date.now() + Math.min(data.expires_in, 900) * 1e3;
       let delay = Math.max(1, Number(data.interval) || 5) * 1e3;
