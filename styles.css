@@ -2883,6 +2883,12 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
 .daily-flow-mobile .daily-flow-task-group-toggle { min-height: 40px; }
 .daily-flow-mobile .daily-flow-task-group-title { flex: 1; font-size: 16px; }
 .daily-flow-mobile .daily-flow-task-group-toggle .daily-flow-ticktick-icon { order: 1; }
+.daily-flow-mobile .daily-flow-touch-lift:has(> .daily-flow-task-row) {
+  padding: 0 14px;
+  margin-left: -14px;
+  box-sizing: content-box;
+  border-radius: 14px;
+}
 .daily-flow-mobile .daily-flow-task-row {
   grid-template: auto auto / 22px minmax(0, 1fr) auto;
   align-content: center;
@@ -2985,6 +2991,13 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   .daily-flow-mobile .daily-flow-week-lane time { display: none; }
 }
 .daily-flow-mobile .daily-flow-calendar-focus svg { width: 10px; height: 10px; }
+.daily-flow-mobile :is(.daily-flow-day-cell, .daily-flow-week-column) .is-free-summary {
+  justify-content: center;
+  gap: 3px;
+}
+.daily-flow-mobile :is(.daily-flow-day-cell, .daily-flow-week-column) .is-free-summary .daily-flow-bar-title {
+  display: none;
+}
 
 .daily-flow-mobile .daily-flow-month-weekdays,
 .daily-flow-mobile .daily-flow-month-grid { min-width: 0; grid-template-columns: repeat(7, minmax(0, 1fr)); }
@@ -3121,6 +3134,10 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
 .daily-flow-mobile .is-history-open .daily-flow-stats { margin-bottom: 22px; }
 .daily-flow-mobile .daily-flow-pomodoro-bar button { width: 40px; height: 40px; }
 .daily-flow-mobile .daily-flow-pomodoro-grid { gap: 3px; }
+.daily-flow-mobile .daily-flow-pomodoro-expanded .daily-flow-pomodoro-grid { padding-bottom: 76px; }
+.daily-flow-mobile .daily-flow-pomodoro-expanded .daily-flow-pomodoro-bar { padding: 6px 8px 0; }
+.daily-flow-mobile .daily-flow-pomodoro-bar h2 { font-size: 16px; margin-right: 4px; }
+.daily-flow-mobile .daily-flow-pomodoro-expanded .daily-flow-pomodoro-entry { font-size: 15px; }
 
 .daily-flow-date-times {
   display: flex;

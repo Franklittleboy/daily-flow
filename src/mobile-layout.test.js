@@ -130,3 +130,8 @@ test("mobile Outlook encrypts and rotates its refresh token, reuses the desktop 
   await calendar.disconnect();
   assert.equal(calendar.read("auth"), null);
 });
+
+test("mobile lift keeps the card gutter and expanded statistics clear the floating navigation", () => {
+  assert.match(styles, /\.daily-flow-mobile \.daily-flow-touch-lift:has\(> \.daily-flow-task-row\)[^{]*\{[^}]*border-radius: 14px/);
+  assert.match(styles, /\.daily-flow-mobile \.daily-flow-pomodoro-expanded \.daily-flow-pomodoro-grid \{ padding-bottom: 76px/);
+});
