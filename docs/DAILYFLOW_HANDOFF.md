@@ -12,10 +12,15 @@ This section overrides any older preview wording later in this file.
 ## Current Baseline
 
 - Project: DailyFlow Obsidian plugin.
-- Current release and default baseline for parallel feature work: tag `1.1.0`.
+- Current release and default baseline for parallel feature work: tag `1.2.0`.
 - Do not push to GitHub or create a GitHub Release until Frank explicitly says the feature batch is finished.
 - Local Obsidian plugin directory:
   `/Users/frank/Library/CloudStorage/OneDrive-个人/5 others/ob/.obsidian/plugins/daily-flow/`
+
+## 1.2.0 发布 · 2026-12-14
+
+- 综合预览 `d71a3d8` 合入 `feature/release-polish`。本次纳入日历 `8b48b71`、移动端 `8bf10e9`、专注 `4d5f8b3`，任务分支为 `8a0b0c9`。共享文件为 `src/obsidian-plugin.js`、`main.js` 和 `styles.css`。
+- Outlook 连接区沿用移动端分支的共用设置代码，桌面和手机均只显示直接连接按钮。测试覆盖首次连接和已有配置。相关测试见 `src/mobile-layout.test.js`、`src/calendar-views.test.js` 和 `src/focus-page.test.js`。详见[版本说明](../release-notes/1.2.0.md)。
 
 ## 1.1.0 后的本地预览 · 2026-12-14
 
