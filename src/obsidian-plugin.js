@@ -586,16 +586,19 @@ class DailyFlowView extends ItemView {
         const groups = core.groupInboxTasks(this.plugin.data.tasks);
         this.renderTaskGroup(listScroll, "overdue", "已过期", groups.overdue);
         this.renderTaskGroup(listScroll, "today", "今天", groups.today);
-        const today = core.formatLocalDate(new Date());
-        const upcoming = core.getNextDaysTasks(this.plugin.data.tasks, 7).filter(task => task.dueDate > today);
-        this.renderTaskGroup(listScroll, "next7", label, upcoming);
-      } else {
-        this.renderTaskGroup(listScroll, "next7", label, core.getNextDaysTasks(this.plugin.data.tasks, 7));
+      }
+      const now = new Date();
+      const upcoming = core.getNextDaysTasks(this.plugin.data.tasks, 7, now);
+      for (let offset = Platform.isMobile ? 1 : 0; offset <= 7; offset++) {
+        const date = core.formatLocalDate(core.addDays(now, offset));
+        const title = offset === 0 ? "今天" : offset === 1 ? "明天" : date.slice(5);
+        this.renderTaskGroup(listScroll, date, title + "，" + this.weekdayLabelForDate(date),
+          upcoming.filter(task => task.dueDate === date));
       }
     }
 
     if (this.plugin.data.settings.showCompletedTasks) {
-      this.renderTaskGroup(listScroll, "completed", "已完成", this.plugin.data.tasks.filter((task) => task.completed));
+      this.renderTaskGroup(listScroll, "completed", "已完成", core.sortTasks(this.plugin.data.tasks.filter((task) => task.completed)));
     }
     if (Platform.isMobile && !listScroll.childElementCount) {
       listScroll.appendChild(createEl("p", "daily-flow-empty", "暂无任务"));
@@ -850,6 +853,8 @@ class DailyFlowView extends ItemView {
     }
 
     const section = createEl("section", "daily-flow-task-group");
+    if (key === "today") section.dataset.date = core.formatLocalDate(new Date());
+    else if (core.parseLocalDate(key)) section.dataset.date = key;
     const groupId = `${this.taskFilter}:${key}`;
     const collapsedTaskGroups = new Set(this.plugin.data.settings.collapsedTaskGroups);
     const isCollapsed = collapsedTaskGroups.has(groupId);
@@ -890,7 +895,46 @@ class DailyFlowView extends ItemView {
       row.addClass("is-selected");
     }
     row.dataset.taskId = task.id;
-    row.addEventListener("contextmenu", (event) => this.openTaskContextMenu(task, event));
+    const handle = dragHandle("拖动待办");
+    row.appendChild(handle);
+    const locate = (hit, y) => {
+      const header = hit.closest(".daily-flow-task-group-toggle");
+      const section = header?.parentElement;
+      if (section?.dataset.date && section !== row.parentElement && !task.completed &&
+          this.containerEl.contains(section)) {
+        return { element: header, dueDate: section.dataset.date, hint: section.dataset.date + " · " + task.title };
+      }
+      const target = rowDestination(row, hit, y);
+      if (!target || !this.containerEl.contains(target.element)) return;
+      if (target.element.parentElement !== row.parentElement) {
+        if (task.completed) return;
+        const other = this.plugin.data.tasks.find(item => item.id === target.element.dataset.taskId);
+        if (!other?.dueDate || other.completed) return;
+        target.dueDate = other.dueDate;
+        target.hint = other.dueDate + " · " + task.title;
+      }
+      return target;
+    };
+    const move = async ({ element, side, dueDate }) => {
+      if (!element.dataset.taskId) {
+        try { await this.setTaskDueDate(task, dueDate); }
+        catch { new Notice("待办日期未保存，请重试。"); }
+        return;
+      }
+      const ids = Array.from(element.parentElement.querySelectorAll("[data-task-id]"), el => el.dataset.taskId);
+      const others = ids.filter(id => id !== task.id);
+      const index = others.indexOf(element.dataset.taskId) + Number(side === "after");
+      if (index === ids.indexOf(task.id)) return;
+      try { await this.plugin.setDailyData(core.moveTask(this.plugin.data, task.id, ids, index, dueDate)); }
+      catch { new Notice("待办排序未保存，请重试。"); }
+      this.render();
+    };
+    if (!Platform.isMobile || task.id !== this.activeTaskDetailId) {
+      bindTaskDrag(Platform.isMobile ? row : handle, task.title, locate, move);
+    }
+    row.addEventListener("contextmenu", (event) => {
+      if (!event.defaultPrevented) this.openTaskContextMenu(task, event);
+    });
     const checkbox = this.renderTaskRowCheck(task);
 
     let body;
@@ -2405,7 +2449,7 @@ class DailyFlowView extends ItemView {
       editor.dispatch({ effects: hint.reconfigure(modeHint()) });
       onChange({ ...changes, checklistMode });
       if (checklistMode) {
-        checklist.querySelector('input[type="text"]').focus();
+        checklist.querySelector("textarea").focus();
       } else {
         editor.focus();
       }
@@ -3176,6 +3220,20 @@ class DailyFlowView extends ItemView {
   }
 }
 
+function dragHandle(label) {
+  const handle = createEl("span", "daily-flow-drag-handle");
+  handle.title = label;
+  handle.appendChild(getIcon("grip-vertical"));
+  return handle;
+}
+
+function rowDestination(row, hit, y) {
+  const target = hit.closest(row.classList.contains("daily-flow-task-row") ? ".daily-flow-task-row" : ".daily-flow-composer-check-row");
+  if (!target || target === row || target.classList.contains("daily-flow-new-task-row")) return;
+  const bounds = target.getBoundingClientRect();
+  return { element: target, side: y < bounds.top + bounds.height / 2 ? "before" : "after" };
+}
+
 function renderComposerChecklist(items, onChange, onEmpty) {
   const list = createEl("div", "daily-flow-modal-subtasks");
   const rows = items.map(item => ({ ...item }));
@@ -3194,20 +3252,32 @@ function renderComposerChecklist(items, onChange, onEmpty) {
     check.checked = item.completed;
     check.setAttribute("aria-label", "完成检查事项");
     check.addEventListener("change", () => { item.completed = check.checked; update(); });
-    const field = createEl("input");
-    field.type = "text";
-    field.value = item.title;
+    const handle = dragHandle("拖动检查事项");
+    const wrap = createEl("div", "daily-flow-check-text");
+    const field = createEl("textarea");
+    field.rows = 1;
+    field.value = wrap.dataset.value = item.title;
+    wrap.appendChild(field);
+    bindTaskDrag(handle, item.title || "检查事项", (hit, y) => {
+      if (list.contains(hit)) return rowDestination(row, hit, y);
+    }, ({ element, side }) => {
+      list.insertBefore(row, side === "after" ? element.nextSibling : element);
+      rows.splice(rows.indexOf(item), 1);
+      rows.splice(Array.from(list.children).indexOf(row), 0, item);
+      update();
+    });
     field.placeholder = "换行即可添加检查事项";
     field.setAttribute("aria-label", "检查事项");
-    const saveField = () => { item.title = field.value; update(); };
+    const saveField = () => { item.title = wrap.dataset.value = field.value; update(); };
     field.addEventListener("input", event => {
+      wrap.dataset.value = field.value;
       if (!event.isComposing) saveField();
     });
     field.addEventListener("compositionend", saveField);
     function insertLines(lines) {
       const start = field.selectionStart;
       const tail = field.value.slice(field.selectionEnd);
-      field.value = item.title = field.value.slice(0, start) + lines[0];
+      field.value = wrap.dataset.value = item.title = field.value.slice(0, start) + lines[0];
       let last = field;
       let index = rows.indexOf(item) + 1;
       const next = row.nextSibling;
@@ -3218,7 +3288,7 @@ function renderComposerChecklist(items, onChange, onEmpty) {
       }
       const caret = last.value.length;
       last.value += tail;
-      rows[index - 1].title = last.value;
+      rows[index - 1].title = last.parentElement.dataset.value = last.value;
       update();
       last.focus();
       last.setSelectionRange(caret, caret);
@@ -3235,7 +3305,7 @@ function renderComposerChecklist(items, onChange, onEmpty) {
         row.remove();
         if (neighbor) {
           update();
-          neighbor.lastElementChild.focus();
+          neighbor.querySelector("textarea").focus();
         } else {
           onEmpty();
           const blank = { title: "", completed: false };
@@ -3251,7 +3321,7 @@ function renderComposerChecklist(items, onChange, onEmpty) {
         insertLines(lines);
       }
     });
-    row.append(check, field);
+    row.append(handle, check, wrap);
     list.insertBefore(row, before);
     return field;
   }

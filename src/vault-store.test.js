@@ -148,3 +148,20 @@ test("missing synced data and unrelated folders cannot initialize an empty store
   await assert.rejects(store.open(null), /检查仓库/);
   assert.equal(await adapter.exists(MARKER), false);
 });
+
+test("manual list order survives a vault reload and a dated drop retains the event key", async t => {
+  const { raw, store, newStore, plugin } = await fixture(t);
+  const data = core.updateTask(raw, "first", { dueDate: "2027-06-10",
+    schedule: { start: "12:30", end: "13:00", key: "event" } });
+  await store.save(await store.open(null), data);
+  const changed = core.updateTask(data, "second", { dueDate: "2027-06-12" });
+  const moved = core.moveTask(changed, "first", ["second"], 1, "2027-06-12");
+  await store.save(data, moved);
+  const restored = await newStore().open(await plugin.loadData());
+  const items = core.sortTasks(restored.tasks);
+  assert.deepEqual(items.map(t => t.id), ["second", "first"]);
+  assert.equal(items[1].dueDate, "2027-06-12");
+  assert.deepEqual(items[1].schedule, data.tasks[0].schedule);
+  const reordered = core.moveTask(restored, "first", ["second", "first"], 0);
+  assert.deepEqual(core.sortTasks(reordered.tasks).map(t => t.id), ["first", "second"]);
+});

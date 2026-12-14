@@ -601,7 +601,7 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   background: var(--daily-flow-hover);
 }
 
-.daily-flow-composer-check-row input::placeholder {
+.daily-flow-composer-check-row textarea::placeholder {
   color: var(--text-faint);
 }
 
@@ -610,28 +610,71 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
 }
 
 .daily-flow-composer-check-row {
+  position: relative;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
 }
 
-.daily-flow-composer-check-row input[type="text"] {
+.daily-flow-composer-check-row input[type="checkbox"] { margin: 8px 0 0; }
+
+.daily-flow-check-text {
+  display: grid;
   flex: 1;
   min-width: 0;
-  height: 32px;
-  padding: 0;
-  border: 0;
   border-bottom: 1px solid var(--daily-flow-line);
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
+}
+
+.daily-flow-check-text::after,
+.daily-flow-root .daily-flow-check-text textarea {
+  grid-area: 1 / 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 31px;
+  padding: 5px 0;
+  box-sizing: border-box;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   font: 400 14px/1.5 var(--font-interface);
 }
 
-.daily-flow-composer-check-row:has(:checked) input[type="text"] {
+.daily-flow-check-text::after {
+  content: attr(data-value) " ";
+  visibility: hidden;
+}
+
+.daily-flow-root .daily-flow-check-text textarea {
+  height: 100%;
+  resize: none;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-normal);
+}
+
+.daily-flow-composer-check-row:has(:checked) textarea {
   color: var(--text-muted);
   text-decoration: line-through;
 }
+
+.daily-flow-drag-handle {
+  position: absolute;
+  left: -13px;
+  top: 0;
+  width: 20px;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  color: var(--text-muted);
+}
+.daily-flow-drag-handle svg { width: 14px; height: 14px; }
+.daily-flow-composer-check-row .daily-flow-drag-handle { left: -20px; height: 32px; }
+:is(.daily-flow-task-row, .daily-flow-composer-check-row):hover > .daily-flow-drag-handle { opacity: 1; }
+.daily-flow-mobile .daily-flow-task-row .daily-flow-drag-handle { display: none; }
+.daily-flow-mobile .daily-flow-composer-check-row { padding-left: 26px; }
+.daily-flow-mobile .daily-flow-composer-check-row .daily-flow-drag-handle { left: 0; width: 26px; opacity: .7; }
 
 .daily-flow-modal-actions {
   justify-content: space-between;
@@ -3064,7 +3107,7 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
 
 .daily-flow-task-row .daily-flow-task-title,
 .daily-flow-task-row input.daily-flow-task-title-input {
-  font: 400 15px/1.25 var(--font-interface);
+  font: 400 14px/1.35 var(--font-interface);
 }
 .daily-flow-task-row input.daily-flow-task-title-input { padding: 0; }
 .daily-flow-new-task-row input { grid-column: 2 / -1; }
