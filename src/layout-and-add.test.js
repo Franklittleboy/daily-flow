@@ -72,7 +72,7 @@ test("month view renders readable task buttons inside date cells", () => {
   assert.match(styles, /\.daily-flow-calendar-task\s*{[^}]*min-height:\s*0/s);
   assert.match(styles, /\.daily-flow-calendar-task\s*{[^}]*padding:\s*0 6px/s);
   assert.match(styles, /\.daily-flow-calendar-task\s*{[^}]*line-height:\s*14px/s);
-  assert.match(styles, /\.daily-flow-calendar-task\s*{[^}]*font-weight:\s*600/s);
+  assert.match(styles, /\.daily-flow-calendar-task\s*{[^}]*font-weight:\s*400/s);
   assert.match(styles, /\.daily-flow-calendar-task\s*{[^}]*justify-content:\s*flex-start/s);
 });
 
@@ -266,8 +266,8 @@ test("calendar task bars use deeper todo color and lighter completed color", () 
   assert.match(source, /styleCalendarTask\(taskButton,\s*task\)/);
   assert.match(source, /task\.completed\)[^}]*button\.addClass\("is-completed"\)/s);
   assert.match(styles, /--daily-flow-accent-bar:\s*#4f6ff2/);
-  assert.match(styles, /\.daily-flow-calendar-task\.is-completed,\s*\.daily-flow-week-task\.is-completed\s*{[^}]*background:\s*#d7defc/s);
-  assert.match(styles, /\.daily-flow-calendar-task\.is-completed,\s*\.daily-flow-week-task\.is-completed\s*{[^}]*color:\s*#7a8294/s);
+  assert.match(styles, /\.daily-flow-calendar-task\.is-completed,\s*\.daily-flow-week-task\.is-completed\s*{[^}]*background:\s*#dce5fc/s);
+  assert.match(styles, /\.daily-flow-calendar-task\.is-completed,\s*\.daily-flow-week-task\.is-completed\s*{[^}]*color:\s*#727f98/s);
 });
 
 test("week view task rows stay compact for dense daily schedules", () => {
@@ -302,7 +302,7 @@ test("week view task rows stay compact for dense daily schedules", () => {
   assert.match(styles, /\.daily-flow-week\s*{[^}]*grid-template-columns:\s*repeat\(7,\s*minmax\(0,\s*1fr\)\)/s);
   assert.match(styles, /\.daily-flow-week-head\s*{[^}]*grid-template-columns:\s*repeat\(7,\s*minmax\(0,\s*1fr\)\)/s);
   assert.match(styles, /\.daily-flow-week-all-day\s*{[^}]*grid-template-columns:\s*repeat\(7,\s*minmax\(0,\s*1fr\)\)/s);
-  assert.match(styles, /\.daily-flow-week\s*{[^}]*grid-template-rows:\s*24px var\(--daily-flow-week-all-day-height,\s*minmax\(260px,\s*1fr\)\) 6px minmax\(300px,\s*1fr\)/s);
+  assert.match(styles, /\.daily-flow-week\s*{[^}]*grid-template-rows:\s*24px min\(var\(--daily-flow-week-all-day-height,[^;]+6px minmax\(0,\s*1fr\)/s);
   assert.match(styles, /\.daily-flow-week\s*{[^}]*overflow:\s*hidden/s);
   assert.match(styles, /\.daily-flow-week-time-scroll\s*{[^}]*grid-column:\s*1 \/ -1/s);
   assert.match(styles, /\.daily-flow-week-time-scroll\s*{[^}]*height:\s*100%/s);

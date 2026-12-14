@@ -35,3 +35,25 @@ test("calendar views keep accepted month and week behavior", () => {
   assert.match(styles, /\.daily-flow-day-overflow-row/);
   assert.doesNotMatch(source, /daily-flow-week-index/);
 });
+
+test("quarter-hour drops keep the event identity and duration and reject a range crossing midnight", () => {
+  const { scheduleAt } = require("./calendar-layout");
+  const existing = { start: "10:20", end: "11:05", zone: "Asia/Shanghai", key: "original" };
+  assert.deepEqual(scheduleAt(existing, 552), { ...existing, start: "09:15", end: "10:00" });
+  assert.deepEqual(scheduleAt(null, 60), { start: "01:00", end: "" });
+  assert.equal(scheduleAt(existing, 1425), null);
+});
+
+test("overlapping focus sessions and appointments share a day column and free it after the overlap", () => {
+  const { timedEntries, focusByDate } = require("./calendar-layout");
+  const tasks = [
+    { id: "a", title: "会议", schedule: { start: "10:15", end: "10:45" } },
+    { id: "b", title: "电话", schedule: { start: "11:00" } },
+    { id: "c", title: "全天" }
+  ];
+  const focusSessions = [{ taskId: "a", startedAt: "2026-12-14T10:00:00", endedAt: "2026-12-14T10:30:00" }];
+  const sessions = focusByDate({ tasks, focusSessions }).get("2026-12-14");
+  assert.equal(sessions[0].title, "会议");
+  const entries = timedEntries(tasks, sessions);
+  assert.deepEqual(entries.map(e => [e.column, e.columns]), [[0, 2], [1, 2], [0, 1]]);
+});
