@@ -21,6 +21,13 @@ This section overrides any older preview wording later in this file.
 
 发布版合入四个功能分支，包含任务拖动、周月日历和番茄统计、手机 Outlook，以及 Windows 专注小窗位置修复。相关测试与共享文件见下面两节。详见[版本说明](../release-notes/1.1.0.md)。
 
+## 手机周览与任务标题 · 2026-12-14
+
+- 基于 `feature/release-polish` 的 `8a0b0c9`。日历与移动端共同改动 `src/obsidian-plugin.js`、`styles.css` 和构建产物 `main.js`。
+- `feature/calendar-views` 本次提交新增两列周览和时间轴切换。布局保存在本机，点小月历的一行选周，横滑一次移动七天，长按后仍可拖动。测试见 `src/calendar-views.test.js`。
+- `feature/mobile-layout` 的 `068722a` 隐藏手机 Outlook 自定义 ID，移除待办和月历日程的标题灰底，保留拖动卡片外阴影。测试见 `src/mobile-layout.test.js`。
+- 触摸模拟覆盖选周、切换、横滑、拖动、跨月和周日起始。iOS 和 Android 仍需实机检查系统手势和主题样式。
+
 ## 长按拖动和番茄明细 · 2026-12-14
 
 - 以 `feature/release-polish` 的 `73b1576` 为基线。任务、日历、专注共同改动 `src/obsidian-plugin.js` 和构建产物 `main.js`，四个分支均改动 `styles.css`。

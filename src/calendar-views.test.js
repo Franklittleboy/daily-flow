@@ -72,3 +72,41 @@ test("free focus is counted once per session per day, outside timed lanes and ta
   assert.equal(days.get("2026-12-15")[0].freeSessions.length, 1);
   assert.deepEqual(timedEntries([], monday).map(e => [e.title, e.completed]), [["自由专注", true], ["报告", false]]);
 });
+
+test("mobile week layout is local, and swipes move a full week without hijacking vertical scroll", () => {
+  const { runInNewContext } = require("node:vm");
+  const core = require("./core");
+  const pluginModule = { exports: {} };
+  runInNewContext(source + "\nmodule.exports.View = DailyFlowView;", {
+    module: pluginModule, Date,
+    require: name => name === "obsidian" ? {
+      Platform: { isMobile: true }, ItemView: class {}, Modal: class {}, Plugin: class {}, PluginSettingTab: class {}
+    } : require(name)
+  });
+  const plugin = { data: core.createEmptyData(), app: { loadLocalStorage: () => null } };
+  const view = new pluginModule.exports.View({}, plugin);
+  assert.equal(view.mobileWeekTimeline, false);
+  plugin.app.loadLocalStorage = key => key === "daily-flow-week-layout" ? "timeline" : null;
+  assert.equal(new pluginModule.exports.View({}, plugin).mobileWeekTimeline, true);
+  view.render = () => {};
+  view.calendarMode = "week";
+  view.anchorDate = new Date(2026, 11, 28);
+  const listeners = {};
+  view.bindWeekSwipe({ addEventListener: (type, listener) => { listeners[type] = listener; } });
+  const swipe = (dx, dy, cancel = false) => {
+    const end = { clientX: 150 + dx, clientY: 230 + dy };
+    listeners.touchstart({ touches: [{ clientX: 150, clientY: 230 }], target: { closest: () => null } });
+    listeners.touchmove({ touches: [end], stopPropagation() {} });
+    if (cancel) listeners.touchcancel();
+    listeners.touchend({ changedTouches: [end], stopPropagation() {} });
+    return core.formatLocalDate(view.anchorDate);
+  };
+  assert.equal(swipe(-75, 8), "2027-01-04");
+  assert.equal(swipe(24, 0), "2027-01-04");
+  assert.equal(swipe(50, -90), "2027-01-04");
+  assert.equal(swipe(80, 0, true), "2027-01-04");
+  assert.equal(swipe(60, 4), "2026-12-28");
+  assert.match(source, /this\.section === "calendar" && this\.calendarMode === "week"[\s\S]*?切换到两列周览/);
+  assert.match(source, /row\.setAttribute\("aria-pressed", String\(first === days\[0\]\)\)/);
+  assert.match(styles, /\.daily-flow-week-overview\s*{[^}]*grid-template-columns: repeat\(2,/);
+});
