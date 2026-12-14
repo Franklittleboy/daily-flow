@@ -17,6 +17,11 @@ This section overrides any older preview wording later in this file.
 - Local Obsidian plugin directory:
   `/Users/frank/Library/CloudStorage/OneDrive-个人/5 others/ob/.obsidian/plugins/daily-flow/`
 
+## 1.1.0 后的本地预览 · 2026-12-14
+
+- `feature/focus-page` 本次提交移除独立 Tauri 桌面程序、通信模块、旧设置和专属依赖。Windows 专注小窗和 Mac 菜单栏继续由 Obsidian 插件管理。共享文件涉及 `src/core.js`、`src/obsidian-plugin.js`、`main.js` 和包配置。验证使用 `src/focus-page.test.js`、`src/desktop-focus-display.test.js` 和 `src/store.test.js`。全套测试使用 `node --test src/*.test.js`。
+- `feature/mobile-layout` 的 `425c24f` 更新 `src/feishu-mobile.js` 和 `main.js`。微软设备授权接口返回的 `https://login.microsoft.com/device` 已加入精确匹配列表。测试见 `src/mobile-layout.test.js`。真实账号授权和 iPhone 日历写入待实机验证。
+
 ## 1.1.0 发布 · 2026-12-14
 
 发布版合入四个功能分支，包含任务拖动、周月日历和番茄统计、手机 Outlook，以及 Windows 专注小窗位置修复。相关测试与共享文件见下面两节。详见[版本说明](../release-notes/1.1.0.md)。

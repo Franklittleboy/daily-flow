@@ -30225,8 +30225,6 @@ var require_core = __commonJS({
       defaultFocusMinutes: 25,
       weekStartsOn: "monday",
       showCompletedTasks: false,
-      focusCompanionEnabled: true,
-      focusCompanionToken: "",
       taskListPaneWidth: 540,
       taskNavPaneWidth: 320,
       collapsedTaskGroups: [],
@@ -30383,8 +30381,6 @@ var require_core = __commonJS({
     function cloneSettings(settings) {
       return {
         ...settings,
-        focusCompanionEnabled: settings?.focusCompanionEnabled !== false,
-        focusCompanionToken: typeof settings?.focusCompanionToken === "string" ? settings.focusCompanionToken : "",
         collapsedTaskGroups: Array.isArray(settings?.collapsedTaskGroups) ? [...settings.collapsedTaskGroups] : [],
         slashCommands: normalizeSlashCommands(settings?.slashCommands)
       };
@@ -30402,12 +30398,6 @@ var require_core = __commonJS({
       }
       if (typeof settings.showCompletedTasks === "boolean") {
         next.showCompletedTasks = settings.showCompletedTasks;
-      }
-      if (typeof settings.focusCompanionEnabled === "boolean") {
-        next.focusCompanionEnabled = settings.focusCompanionEnabled;
-      }
-      if (typeof settings.focusCompanionToken === "string") {
-        next.focusCompanionToken = settings.focusCompanionToken;
       }
       if (Number.isFinite(settings.taskListPaneWidth)) {
         next.taskListPaneWidth = Math.min(760, Math.max(360, Math.round(settings.taskListPaneWidth)));
@@ -38006,7 +37996,7 @@ var DailyFlowSettingTab = class extends PluginSettingTab {
     new Setting(containerEl).setName("Export JSON").setDesc("Copy all DailyFlow tasks, focus sessions, and settings to the clipboard.").addButton((button) => {
       button.setButtonText("Copy JSON").onClick(async () => {
         try {
-          await navigator.clipboard.writeText(JSON.stringify(sanitizeExportData(this.plugin.data), null, 2));
+          await navigator.clipboard.writeText(JSON.stringify(this.plugin.data, null, 2));
           new Notice("DailyFlow data copied.");
         } catch (error) {
           new Notice("Could not copy DailyFlow data.");
@@ -38054,15 +38044,6 @@ function formatDateTime(value) {
     return value;
   }
   return `${core.formatLocalDate(date)} ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
-}
-function sanitizeExportData(data) {
-  return {
-    ...data,
-    settings: {
-      ...data.settings,
-      focusCompanionToken: ""
-    }
-  };
 }
 function formatChineseDate(value, now = /* @__PURE__ */ new Date()) {
   const date = core.parseLocalDate(value);

@@ -52,11 +52,12 @@ test("empty slash command settings fall back to DailyFlow defaults", () => {
   ]);
 });
 
-test("focus companion settings and active focus have safe defaults", () => {
-  const data = normalizeData({});
+test("legacy desktop settings are discarded on load while timer preferences survive", () => {
+  const data = normalizeData({ settings: { defaultFocusMinutes: 45, focusCompanionEnabled: true, focusCompanionToken: "obsolete" } });
   assert.equal(data.activeFocus, null);
-  assert.equal(data.settings.focusCompanionEnabled, true);
-  assert.equal(data.settings.focusCompanionToken, "");
+  assert.equal(data.settings.defaultFocusMinutes, 45);
+  assert.ok(!("focusCompanionEnabled" in data.settings));
+  assert.ok(!("focusCompanionToken" in data.settings));
 });
 
 test("normalizeData preserves a valid active focus snapshot", () => {
@@ -263,8 +264,6 @@ test("updateSettings merges supported settings", () => {
     defaultFocusMinutes: 45,
     weekStartsOn: "sunday",
     showCompletedTasks: true,
-    focusCompanionEnabled: true,
-    focusCompanionToken: "",
     taskListPaneWidth: 540,
     taskNavPaneWidth: 320,
     collapsedTaskGroups: ["today:overdue", "inbox:noDate"],

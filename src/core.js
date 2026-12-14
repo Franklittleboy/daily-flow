@@ -8,8 +8,6 @@ const DEFAULT_SETTINGS = {
   defaultFocusMinutes: 25,
   weekStartsOn: "monday",
   showCompletedTasks: false,
-  focusCompanionEnabled: true,
-  focusCompanionToken: "",
   taskListPaneWidth: 540,
   taskNavPaneWidth: 320,
   collapsedTaskGroups: [],
@@ -187,8 +185,6 @@ function normalizeSlashCommands(commands) {
 function cloneSettings(settings) {
   return {
     ...settings,
-    focusCompanionEnabled: settings?.focusCompanionEnabled !== false,
-    focusCompanionToken: typeof settings?.focusCompanionToken === "string" ? settings.focusCompanionToken : "",
     collapsedTaskGroups: Array.isArray(settings?.collapsedTaskGroups) ? [...settings.collapsedTaskGroups] : [],
     slashCommands: normalizeSlashCommands(settings?.slashCommands)
   };
@@ -207,12 +203,6 @@ function normalizeSettings(settings) {
   }
   if (typeof settings.showCompletedTasks === "boolean") {
     next.showCompletedTasks = settings.showCompletedTasks;
-  }
-  if (typeof settings.focusCompanionEnabled === "boolean") {
-    next.focusCompanionEnabled = settings.focusCompanionEnabled;
-  }
-  if (typeof settings.focusCompanionToken === "string") {
-    next.focusCompanionToken = settings.focusCompanionToken;
   }
   if (Number.isFinite(settings.taskListPaneWidth)) {
     next.taskListPaneWidth = Math.min(760, Math.max(360, Math.round(settings.taskListPaneWidth)));

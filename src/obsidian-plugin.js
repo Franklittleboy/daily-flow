@@ -4043,7 +4043,7 @@ class DailyFlowSettingTab extends PluginSettingTab {
       .addButton((button) => {
         button.setButtonText("Copy JSON").onClick(async () => {
           try {
-            await navigator.clipboard.writeText(JSON.stringify(sanitizeExportData(this.plugin.data), null, 2));
+            await navigator.clipboard.writeText(JSON.stringify(this.plugin.data, null, 2));
             new Notice("DailyFlow data copied.");
           } catch (error) {
             new Notice("Could not copy DailyFlow data.");
@@ -4095,16 +4095,6 @@ function formatDateTime(value) {
     return value;
   }
   return `${core.formatLocalDate(date)} ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
-}
-
-function sanitizeExportData(data) {
-  return {
-    ...data,
-    settings: {
-      ...data.settings,
-      focusCompanionToken: ""
-    }
-  };
 }
 
 function formatChineseDate(value, now = new Date()) {
