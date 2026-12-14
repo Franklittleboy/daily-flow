@@ -4,6 +4,12 @@ const { OutlookCalendar } = require("./google-calendar");
 const { OUTLOOK } = require("./google-calendar-auth");
 const encoder = new TextEncoder();
 const accounts = "https://accounts.feishu.cn";
+const outlookVerificationUrls = new Set([
+  "https://login.microsoft.com/device",
+  "https://microsoft.com/devicelogin",
+  "https://www.microsoft.com/devicelogin",
+  "https://login.microsoftonline.com/common/oauth2/deviceauth"
+]);
 
 // CryptoKeys are structured-cloned by IndexedDB. Only the random key name and
 // ciphertext go in Obsidian's per-vault local storage, never in the vault.
@@ -88,7 +94,7 @@ async function authorizeDevice(request, client, provider, signal, show, sleep = 
   try { link = new URL(outlook ? data.verification_uri : data.verification_uri_complete || data.verification_uri); }
   catch { throw new Error(name + "返回的授权地址无效，请重新登录。"); }
   const valid = outlook
-    ? ["https://microsoft.com/devicelogin", "https://www.microsoft.com/devicelogin", "https://login.microsoftonline.com/common/oauth2/deviceauth"].includes(link.href) && data.user_code
+    ? outlookVerificationUrls.has(link.href) && data.user_code
     : link.origin === accounts && link.pathname === "/oauth/v1/device/verify" && (data.verification_uri_complete || data.user_code);
   if (!valid || link.username || link.password) throw new Error(name + "返回的授权地址无效，请重新登录。");
   const deadline = Date.now() + Math.min(data.expires_in, 900) * 1000;

@@ -76,7 +76,7 @@ test("Outlook device login uses Microsoft endpoints and validates the grant, URL
       const json = replies.shift();
       return { status: json.error ? 400 : 200, json };
     }, client, OUTLOOK, controller.signal, (url, code) => {
-      assert.equal(url, device.verification_uri);
+      assert.equal(url, start.verification_uri);
       assert.equal(code, device.user_code);
       return () => {};
     }, async ms => assert.equal(ms, 3000));
@@ -90,7 +90,14 @@ test("Outlook device login uses Microsoft endpoints and validates the grant, URL
   await assert.rejects(run({ ...tokens, scope: "User.Read" }), /读写/);
   await assert.rejects(run({ error: "authorization_declined" }), /拒绝/);
   await assert.rejects(run({ error: "invalid_client" }), /公共客户端流/);
-  await assert.rejects(run(tokens, { ...device, verification_uri: "https://microsoft.com.fake.test/devicelogin" }), /地址无效/);
+  const current = "https://login.microsoft.com/device";
+  assert.deepEqual(await run(tokens, { ...device, verification_uri: current }), tokens);
+  for (const verification_uri of ["https://microsoft.com.fake.test/devicelogin",
+    "https://login.microsoft.com.fake.test/device", "http://login.microsoft.com/device",
+    current + "?redirect_uri=https://example.org", "https://login.microsoft.com/other"]) {
+    await assert.rejects(run(tokens, { ...device, verification_uri }), /地址无效/);
+  }
+  await assert.rejects(run(tokens, { ...device, verification_uri: current, user_code: "" }), /地址无效/);
   controller.abort();
   await assert.rejects(run(tokens), /取消/);
 });
@@ -134,4 +141,39 @@ test("mobile Outlook encrypts and rotates its refresh token, reuses the desktop 
 test("mobile lift keeps the card gutter and expanded statistics clear the floating navigation", () => {
   assert.match(styles, /\.daily-flow-mobile \.daily-flow-touch-lift:has\(> \.daily-flow-task-row\)[^{]*\{[^}]*border-radius: 14px/);
   assert.match(styles, /\.daily-flow-mobile \.daily-flow-pomodoro-expanded \.daily-flow-pomodoro-grid \{ padding-bottom: 76px/);
+});
+
+test("desktop and mobile Outlook offer only direct connection", () => {
+  const source = readFileSync(path.resolve(__dirname, "obsidian-plugin.js"), "utf8");
+  const pluginModule = { exports: {} };
+  const Platform = { isMobile: true };
+  const buttons = [];
+  class Setting {
+    settingEl = { addClass() {} };
+    setName() { return this; }
+    setDesc(text) { this.description = text; return this; }
+    addButton(create) { create(this); return this; }
+    setButtonText(label) { buttons.push(label); return this; }
+    setCta() { return this; }
+    onClick() { return this; }
+  }
+  runInNewContext(source + "\nmodule.exports.Tab = DailyFlowSettingTab;", {
+    module: pluginModule,
+    require: name => name === "obsidian" ? {
+      Platform, Setting, ItemView: class {}, Modal: class {}, Plugin: class {}, PluginSettingTab: class {}
+    } : require(name)
+  });
+  const tab = new pluginModule.exports.Tab();
+  for (const isMobile of [true, false]) {
+    Platform.isMobile = isMobile;
+    for (const configured of [false, true]) {
+      buttons.length = 0;
+      tab.showCalendar({}, { provider: { name: "Outlook" }, read: key => key === "configured" && configured });
+      assert.deepEqual(buttons, ["连接 Outlook 日历"]);
+    }
+  }
+});
+
+test("mobile task and agenda titles stay flat", () => {
+  assert.match(styles, /button\.daily-flow-task-body, button\.daily-flow-agenda-title\)\s*{[^}]*background: transparent !important;[^}]*box-shadow: none !important;/);
 });

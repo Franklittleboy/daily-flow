@@ -32057,6 +32057,12 @@ var require_feishu_mobile = __commonJS({
     var { OUTLOOK } = require_google_calendar_auth();
     var encoder = new TextEncoder();
     var accounts = "https://accounts.feishu.cn";
+    var outlookVerificationUrls = /* @__PURE__ */ new Set([
+      "https://login.microsoft.com/device",
+      "https://microsoft.com/devicelogin",
+      "https://www.microsoft.com/devicelogin",
+      "https://login.microsoftonline.com/common/oauth2/deviceauth"
+    ]);
     async function deviceKey(name, create) {
       const key = create && await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
       return new Promise((resolve, reject) => {
@@ -32149,7 +32155,7 @@ var require_feishu_mobile = __commonJS({
       } catch {
         throw new Error(name + "\u8FD4\u56DE\u7684\u6388\u6743\u5730\u5740\u65E0\u6548\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u3002");
       }
-      const valid = outlook ? ["https://microsoft.com/devicelogin", "https://www.microsoft.com/devicelogin", "https://login.microsoftonline.com/common/oauth2/deviceauth"].includes(link.href) && data.user_code : link.origin === accounts && link.pathname === "/oauth/v1/device/verify" && (data.verification_uri_complete || data.user_code);
+      const valid = outlook ? outlookVerificationUrls.has(link.href) && data.user_code : link.origin === accounts && link.pathname === "/oauth/v1/device/verify" && (data.verification_uri_complete || data.user_code);
       if (!valid || link.username || link.password) throw new Error(name + "\u8FD4\u56DE\u7684\u6388\u6743\u5730\u5740\u65E0\u6548\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u3002");
       const deadline = Date.now() + Math.min(data.expires_in, 900) * 1e3;
       let delay = Math.max(1, Number(data.interval) || 5) * 1e3;
@@ -38016,26 +38022,7 @@ var DailyFlowSettingTab = class extends PluginSettingTab {
         });
         setting.addButton((b) => b.setButtonText("\u5BFC\u5165\u5BA2\u6237\u7AEF").onClick(() => input.click()));
       } else {
-        setting.addButton((b) => b.setButtonText("\u81EA\u5B9A\u4E49 ID").onClick(() => {
-          const modal = new Modal(this.app);
-          modal.titleEl.setText("Outlook \u5E94\u7528\u7A0B\u5E8F\uFF08\u5BA2\u6237\u7AEF\uFF09ID");
-          let clientId = "";
-          new Setting(modal.contentEl).addText((text) => text.setPlaceholder("\u8F93\u5165\u81EA\u5B9A\u4E49 ID").onChange((value) => {
-            clientId = value.trim();
-          }));
-          new Setting(modal.contentEl).addButton((save) => save.setButtonText("\u4FDD\u5B58 ID").onClick(async () => {
-            try {
-              await calendar.importClient(clientId);
-            } catch (error) {
-              new Notice(error.message);
-              return;
-            }
-            modal.close();
-            this.display();
-          }));
-          modal.open();
-        }));
-        setting.setDesc((configured ? "\u4F7F\u7528\u81EA\u5B9A\u4E49\u5BA2\u6237\u7AEF\u3002" : "\u5DF2\u5185\u7F6E\u5BA2\u6237\u7AEF\u3002") + "\u767B\u5F55\u540E\u540C\u6B65\u5E26\u65F6\u95F4\u7684\u5F85\u529E\uFF0C\u5F00\u59CB\u524D 5 \u5206\u949F\u63D0\u9192\u3002");
+        setting.setDesc("\u767B\u5F55\u540E\u540C\u6B65\u5E26\u65F6\u95F4\u7684\u5F85\u529E\uFF0C\u5F00\u59CB\u524D 5 \u5206\u949F\u63D0\u9192\u3002");
       }
       setting.addButton((b) => b.setButtonText("\u8FDE\u63A5 " + name + " \u65E5\u5386").setCta().onClick(() => run(() => calendar.connect())));
       if (name === "Google" && !configured) {
