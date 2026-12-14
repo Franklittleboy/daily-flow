@@ -34568,6 +34568,7 @@ var DailyFlowView = class extends ItemView {
     this.taskFilter = Platform.isMobile ? "next7" : "inbox";
     this.taskSidebarOpen = false;
     this.calendarMode = "month";
+    this.mobileWeekTimeline = Platform.isMobile && plugin.app?.loadLocalStorage("daily-flow-week-layout") === "timeline";
     this.anchorDate = /* @__PURE__ */ new Date();
     this.calendarSessionFresh = true;
     this.activeMonthDayListDate = null;
@@ -34989,6 +34990,16 @@ var DailyFlowView = class extends ItemView {
         }));
         this.render();
       }]];
+      if (this.section === "calendar" && this.calendarMode === "week") {
+        const toggle = createButton("", this.mobileWeekTimeline ? "\u5207\u6362\u5230\u4E24\u5217\u5468\u89C8" : "\u5207\u6362\u5230\u5468\u65F6\u95F4\u8F74", false);
+        toggle.appendChild(getIcon(this.mobileWeekTimeline ? "calendar-days" : "panels-top-left"));
+        toggle.addEventListener("click", () => {
+          this.mobileWeekTimeline = !this.mobileWeekTimeline;
+          this.plugin.app.saveLocalStorage("daily-flow-week-layout", this.mobileWeekTimeline ? "timeline" : "overview");
+          this.render();
+        });
+        actions.appendChild(toggle);
+      }
       actions.appendChild(this.mobileMenuButton("ellipsis", "\u66F4\u591A\u64CD\u4F5C", items));
       header.appendChild(actions);
       return header;
@@ -35491,12 +35502,14 @@ var DailyFlowView = class extends ItemView {
     }
     this.calendarRecordCount = this.plugin.data.focusSessions.length;
     this.calendarFocus = focusByDate(this.plugin.data);
-    const titleDate = !Platform.isMobile && this.calendarMode === "month" ? core.addDays(this.anchorDate, 14) : this.anchorDate;
+    const titleDate = !Platform.isMobile && this.calendarMode === "month" ? core.addDays(this.anchorDate, 14) : Platform.isMobile && this.calendarMode === "week" ? this.mobileWeekMonth : this.anchorDate;
     const title = Platform.isMobile && titleDate.getFullYear() === (/* @__PURE__ */ new Date()).getFullYear() ? titleDate.toLocaleDateString("zh-CN", { month: "long" }) : `${titleDate.getFullYear()}\u5E74${titleDate.getMonth() + 1}\u6708`;
     const heading = !Platform.isMobile && this.calendarMode === "week" ? title + " \xB7 \u7B2C" + this.isoWeekNumber(core.addDays(titleDate, 3)) + "\u5468" : title;
     main.appendChild(this.renderHeader(heading, () => this.openTaskModal({ dueDate: core.formatLocalDate(this.anchorDate) })));
     if (this.calendarMode === "month") {
       this.renderMonth(main);
+    } else if (Platform.isMobile && !this.mobileWeekTimeline) {
+      this.renderWeekOverview(main);
     } else {
       this.renderWeek(main);
     }
@@ -35688,10 +35701,98 @@ var DailyFlowView = class extends ItemView {
     card.appendChild(list);
     return card;
   }
+  bindWeekSwipe(viewport) {
+    let start = null;
+    viewport.addEventListener("touchstart", (event) => {
+      start = event.touches.length === 1 && !event.target.closest(".daily-flow-week-resizer") ? event.touches[0] : null;
+    }, { passive: true });
+    viewport.addEventListener("touchcancel", () => {
+      start = null;
+    });
+    viewport.addEventListener("touchmove", (event) => {
+      if (!start || event.touches.length !== 1) {
+        start = null;
+        return;
+      }
+      const dx = Math.abs(event.touches[0].clientX - start.clientX);
+      const dy = Math.abs(event.touches[0].clientY - start.clientY);
+      if (dy > 8 && dy >= dx) start = null;
+      if (dx > 8 && dx > dy * 1.25) {
+        if (event.cancelable) event.preventDefault();
+        event.stopPropagation();
+      }
+    }, { passive: false });
+    viewport.addEventListener("touchend", (event) => {
+      if (!start) return;
+      const end = event.changedTouches[0];
+      const dx = end.clientX - start.clientX;
+      const dy = end.clientY - start.clientY;
+      start = null;
+      if (Math.abs(dx) >= 42 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+        if (event.cancelable) event.preventDefault();
+        event.stopPropagation();
+        this.moveCalendar(dx < 0 ? 1 : -1);
+      }
+    }, { passive: false });
+  }
+  renderWeekOverview(main) {
+    const overview = createEl("div", "daily-flow-week-overview");
+    const mini = createEl("div", "daily-flow-week-mini");
+    const labels = createEl("div", "daily-flow-week-strip");
+    for (const label of this.weekdayLabels()) labels.appendChild(createEl("span", "", label.slice(1)));
+    mini.appendChild(labels);
+    const month = this.mobileWeekMonth;
+    const cells = core.getMonthGrid(month.getFullYear(), month.getMonth(), this.plugin.data.settings.weekStartsOn);
+    const days = this.getVisibleWeekDays(this.anchorDate);
+    for (let i = 0; i < cells.length; i += 7) {
+      const row = createEl("button", "daily-flow-week-strip");
+      const first = cells[i].date;
+      row.setAttribute("aria-label", first + " \u81F3 " + cells[i + 6].date);
+      row.setAttribute("aria-pressed", String(first === days[0]));
+      for (const cell of cells.slice(i, i + 7)) {
+        const number = createEl("span", "", String(Number(cell.date.slice(8))));
+        if (!cell.inMonth) number.addClass("is-muted");
+        if (core.isToday(cell.date)) number.addClass("is-today");
+        row.appendChild(number);
+      }
+      row.addEventListener("click", () => {
+        if (first === days[0]) return;
+        this.anchorDate = core.parseLocalDate(first);
+        this.render();
+      });
+      mini.appendChild(row);
+    }
+    overview.appendChild(mini);
+    for (const [index, date] of days.entries()) {
+      const day = createEl("section", "daily-flow-week-overview-day");
+      day.dataset.date = date;
+      const label = createEl("div", "daily-flow-week-caption");
+      label.dataset.pomodoroDate = date;
+      if (core.isToday(date)) label.addClass("is-today");
+      const note = index === 0 ? this.isoWeekNumber(core.addDays(this.anchorDate, 3)) + "\u5468" : core.formatLunarDay(date);
+      label.append(createEl("span", "", this.weekdayLabelForDate(date)), createEl("small", "", String(Number(date.slice(8)))), createEl("small", "daily-flow-week-note", note));
+      day.appendChild(label);
+      for (const task of this.tasksForDate(date)) {
+        const bar = createEl("button", "daily-flow-week-task");
+        this.styleCalendarTask(bar, task);
+        bar.addEventListener("click", (event) => {
+          event.stopPropagation();
+          this.openTaskDetail(task, bar.getBoundingClientRect());
+        });
+        day.appendChild(bar);
+      }
+      for (const entry of this.calendarFocus.get(date) || []) day.appendChild(this.focusBar(entry));
+      day.addEventListener("click", () => this.openTaskModal({ dueDate: date, anchor: day.getBoundingClientRect() }));
+      overview.appendChild(day);
+    }
+    this.bindWeekSwipe(overview);
+    main.appendChild(overview);
+  }
   renderWeek(main) {
     const viewport = createEl("div", "daily-flow-week-viewport");
     const track = createEl("div", "daily-flow-week-track");
-    const panelStarts = this.getSlidingWeekPanels(this.anchorDate);
+    const panelStarts = Platform.isMobile ? [this.anchorDate] : this.getSlidingWeekPanels(this.anchorDate);
+    if (Platform.isMobile) this.bindWeekSwipe(viewport);
     const timeScrolls = [];
     for (const anchorDate of panelStarts) {
       const panel = createEl("div", "daily-flow-week-panel");
@@ -35701,8 +35802,10 @@ var DailyFlowView = class extends ItemView {
         week.style.setProperty("--daily-flow-week-all-day-height", `${this.weekAllDayHeight}px`);
       }
       const head = createEl("div", "daily-flow-week-head");
+      if (Platform.isMobile) head.dataset.week = this.isoWeekNumber(core.addDays(anchorDate, 3)) + "\u5468";
       for (const date of days) {
-        head.appendChild(createEl("div", "daily-flow-week-day-name", this.weekdayLabelForDate(date)));
+        const label = this.weekdayLabelForDate(date);
+        head.appendChild(createEl("div", "daily-flow-week-day-name", Platform.isMobile ? label.slice(1) : label));
       }
       week.appendChild(head);
       const allDay = createEl("div", "daily-flow-week-all-day");
@@ -35784,7 +35887,7 @@ var DailyFlowView = class extends ItemView {
     }
     viewport.appendChild(track);
     main.appendChild(viewport);
-    requestAnimationFrame(() => this.setupWeekViewport(viewport, timeScrolls, 1, panelStarts[0]));
+    requestAnimationFrame(() => this.setupWeekViewport(viewport, timeScrolls, Platform.isMobile ? 0 : 1, panelStarts[0]));
   }
   weekdayLabels() {
     const labels = ["\u5468\u4E00", "\u5468\u4E8C", "\u5468\u4E09", "\u5468\u56DB", "\u5468\u4E94", "\u5468\u516D", "\u5468\u65E5"];
@@ -36926,7 +37029,7 @@ var DailyFlowView = class extends ItemView {
   }
   bindCalendarDrag(button, task) {
     bindTaskDrag(button, task.title, (hit, y) => {
-      const cell = hit.closest(".daily-flow-day-cell, .daily-flow-week-column, .daily-flow-week-time-cell, .daily-flow-week-lane");
+      const cell = hit.closest(".daily-flow-day-cell, .daily-flow-week-overview-day, .daily-flow-week-column, .daily-flow-week-time-cell, .daily-flow-week-lane");
       if (!cell || !this.containerEl.contains(cell)) return;
       const dueDate = cell.dataset.date;
       const grid = cell.closest(".daily-flow-week-time-grid");
@@ -36982,6 +37085,7 @@ var DailyFlowView = class extends ItemView {
       return;
     } else {
       next.setDate(next.getDate() + direction * 7);
+      if (Platform.isMobile) this.mobileWeekMonth = core.addDays(next, 3);
     }
     this.anchorDate = next;
     this.closeMonthDayList();
@@ -36998,6 +37102,7 @@ var DailyFlowView = class extends ItemView {
       this.anchorDate = Platform.isMobile ? /* @__PURE__ */ new Date() : core.startOfWeek(first, this.plugin.data.settings.weekStartsOn);
     } else {
       this.anchorDate = core.startOfWeek(/* @__PURE__ */ new Date(), this.plugin.data.settings.weekStartsOn);
+      if (Platform.isMobile) this.mobileWeekMonth = /* @__PURE__ */ new Date();
     }
   }
   clearCalendarSnapTimer(mode) {
@@ -37035,6 +37140,7 @@ var DailyFlowView = class extends ItemView {
       const week = timeScroll.parentElement;
       week.style.setProperty("--week-scrollbar", timeScroll.offsetWidth - timeScroll.clientWidth + "px");
     }
+    if (Platform.isMobile) return;
     viewport.dataset.rangeStart = core.formatLocalDate(firstPanelStart);
     viewport.addEventListener("scroll", () => this.scheduleWeekSnap(viewport), { passive: true });
   }
