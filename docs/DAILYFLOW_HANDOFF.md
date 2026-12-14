@@ -12,10 +12,14 @@ This section overrides any older preview wording later in this file.
 ## Current Baseline
 
 - Project: DailyFlow Obsidian plugin.
-- Current release and default baseline for parallel feature work: tag `1.0.2`.
+- Current release and default baseline for parallel feature work: tag `1.1.0`.
 - Do not push to GitHub or create a GitHub Release until Frank explicitly says the feature batch is finished.
 - Local Obsidian plugin directory:
   `/Users/frank/Library/CloudStorage/OneDrive-个人/5 others/ob/.obsidian/plugins/daily-flow/`
+
+## 1.1.0 发布 · 2026-12-14
+
+发布版合入四个功能分支，包含任务拖动、周月日历和番茄统计、手机 Outlook，以及 Windows 专注小窗位置修复。相关测试与共享文件见下面两节。详见[版本说明](../release-notes/1.1.0.md)。
 
 ## 长按拖动和番茄明细 · 2026-12-14
 

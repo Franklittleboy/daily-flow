@@ -4,7 +4,7 @@
 
 待办和专注记录保存在当前笔记库中。**不连接任何日历账号，也能离线使用任务、日历和专注功能。**
 
-[下载最新版](https://github.com/Franklittleboy/daily-flow/releases/latest) · [1.0.2 版本说明](https://github.com/Franklittleboy/daily-flow/releases/tag/1.0.2) · [更新日志](https://github.com/Franklittleboy/daily-flow/blob/1.0.2/CHANGELOG.md)
+[下载最新版](https://github.com/Franklittleboy/daily-flow/releases/latest) · [1.1.0 版本说明](https://github.com/Franklittleboy/daily-flow/releases/tag/1.1.0) · [更新日志](https://github.com/Franklittleboy/daily-flow/blob/1.1.0/CHANGELOG.md)
 
 ## 安装与升级
 
@@ -41,6 +41,7 @@
 
 - **番茄数**只统计完整结束的番茄倒计时，按完成日期计算。
 - **专注时长**计入已记录的番茄倒计时和正计时，包括提前结束的专注，扣除暂停时间，按开始日期计算。「近 7 天」包含今天和此前 6 天。
+- **番茄统计**在桌面上可悬停日期查看当天明细。点击月份右侧的展开按钮，查看每天的专注任务、开始时间和时长。手机展开后按日期分组。
 - **专注趋势**按日可看 7、14、30 天，按周可看 4、8、12 个完整周。左右滑动或拖动查看历史，用双指或加减按钮缩放。点「日／周」旁的展开按钮，可以在当前页面单独查看趋势图。
 
 ## 提醒与外部日历
@@ -49,12 +50,14 @@
 
 **手机端支持直接连接飞书。** 在「设置 → DailyFlow → 飞书主日历」点「登录飞书」，填写自建应用的 App ID 和 App Secret。点「前往飞书授权」，确认后手动切回 Obsidian。同步完成后，即使电脑关机，飞书也可以按日程提醒。请先在手机上允许飞书通知。
 
+**手机端也支持 Outlook。** 在「设置 → DailyFlow → Outlook 主日历」连接，在微软网页输入设备代码并登录，再切回 Obsidian。使用自己的客户端 ID 时，请在 Entra 应用注册中启用「允许公共客户端流」，并配置 `Calendars.ReadWrite` 委托权限。
+
 Windows 和 macOS 可在「设置 → DailyFlow」连接以下三个日历，支持同时启用或单独暂停。
 
 | 主日历 | 首次连接需要准备什么 |
 | --- | --- |
 | Google | 启用 Google Calendar API，下载桌面应用的 OAuth 客户端 JSON。在插件里点「导入客户端」，再点「连接 Google 日历」。 |
-| Outlook | 在 Microsoft Entra 注册桌面应用，配置回调地址 `http://localhost/callback` 和委托权限 `Calendars.ReadWrite`。在插件里填入客户端 ID，点「保存 ID」后连接。 |
+| Outlook | 可用内置客户端 ID 直接连接。使用自有 Microsoft Entra 应用时，配置回调地址 `http://localhost/callback` 和 `Calendars.ReadWrite` 委托权限，再在插件里保存客户端 ID。 |
 | 飞书 | 使用团队账号创建自建应用，配置用户权限和回调地址并发布。点「登录飞书」，首次填写 App ID 和 App Secret。详见[飞书权限与配置步骤](https://github.com/Franklittleboy/daily-flow/releases/tag/1.0.0)。 |
 
 **同步方向为 DailyFlow → 外部主日历。** 带日期和开始时间的未完成待办会生成日程，并设置提前 5 分钟提醒。在 DailyFlow 改期会更新日程，完成或删除待办会移除对应日程。暂停同步后，已经写入的日程仍可能提醒。
@@ -88,10 +91,10 @@ Windows 和 macOS 可在「设置 → DailyFlow」连接以下三个日历，支
 
 ## 本地开发
 
-准备好 Git、Node.js 和 pnpm 后，可用以下命令下载 1.0.2 源码、构建插件并运行测试。[查看源码](https://github.com/Franklittleboy/daily-flow/tree/1.0.2)
+准备好 Git、Node.js 和 pnpm 后，可用以下命令下载 1.1.0 源码、构建插件并运行测试。[查看源码](https://github.com/Franklittleboy/daily-flow/tree/1.1.0)
 
 ```bash
-git clone --branch 1.0.2 --depth 1 https://github.com/Franklittleboy/daily-flow.git
+git clone --branch 1.1.0 --depth 1 https://github.com/Franklittleboy/daily-flow.git
 cd daily-flow
 pnpm install --frozen-lockfile
 pnpm run build
