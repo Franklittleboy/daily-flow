@@ -143,7 +143,9 @@ test("completed Windows rounds count waiting time, wait for an explicit start af
   assert.equal(state.phase, "ready");
   assert.equal(state.binding, task.title);
   assert.equal(timer.snapshot().activeFocus, null);
+  const moved = display.win;
   await click("next");
+  assert.equal(display.win, moved);
   assert.equal(state.phase, "running");
   assert.equal(state.time, "25:00");
   assert.equal(timer.snapshot().taskId, task.id);
@@ -183,7 +185,9 @@ test("completed Windows rounds count waiting time, wait for an explicit start af
   assert.equal(state.phase, "ready");
   assert.equal(timer.snapshot().activeFocus, null);
   assert.equal(records.length, 3);
+  const rested = display.win;
   await click("next");
+  assert.equal(display.win, rested);
   assert.equal(state.phase, "running");
   assert.equal(records.length, 3);
   await timer.end(false);
@@ -202,4 +206,20 @@ test("Mac panel fits under the tray on offset and short displays, including a ne
   area.height = 480;
   assert.deepEqual(menu.panelBounds({ x: 0, y: 0, width: 0, height: 0 }),
     { x: -312, y: 24, width: 312, height: 480 });
+});
+
+test("picker restores the compact position unless the user moved it while expanded", () => {
+  const display = new DesktopFocusDisplay({});
+  const workArea = { x: 0, y: 0, width: 1200, height: 800 };
+  display.remote = { screen: { getDisplayMatching: () => ({ workArea }) } };
+  let bounds = { x: 980, y: 700, width: 200, height: 74 };
+  display.win = { getBounds: () => ({ ...bounds }), setBounds: next => { bounds = next; } };
+  display.resize(true);
+  display.resize(false);
+  assert.deepEqual(bounds, { x: 980, y: 700, width: 200, height: 74 });
+  display.resize(true);
+  bounds.x = 50;
+  bounds.y = 90;
+  display.resize(false);
+  assert.deepEqual(bounds, { x: 50, y: 90, width: 200, height: 74 });
 });

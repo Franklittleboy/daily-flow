@@ -29,9 +29,14 @@ class DesktopFocusDisplay {
     const id = snapshot.activeFocus?.sessionId;
     try {
       if (id && id !== this.sessionId) {
-        this.close();
+        this.round = null;
         this.sessionId = id;
-        this.openWindow();
+        if (this.win && this.ready) {
+          this.resize(false);
+        } else {
+          this.disposeSurface();
+          this.openWindow();
+        }
       } else if (!id && !this.round) {
         this.close();
         return;
@@ -85,7 +90,8 @@ class DesktopFocusDisplay {
     if (expand === this.expanded) return;
     const bounds = this.win.getBounds();
     const area = this.remote.screen.getDisplayMatching(bounds).workArea;
-    const anchor = expand ? bounds : this.compactBounds;
+    const restore = !expand && bounds.x === this.pickerBounds.x && bounds.y === this.pickerBounds.y;
+    const anchor = restore ? this.compactBounds : bounds;
     if (expand) this.compactBounds = bounds;
     const size = expand ? PICKER : COMPACT;
     const width = Math.min(size.width, area.width);
@@ -93,6 +99,7 @@ class DesktopFocusDisplay {
     const x = Math.max(area.x, Math.min(anchor.x, area.x + area.width - width));
     const y = Math.max(area.y, Math.min(anchor.y, area.y + area.height - height));
     this.win.setBounds({ x, y, width, height });
+    if (expand) this.pickerBounds = this.win.getBounds();
     this.expanded = expand;
   }
 
