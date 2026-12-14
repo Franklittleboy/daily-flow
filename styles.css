@@ -3240,6 +3240,12 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
 .daily-flow-mobile .daily-flow-task-group-toggle { min-height: 40px; }
 .daily-flow-mobile .daily-flow-task-group-title { flex: 1; font-size: 16px; }
 .daily-flow-mobile .daily-flow-task-group-toggle .daily-flow-ticktick-icon { order: 1; }
+.daily-flow-mobile .daily-flow-touch-lift:has(> .daily-flow-task-row) {
+  padding: 0 14px;
+  margin-left: -14px;
+  box-sizing: content-box;
+  border-radius: 14px;
+}
 .daily-flow-mobile .daily-flow-task-row {
   grid-template: auto auto / 22px minmax(0, 1fr) auto;
   align-content: center;
@@ -3303,6 +3309,52 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   border: 5px solid var(--background-primary);
 }
 .daily-flow-mobile .daily-flow-mobile-save:disabled { opacity: 0.35; }
+
+.daily-flow-mobile .daily-flow-week {
+  --hour-width: 34px;
+  min-width: 0;
+  grid-template-rows: 24px min(var(--daily-flow-week-all-day-height, 25%), 55%) 6px minmax(0, 1fr);
+}
+.daily-flow-mobile .daily-flow-week-column { padding: 1px; }
+.daily-flow-mobile .daily-flow-week-date {
+  height: 40px;
+  padding: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+.daily-flow-mobile .daily-flow-week-date:has(.daily-flow-pomodoro-count) .daily-flow-lunar { display: none; }
+.daily-flow-mobile .daily-flow-main.is-calendar .daily-flow-week-date .daily-flow-pomodoro-count { margin: 0; font-size: 10px; }
+.daily-flow-mobile .daily-flow-week-time-label { padding-right: 2px; font-size: 10px; }
+.daily-flow-mobile .daily-flow-week-time-scroll::after { content: ""; display: block; height: 76px; }
+.daily-flow-mobile .daily-flow-week .daily-flow-week-task,
+.daily-flow-mobile .daily-flow-calendar-focus {
+  padding: 0 2px;
+  font-size: 10px;
+  gap: 1px;
+  line-height: 15px;
+}
+.daily-flow-mobile .daily-flow-day-cell .daily-flow-calendar-focus { height: 15px; }
+.daily-flow-mobile .daily-flow-day-cell time { display: none; }
+.daily-flow-mobile .daily-flow-week-lane time { font-size: 9px; }
+.daily-flow-mobile .daily-flow-week-lane .daily-flow-calendar-focus svg { display: none; }
+.daily-flow-mobile .daily-flow-week-lane > :is(.daily-flow-calendar-focus, .daily-flow-week-task) {
+  container-type: inline-size;
+  flex-direction: column;
+  flex-wrap: nowrap;
+}
+.daily-flow-mobile .daily-flow-week-lane .daily-flow-bar-title { flex: none; width: 100%; }
+@container (max-width: 34px) {
+  .daily-flow-mobile .daily-flow-week-lane time { display: none; }
+}
+.daily-flow-mobile .daily-flow-calendar-focus svg { width: 10px; height: 10px; }
+.daily-flow-mobile :is(.daily-flow-day-cell, .daily-flow-week-column) .is-free-summary {
+  justify-content: center;
+  gap: 3px;
+}
+.daily-flow-mobile :is(.daily-flow-day-cell, .daily-flow-week-column) .is-free-summary .daily-flow-bar-title {
+  display: none;
+}
 
 .daily-flow-mobile .daily-flow-month-weekdays,
 .daily-flow-mobile .daily-flow-month-grid { min-width: 0; grid-template-columns: repeat(7, minmax(0, 1fr)); }
@@ -3439,6 +3491,10 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
 .daily-flow-mobile .is-history-open .daily-flow-stats { margin-bottom: 22px; }
 .daily-flow-mobile .daily-flow-pomodoro-bar button { width: 40px; height: 40px; }
 .daily-flow-mobile .daily-flow-pomodoro-grid { gap: 3px; }
+.daily-flow-mobile .daily-flow-pomodoro-expanded .daily-flow-pomodoro-grid { padding-bottom: 76px; }
+.daily-flow-mobile .daily-flow-pomodoro-expanded .daily-flow-pomodoro-bar { padding: 6px 8px 0; }
+.daily-flow-mobile .daily-flow-pomodoro-bar h2 { font-size: 16px; margin-right: 4px; }
+.daily-flow-mobile .daily-flow-pomodoro-expanded .daily-flow-pomodoro-entry { font-size: 15px; }
 
 .daily-flow-date-times {
   display: flex;
@@ -3489,6 +3545,8 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
 }
 
 .daily-flow-mobile-feishu code {
+  user-select: text;
+  -webkit-user-select: text;
   display: block;
   text-align: center;
   font-size: var(--font-ui-large);

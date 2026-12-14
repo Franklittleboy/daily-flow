@@ -32063,6 +32063,8 @@ var require_feishu_calendar = __commonJS({
 var require_feishu_mobile = __commonJS({
   "src/feishu-mobile.js"(exports2, module2) {
     var { FeishuCalendar: FeishuCalendar2 } = require_feishu_calendar();
+    var { OutlookCalendar: OutlookCalendar2 } = require_google_calendar();
+    var { OUTLOOK } = require_google_calendar_auth();
     var encoder = new TextEncoder();
     var accounts = "https://accounts.feishu.cn";
     async function deviceKey(name, create) {
@@ -32099,10 +32101,13 @@ var require_feishu_mobile = __commonJS({
       });
     }
     async function authorizeDevice(request, client, provider, signal, show, sleep = wait) {
+      const outlook = provider === OUTLOOK;
+      const name = outlook ? "Outlook" : "\u98DE\u4E66";
+      const registration = "\u8BF7\u68C0\u67E5 Microsoft Entra \u5E94\u7528\u6CE8\u518C\uFF0C\u5728\u300C\u8EAB\u4EFD\u9A8C\u8BC1\u300D\u542F\u7528\u300C\u5141\u8BB8\u516C\u5171\u5BA2\u6237\u7AEF\u6D41\u300D\u5E76\u6388\u4E88 Calendars.ReadWrite \u59D4\u6258\u6743\u9650\u3002";
       const check = () => {
-        if (signal.aborted) throw new Error("\u98DE\u4E66\u6388\u6743\u5DF2\u53D6\u6D88\u3002");
+        if (signal.aborted) throw new Error(name + " \u6388\u6743\u5DF2\u53D6\u6D88\u3002");
       };
-      const post = async (url, fields, headers = {}) => {
+      const post = async (url, fields2, headers = {}) => {
         check();
         let timer;
         let cancel;
@@ -32118,36 +32123,44 @@ var require_feishu_mobile = __commonJS({
             throw: false,
             headers,
             contentType: "application/x-www-form-urlencoded",
-            body: new URLSearchParams(fields).toString()
+            body: new URLSearchParams(fields2).toString()
           })]);
           check();
           return { status: response.status, json: response.json };
         } catch {
           check();
-          throw new Error("\u98DE\u4E66\u6388\u6743\u8BF7\u6C42\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u540E\u91CD\u65B0\u767B\u5F55\u3002");
+          throw new Error(name + " \u6388\u6743\u8BF7\u6C42\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u540E\u91CD\u65B0\u767B\u5F55\u3002");
         } finally {
           clearTimeout(timer);
           signal.removeEventListener("abort", cancel);
         }
       };
-      if (!/^[\x21-\x7e]+$/.test(client.client_secret)) throw new Error("\u8BF7\u68C0\u67E5\u98DE\u4E66 App Secret \u662F\u5426\u586B\u5199\u6B63\u786E\u3002");
-      const start = await post(
-        accounts + "/oauth/v1/device_authorization",
-        { client_id: client.client_id, scope: provider.scope },
-        { Authorization: "Basic " + btoa(client.client_id + ":" + client.client_secret) }
-      );
+      const fields = { client_id: client.client_id, scope: provider.scope };
+      let start;
+      if (outlook) {
+        start = await post("https://login.microsoftonline.com/common/oauth2/v2.0/devicecode", fields);
+      } else {
+        if (!/^[\x21-\x7e]+$/.test(client.client_secret)) throw new Error("\u8BF7\u68C0\u67E5\u98DE\u4E66 App Secret \u662F\u5426\u586B\u5199\u6B63\u786E\u3002");
+        start = await post(
+          accounts + "/oauth/v1/device_authorization",
+          fields,
+          { Authorization: "Basic " + btoa(client.client_id + ":" + client.client_secret) }
+        );
+      }
       const data = start.json || {};
       if (start.status !== 200 || !data.device_code || !(data.expires_in > 0)) {
+        if (outlook) throw new Error("\u65E0\u6CD5\u542F\u52A8 Outlook \u8BBE\u5907\u6388\u6743\u3002" + registration);
         const code = Number.isInteger(data.code) ? data.code : start.status;
         throw new Error("\u65E0\u6CD5\u542F\u52A8\u98DE\u4E66\u8BBE\u5907\u6388\u6743\uFF08" + code + "\uFF09\uFF0C\u8BF7\u68C0\u67E5\u81EA\u5EFA\u5E94\u7528\u51ED\u8BC1\u3001\u7528\u6237\u6743\u9650\u548C\u53D1\u5E03\u72B6\u6001\u3002");
       }
       let link;
       try {
-        link = new URL(data.verification_uri_complete || data.verification_uri);
+        link = new URL(outlook ? data.verification_uri : data.verification_uri_complete || data.verification_uri);
       } catch {
-        throw new Error("\u98DE\u4E66\u8FD4\u56DE\u7684\u6388\u6743\u5730\u5740\u65E0\u6548\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u3002");
+        throw new Error(name + "\u8FD4\u56DE\u7684\u6388\u6743\u5730\u5740\u65E0\u6548\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u3002");
       }
-      if (link.origin !== accounts || link.username || link.password || link.pathname !== "/oauth/v1/device/verify" || !data.verification_uri_complete && !data.user_code) throw new Error("\u98DE\u4E66\u8FD4\u56DE\u7684\u6388\u6743\u5730\u5740\u65E0\u6548\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u3002");
+      const valid = outlook ? ["https://microsoft.com/devicelogin", "https://www.microsoft.com/devicelogin", "https://login.microsoftonline.com/common/oauth2/deviceauth"].includes(link.href) && data.user_code : link.origin === accounts && link.pathname === "/oauth/v1/device/verify" && (data.verification_uri_complete || data.user_code);
+      if (!valid || link.username || link.password) throw new Error(name + "\u8FD4\u56DE\u7684\u6388\u6743\u5730\u5740\u65E0\u6548\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u3002");
       const deadline = Date.now() + Math.min(data.expires_in, 900) * 1e3;
       let delay = Math.max(1, Number(data.interval) || 5) * 1e3;
       const close = show(link.href, data.user_code);
@@ -32168,18 +32181,26 @@ var require_feishu_mobile = __commonJS({
             delay += 5e3;
             continue;
           }
-          if (payload.error === "access_denied") throw new Error("\u98DE\u4E66\u6388\u6743\u5DF2\u62D2\u7EDD\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u3002");
-          if (["expired_token", "invalid_grant"].includes(payload.error)) break;
+          if (["access_denied", "authorization_declined"].includes(payload.error)) throw new Error(name + " \u6388\u6743\u5DF2\u62D2\u7EDD\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u3002");
+          if (["expired_token", "bad_verification_code", "invalid_grant"].includes(payload.error)) break;
+          if (outlook) {
+            if (result.status !== 200) throw new Error("Outlook \u6388\u6743\u5931\u8D25\u3002" + registration);
+            const grants = payload.scope?.split(" ") || [];
+            if (!payload.access_token || !payload.refresh_token || !(payload.expires_in > 0) || !grants.some((scope) => scope === OUTLOOK.grant || scope === "https://graph.microsoft.com/" + OUTLOOK.grant)) {
+              throw new Error("\u672A\u83B7\u5F97 Outlook \u65E5\u5386\u8BFB\u5199\u548C\u6301\u7EED\u8BBF\u95EE\u6388\u6743\uFF0C\u8BF7\u91CD\u65B0\u8FDE\u63A5\u3002");
+            }
+            return payload;
+          }
           if (payload.error === "invalid_client") throw new Error("\u98DE\u4E66\u5E94\u7528\u51ED\u8BC1\u65E0\u6548\uFF0C\u8BF7\u6838\u5BF9 App ID \u548C App Secret\u3002");
           if (!payload.access_token && !payload.code) throw new Error("\u98DE\u4E66\u6388\u6743\u672A\u5B8C\u6210\uFF0C\u8BF7\u68C0\u67E5\u5E94\u7528\u6743\u9650\u540E\u91CD\u8BD5\u3002");
           return provider.checkTokens({ status: result.status, json: { code: 0, ...payload } });
         }
-        throw new Error("\u98DE\u4E66\u6388\u6743\u5DF2\u8D85\u65F6\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u3002");
+        throw new Error(name + " \u6388\u6743\u5DF2\u8D85\u65F6\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u3002");
       } finally {
         close();
       }
     }
-    var MobileFeishuCalendar2 = class extends FeishuCalendar2 {
+    var onMobile = (Calendar) => class extends Calendar {
       constructor(plugin, request, show) {
         super(plugin, request);
         this.showAuthorization = show;
@@ -32217,7 +32238,7 @@ var require_feishu_mobile = __commonJS({
           );
           return JSON.parse(new TextDecoder().decode(bytes));
         } catch {
-          throw new Error("\u65E0\u6CD5\u89E3\u5BC6\u672C\u673A\u98DE\u4E66\u6570\u636E\uFF0C\u8BF7\u65AD\u5F00\u540E\u91CD\u65B0\u914D\u7F6E\u3002");
+          throw new Error("\u65E0\u6CD5\u89E3\u5BC6\u672C\u673A\u65E5\u5386\u6570\u636E\uFF0C\u8BF7\u65AD\u5F00\u540E\u91CD\u65B0\u914D\u7F6E\u3002");
         }
       }
       async disconnect() {
@@ -32229,6 +32250,7 @@ var require_feishu_mobile = __commonJS({
         this.links = null;
         this.ledgerKey = "events";
         this.ledger = {};
+        if (this.provider === OUTLOOK) this.write(this.ledgerKey, this.ledger);
       }
       async saveSecrets(value) {
         this.write("auth", await this.encrypt(value));
@@ -32250,7 +32272,9 @@ var require_feishu_mobile = __commonJS({
         return authorizeDevice(this.request, client, this.provider, this.login.signal, this.showAuthorization);
       }
     };
-    module2.exports = { MobileFeishuCalendar: MobileFeishuCalendar2, authorizeDevice };
+    var MobileFeishuCalendar2 = onMobile(FeishuCalendar2);
+    var MobileOutlookCalendar2 = onMobile(OutlookCalendar2);
+    module2.exports = { MobileFeishuCalendar: MobileFeishuCalendar2, MobileOutlookCalendar: MobileOutlookCalendar2, authorizeDevice };
   }
 });
 
@@ -34213,7 +34237,7 @@ var { renderFocusTrend } = require_focus_trend();
 var { scheduleAt, clock, focusByDate, timedEntries } = require_calendar_layout();
 var { GoogleCalendar, OutlookCalendar } = require_google_calendar();
 var { FeishuCalendar } = require_feishu_calendar();
-var { MobileFeishuCalendar } = require_feishu_mobile();
+var { MobileFeishuCalendar, MobileOutlookCalendar } = require_feishu_mobile();
 var {
   FocusTimerController,
   formatSeconds
@@ -34338,18 +34362,30 @@ var DailyFlowPlugin = class extends Plugin {
         new FeishuCalendar(this, requestUrl)
       ];
     } else if (Platform.isMobile) {
-      const calendar = new MobileFeishuCalendar(this, requestUrl, (url, code) => {
+      const showAuthorization = (calendar, url, code) => {
+        const outlook = calendar instanceof OutlookCalendar;
         const modal = new Modal(this.app);
-        modal.titleEl.setText("\u98DE\u4E66\u8BBE\u5907\u6388\u6743");
+        modal.titleEl.setText(outlook ? "Outlook \u8BBE\u5907\u6388\u6743" : "\u98DE\u4E66\u8BBE\u5907\u6388\u6743");
         const content = modal.contentEl;
         content.addClass("daily-flow-mobile-feishu");
-        content.createEl("p", { text: "\u8BF7\u7528\u81EA\u5DF1\u7684\u98DE\u4E66\u56E2\u961F\u8D26\u53F7\u786E\u8BA4\u6388\u6743\uFF0C\u518D\u5207\u56DE Obsidian\u3002\u7B49\u5F85\u671F\u95F4\u4E0D\u8981\u5173\u95ED\u6B64\u7A97\u53E3\u3002" });
+        content.createEl("p", { text: outlook ? "\u5728\u5FAE\u8F6F\u7F51\u9875\u8F93\u5165\u4E0B\u65B9\u4EE3\u7801\uFF0C\u767B\u5F55\u4E0E\u7535\u8111\u76F8\u540C\u7684 Microsoft \u8D26\u53F7\uFF0C\u5B8C\u6210\u540E\u5207\u56DE Obsidian\u3002\u6388\u6743\u52A0\u5BC6\u4FDD\u5B58\u5728\u672C\u673A\u3002" : "\u8BF7\u7528\u81EA\u5DF1\u7684\u98DE\u4E66\u56E2\u961F\u8D26\u53F7\u786E\u8BA4\u6388\u6743\uFF0C\u518D\u5207\u56DE Obsidian\u3002\u7B49\u5F85\u671F\u95F4\u4E0D\u8981\u5173\u95ED\u6B64\u7A97\u53E3\u3002" });
         if (code) {
-          content.createEl("p", { text: "\u5982\u9700\u9A8C\u8BC1\u7801\uFF0C\u8BF7\u6838\u5BF9\u4EE5\u4E0B\u4EE3\u7801\u3002\u8BF7\u52FF\u8F6C\u53D1\u3002" });
+          if (!outlook) content.createEl("p", { text: "\u5982\u9700\u9A8C\u8BC1\u7801\uFF0C\u8BF7\u6838\u5BF9\u4EE5\u4E0B\u4EE3\u7801\u3002\u8BF7\u52FF\u8F6C\u53D1\u3002" });
           content.createEl("code", { text: code });
+          if (outlook) {
+            const copy = content.createEl("button", { text: "\u590D\u5236\u4EE3\u7801" });
+            copy.addEventListener("click", async () => {
+              try {
+                await navigator.clipboard.writeText(code);
+                copy.setText("\u5DF2\u590D\u5236");
+              } catch {
+                new Notice("\u8BF7\u957F\u6309\u4E0A\u65B9\u4EE3\u7801\u624B\u52A8\u590D\u5236\u3002");
+              }
+            });
+          }
         }
         content.createEl("a", {
-          text: "\u524D\u5F80\u98DE\u4E66\u6388\u6743",
+          text: outlook ? "\u524D\u5F80\u5FAE\u8F6F\u6388\u6743" : "\u524D\u5F80\u98DE\u4E66\u6388\u6743",
           cls: "mod-cta",
           href: url,
           attr: { target: "_blank", rel: "noopener noreferrer" }
@@ -34362,8 +34398,11 @@ var DailyFlowPlugin = class extends Plugin {
           };
           modal.close();
         };
+      };
+      this.calendars = [MobileOutlookCalendar, MobileFeishuCalendar].map((Calendar) => {
+        const calendar = new Calendar(this, requestUrl, (url, code) => showAuthorization(calendar, url, code));
+        return calendar;
       });
-      this.calendars = [calendar];
       this.registerDomEvent(document, "visibilitychange", () => {
         if (!document.hidden) this.syncCalendars();
       });
