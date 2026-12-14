@@ -59,3 +59,74 @@ test("mobile Feishu settings wrap controls and keep the authorization link tappa
   assert.match(styles, /\.daily-flow-mobile-feishu \.setting-item-control\s*{[^}]*flex-wrap: wrap/);
   assert.match(styles, /\.daily-flow-mobile-feishu a\.mod-cta\s*{[^}]*min-height: 44px/);
 });
+
+test("Outlook device login uses Microsoft endpoints and validates the grant, URL and cancellation", async () => {
+  const { authorizeDevice } = require("./feishu-mobile");
+  const { OUTLOOK } = require("./google-calendar-auth");
+  const client = { client_id: "test-id" };
+  const device = { device_code: "device", user_code: "public-code", expires_in: 60,
+    interval: 3, verification_uri: "https://microsoft.com/devicelogin" };
+  const tokens = { access_token: "access", refresh_token: "refresh", expires_in: 3600, scope: "Calendars.ReadWrite" };
+  const controller = new AbortController();
+  const attempts = [];
+  const run = (result, start = device) => {
+    const replies = [start, { error: "authorization_pending" }, result];
+    return authorizeDevice(async request => {
+      attempts.push(request);
+      const json = replies.shift();
+      return { status: json.error ? 400 : 200, json };
+    }, client, OUTLOOK, controller.signal, (url, code) => {
+      assert.equal(url, device.verification_uri);
+      assert.equal(code, device.user_code);
+      return () => {};
+    }, async ms => assert.equal(ms, 3000));
+  };
+  assert.deepEqual(await run(tokens), tokens);
+  assert.equal(attempts[0].url, "https://login.microsoftonline.com/common/oauth2/v2.0/devicecode");
+  assert.equal(new URLSearchParams(attempts[0].body).get("scope"), OUTLOOK.scope);
+  assert.equal(attempts[1].url, OUTLOOK.token);
+  assert.equal(new URLSearchParams(attempts[1].body).get("device_code"), "device");
+  for (const req of attempts) assert.ok(!req.body.includes("client_secret") && !req.headers.Authorization);
+  await assert.rejects(run({ ...tokens, scope: "User.Read" }), /读写/);
+  await assert.rejects(run({ error: "authorization_declined" }), /拒绝/);
+  await assert.rejects(run({ error: "invalid_client" }), /公共客户端流/);
+  await assert.rejects(run(tokens, { ...device, verification_uri: "https://microsoft.com.fake.test/devicelogin" }), /地址无效/);
+  controller.abort();
+  await assert.rejects(run(tokens), /取消/);
+});
+
+test("mobile Outlook encrypts and rotates its refresh token, reuses the desktop event and removes reminders for all-day tasks", async () => {
+  const { MobileOutlookCalendar } = require("./feishu-mobile");
+  const { OUTLOOK } = require("./google-calendar-auth");
+  const { createHash } = require("node:crypto");
+  const local = new Map();
+  const task = { id: "task", dueDate: "2027-01-03", title: "同步", schedule: { key: "event", start: "10:00", zone: "Asia/Shanghai" } };
+  const plugin = { app: { loadLocalStorage: k => local.get(k), saveLocalStorage: (k,v) => local.set(k,v) }, data: { tasks: [task] } };
+  const actions = [];
+  const calendar = new MobileOutlookCalendar(plugin, async request => {
+    if (request.url === OUTLOOK.token) {
+      assert.equal(new URLSearchParams(request.body).get("refresh_token"), "old");
+      return { status: 200, json: { refresh_token: "new-refresh", access_token: "access", expires_in: 3600 } };
+    }
+    const url = new URL(request.url);
+    if (request.method === "GET") {
+      assert.ok(url.searchParams.get("$filter").includes(createHash("sha256").update("task/event").digest("hex")));
+      return { status: 200, json: { value: [{ id: "desktop" }] } };
+    }
+    assert.ok(url.pathname.endsWith("/desktop"));
+    actions.push(request.method);
+    if (request.method === "PATCH") assert.equal(JSON.parse(request.body).reminderMinutesBeforeStart, 5);
+    return { status: 200 };
+  });
+  calendar.localKey = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  await calendar.saveSecrets({ client: { client_id: "test-id" }, refresh_token: "old" });
+  calendar.write("connected", true);
+  await calendar.sync();
+  assert.equal((await calendar.secrets()).refresh_token, "new-refresh");
+  assert.doesNotMatch(JSON.stringify([...local]), /new-refresh/);
+  delete task.schedule;
+  await calendar.sync();
+  assert.deepEqual(actions, ["PATCH", "DELETE"]);
+  await calendar.disconnect();
+  assert.equal(calendar.read("auth"), null);
+});

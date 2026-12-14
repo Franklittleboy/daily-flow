@@ -8,7 +8,7 @@ const tomatoIcon = require("./focus-tomato");
 const { renderFocusTrend } = require("./focus-trend");
 const { GoogleCalendar, OutlookCalendar } = require("./google-calendar");
 const { FeishuCalendar } = require("./feishu-calendar");
-const { MobileFeishuCalendar } = require("./feishu-mobile");
+const { MobileFeishuCalendar, MobileOutlookCalendar } = require("./feishu-mobile");
 const {
   FocusTimerController,
   formatSeconds
@@ -136,24 +136,37 @@ class DailyFlowPlugin extends Plugin {
       this.calendars = [new GoogleCalendar(this, requestUrl, googleClient), new OutlookCalendar(this, requestUrl),
         new FeishuCalendar(this, requestUrl)];
     } else if (Platform.isMobile) {
-      const calendar = new MobileFeishuCalendar(this, requestUrl, (url, code) => {
+      const showAuthorization = (calendar, url, code) => {
+        const outlook = calendar instanceof OutlookCalendar;
         const modal = new Modal(this.app);
-        modal.titleEl.setText("飞书设备授权");
+        modal.titleEl.setText(outlook ? "Outlook 设备授权" : "飞书设备授权");
         const content = modal.contentEl;
         content.addClass("daily-flow-mobile-feishu");
-        content.createEl("p", { text: "请用自己的飞书团队账号确认授权，再切回 Obsidian。等待期间不要关闭此窗口。" });
+        content.createEl("p", { text: outlook
+          ? "在微软网页输入下方代码，登录与电脑相同的 Microsoft 账号，完成后切回 Obsidian。授权加密保存在本机。"
+          : "请用自己的飞书团队账号确认授权，再切回 Obsidian。等待期间不要关闭此窗口。" });
         if (code) {
-          content.createEl("p", { text: "如需验证码，请核对以下代码。请勿转发。" });
+          if (!outlook) content.createEl("p", { text: "如需验证码，请核对以下代码。请勿转发。" });
           content.createEl("code", { text: code });
+          if (outlook) {
+            const copy = content.createEl("button", { text: "复制代码" });
+            copy.addEventListener("click", async () => {
+              try { await navigator.clipboard.writeText(code); copy.setText("已复制"); }
+              catch { new Notice("请长按上方代码手动复制。"); }
+            });
+          }
         }
-        content.createEl("a", { text: "前往飞书授权", cls: "mod-cta", href: url,
+        content.createEl("a", { text: outlook ? "前往微软授权" : "前往飞书授权", cls: "mod-cta", href: url,
           attr: { target: "_blank", rel: "noopener noreferrer" } });
         const login = calendar.login;
         modal.onClose = () => login.abort();
         modal.open();
         return () => { modal.onClose = () => {}; modal.close(); };
+      };
+      this.calendars = [MobileOutlookCalendar, MobileFeishuCalendar].map(Calendar => {
+        const calendar = new Calendar(this, requestUrl, (url, code) => showAuthorization(calendar, url, code));
+        return calendar;
       });
-      this.calendars = [calendar];
       this.registerDomEvent(document, "visibilitychange", () => {
         if (!document.hidden) this.syncCalendars();
       });
