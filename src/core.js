@@ -286,6 +286,7 @@ function normalizeTask(task) {
     subtasks: Array.isArray(task.subtasks) ? task.subtasks.map(normalizeSubtask).filter(Boolean) : [],
     attachments: Array.isArray(task.attachments) ? task.attachments.map(normalizeAttachment).filter(Boolean) : [],
     ...(typeof task.checklistMode === "boolean" ? { checklistMode: task.checklistMode } : {}),
+    ...(Number.isFinite(task.listRank) ? { listRank: task.listRank } : {}),
     ...(typeof task.listOrderAt === "string" ? { listOrderAt: task.listOrderAt } : {}),
     createdAt: typeof task.createdAt === "string" ? task.createdAt : now,
     updatedAt: typeof task.updatedAt === "string" ? task.updatedAt : now
@@ -428,6 +429,7 @@ function createTask(data, input) {
   };
   const anchor = input.afterTaskId && next.tasks.find(item => item.id === input.afterTaskId);
   if (anchor) {
+    if (Number.isFinite(anchor.listRank)) task.listRank = anchor.listRank;
     task.listOrderAt = anchor.listOrderAt || anchor.createdAt;
     next.tasks.splice(next.tasks.indexOf(anchor) + 1, 0, task);
   } else {
@@ -462,6 +464,7 @@ function updateTask(data, taskId, changes) {
     updatedAt: new Date().toISOString()
   };
   const edited = next.tasks[index];
+  if (edited.dueDate !== data.tasks[index].dueDate) delete edited.listRank;
   if (Object.hasOwn(changes, "schedule") || !edited.dueDate) {
     delete edited.schedule;
     Object.assign(edited, scheduleFields(edited.dueDate, changes.schedule));
@@ -474,6 +477,7 @@ function completeTask(data, taskId, completed = true) {
   const task = next.tasks.find((item) => item.id === taskId);
   if (task) {
     if (task.completed && !completed && task.schedule) task.schedule.key = createId("schedule");
+    if (task.completed !== Boolean(completed)) delete task.listRank;
     task.completed = Boolean(completed);
     task.updatedAt = new Date().toISOString();
   }
@@ -489,8 +493,44 @@ function deleteTask(data, taskId) {
   return next;
 }
 
+// Default positions occupy one day per due date, with creation order inside that day.
+function listRank(task) {
+  if (Number.isFinite(task.listRank)) return task.listRank;
+  const day = Date.parse(task.dueDate || "9999-12-31") / 86400000;
+  const created = Date.parse(task.listOrderAt || task.createdAt);
+  return (day || 0) + (created || 0) / 1e13;
+}
+
+function moveTask(data, id, ids, index, dueDate) {
+  const source = data.tasks.find(item => item.id === id);
+  if (!source || !ids.length || index < 0 || index > ids.length - Number(ids.includes(id))) return data;
+  const next = updateTask(data, id, { dueDate: dueDate || source.dueDate });
+  const tasks = new Map(next.tasks.map(task => [task.id, task]));
+  const moved = tasks.get(id);
+  const group = ids.filter(other => other !== id).map(other => tasks.get(other));
+  if (group.some(item => !item || item.completed !== source.completed)) return data;
+  const left = index > 0 ? listRank(group[index - 1]) : null;
+  const right = index < group.length ? listRank(group[index]) : null;
+  if (left == null) moved.listRank = (right ?? listRank(moved)) - 0.0001;
+  else if (right == null) moved.listRank = left + 0.0001;
+  else {
+    moved.listRank = (left + right) / 2;
+    // Inline additions can share an anchor. Split ties only when the gap is exhausted.
+    if (moved.listRank <= left || moved.listRank >= right) {
+      let first = index - 1;
+      while (first > 0 && listRank(group[first - 1]) === left) first--;
+      const lower = first ? listRank(group[first - 1]) : left - 1;
+      const step = (right - lower) / (index - first + 2);
+      for (let i = first; i < index; i++) group[i].listRank = lower + step * (i - first + 1);
+      moved.listRank = lower + step * (index - first + 1);
+    }
+  }
+  return next;
+}
+
 function sortTasks(tasks) {
   return [...tasks].sort((a, b) => {
+    if (Number.isFinite(a.listRank) || Number.isFinite(b.listRank)) return listRank(a) - listRank(b);
     const dateA = a.dueDate || "9999-12-31";
     const dateB = b.dueDate || "9999-12-31";
     if (dateA !== dateB) {
@@ -611,6 +651,8 @@ module.exports = {
   updateTask,
   completeTask,
   deleteTask,
+  moveTask,
+  sortTasks,
   focusOverview,
   getTodayTasks,
   getNextDaysTasks,

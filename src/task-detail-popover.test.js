@@ -137,3 +137,16 @@ test("tasks with child content use the dedicated TickTick-like marker", () => {
   assert.match(source, /"task-content":\s*'<svg/);
   assert.match(styles, /\.daily-flow-task-content-check\s*\{[^}]*border:\s*0/s);
 });
+
+test("dragging between tied inline positions preserves checklist identities and group dates", () => {
+  const core = require("./core");
+  const data = core.normalizeData({ tasks: ["a", "b", "c"].map(id => ({
+    id, title: id, dueDate: "2026-12-16", createdAt: "2026-12-14T10:00:00Z",
+    subtasks: [{ id: "sub-" + id, title: id, completed: true }]
+  })) });
+  const result = core.moveTask(data, "c", ["a", "b", "c"], 1);
+  assert.deepEqual(core.sortTasks(result.tasks).map(task => task.id), ["a", "c", "b"]);
+  assert.deepEqual(result.tasks[2].subtasks, data.tasks[2].subtasks);
+  assert.equal(result.tasks[2].dueDate, "2026-12-16");
+  assert.equal(core.updateTask(result, "c", { dueDate: "2026-12-17" }).tasks[2].listRank, undefined);
+});

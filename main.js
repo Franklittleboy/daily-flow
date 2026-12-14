@@ -30481,6 +30481,7 @@ var require_core = __commonJS({
         subtasks: Array.isArray(task.subtasks) ? task.subtasks.map(normalizeSubtask).filter(Boolean) : [],
         attachments: Array.isArray(task.attachments) ? task.attachments.map(normalizeAttachment).filter(Boolean) : [],
         ...typeof task.checklistMode === "boolean" ? { checklistMode: task.checklistMode } : {},
+        ...Number.isFinite(task.listRank) ? { listRank: task.listRank } : {},
         ...typeof task.listOrderAt === "string" ? { listOrderAt: task.listOrderAt } : {},
         createdAt: typeof task.createdAt === "string" ? task.createdAt : now,
         updatedAt: typeof task.updatedAt === "string" ? task.updatedAt : now
@@ -30603,6 +30604,7 @@ var require_core = __commonJS({
       };
       const anchor = input.afterTaskId && next.tasks.find((item) => item.id === input.afterTaskId);
       if (anchor) {
+        if (Number.isFinite(anchor.listRank)) task.listRank = anchor.listRank;
         task.listOrderAt = anchor.listOrderAt || anchor.createdAt;
         next.tasks.splice(next.tasks.indexOf(anchor) + 1, 0, task);
       } else {
@@ -30632,6 +30634,7 @@ var require_core = __commonJS({
         updatedAt: (/* @__PURE__ */ new Date()).toISOString()
       };
       const edited = next.tasks[index];
+      if (edited.dueDate !== data.tasks[index].dueDate) delete edited.listRank;
       if (Object.hasOwn(changes, "schedule") || !edited.dueDate) {
         delete edited.schedule;
         Object.assign(edited, scheduleFields(edited.dueDate, changes.schedule));
@@ -30643,6 +30646,7 @@ var require_core = __commonJS({
       const task = next.tasks.find((item) => item.id === taskId);
       if (task) {
         if (task.completed && !completed && task.schedule) task.schedule.key = createId("schedule");
+        if (task.completed !== Boolean(completed)) delete task.listRank;
         task.completed = Boolean(completed);
         task.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
       }
@@ -30654,8 +30658,40 @@ var require_core = __commonJS({
       next.focusSessions = next.focusSessions.map((session) => session.taskId === taskId ? { ...session, taskId: null } : session);
       return next;
     }
+    function listRank(task) {
+      if (Number.isFinite(task.listRank)) return task.listRank;
+      const day = Date.parse(task.dueDate || "9999-12-31") / 864e5;
+      const created = Date.parse(task.listOrderAt || task.createdAt);
+      return (day || 0) + (created || 0) / 1e13;
+    }
+    function moveTask(data, id, ids, index, dueDate) {
+      const source = data.tasks.find((item) => item.id === id);
+      if (!source || !ids.length || index < 0 || index > ids.length - Number(ids.includes(id))) return data;
+      const next = updateTask(data, id, { dueDate: dueDate || source.dueDate });
+      const tasks = new Map(next.tasks.map((task) => [task.id, task]));
+      const moved = tasks.get(id);
+      const group = ids.filter((other) => other !== id).map((other) => tasks.get(other));
+      if (group.some((item) => !item || item.completed !== source.completed)) return data;
+      const left = index > 0 ? listRank(group[index - 1]) : null;
+      const right = index < group.length ? listRank(group[index]) : null;
+      if (left == null) moved.listRank = (right ?? listRank(moved)) - 1e-4;
+      else if (right == null) moved.listRank = left + 1e-4;
+      else {
+        moved.listRank = (left + right) / 2;
+        if (moved.listRank <= left || moved.listRank >= right) {
+          let first = index - 1;
+          while (first > 0 && listRank(group[first - 1]) === left) first--;
+          const lower = first ? listRank(group[first - 1]) : left - 1;
+          const step = (right - lower) / (index - first + 2);
+          for (let i = first; i < index; i++) group[i].listRank = lower + step * (i - first + 1);
+          moved.listRank = lower + step * (index - first + 1);
+        }
+      }
+      return next;
+    }
     function sortTasks(tasks) {
       return [...tasks].sort((a, b) => {
+        if (Number.isFinite(a.listRank) || Number.isFinite(b.listRank)) return listRank(a) - listRank(b);
         const dateA = a.dueDate || "9999-12-31";
         const dateB = b.dueDate || "9999-12-31";
         if (dateA !== dateB) {
@@ -30763,6 +30799,8 @@ var require_core = __commonJS({
       updateTask,
       completeTask,
       deleteTask,
+      moveTask,
+      sortTasks,
       focusOverview,
       getTodayTasks,
       getNextDaysTasks,
@@ -30771,6 +30809,113 @@ var require_core = __commonJS({
       countPomodoros,
       updateSettings
     };
+  }
+});
+
+// src/task-drag.js
+var require_task_drag = __commonJS({
+  "src/task-drag.js"(exports2, module2) {
+    function bindTaskDrag2(handle, label, locate, drop) {
+      handle.classList.add("daily-flow-draggable");
+      handle.addEventListener("contextmenu", (event) => {
+        if (event.button !== 2 || event.pointerType === "touch") event.preventDefault();
+      });
+      function begin(event) {
+        const touch = event.type === "touchstart";
+        if (touch ? event.touches.length !== 1 : event.button !== 0) return;
+        const doc = handle.ownerDocument;
+        if (!touch) event.preventDefault();
+        const start = touch ? event.touches[0] : event;
+        const controller = new AbortController();
+        const options = { capture: true, passive: false, signal: controller.signal };
+        let ghost, target, timer, frame;
+        let point = start;
+        function clearTarget() {
+          target?.element.removeAttribute("data-drop");
+          target = null;
+        }
+        function paint() {
+          frame = 0;
+          if (!handle.isConnected) return cancel();
+          const { clientX: x, clientY: y } = point;
+          const hit = doc.elementFromPoint(x, y);
+          clearTarget();
+          target = hit && locate(hit, y);
+          if (target) target.element.dataset.drop = target.side || "inside";
+          ghost.textContent = target?.hint || label;
+          ghost.style.left = Math.max(4, Math.min(x - 18, doc.documentElement.clientWidth - ghost.offsetWidth - 4)) + "px";
+          ghost.style.top = Math.max(0, y - 42) + "px";
+          const scroll = hit?.closest(".daily-flow-task-list-scroll, .daily-flow-detail-content, .daily-flow-modal-body, .daily-flow-week-time-scroll, .daily-flow-month-viewport, .daily-flow-week-column");
+          if (scroll) {
+            const box = scroll.getBoundingClientRect();
+            const old = scroll.scrollTop;
+            if (y < box.top + 24) scroll.scrollTop -= 6;
+            else if (y > box.bottom - 24) scroll.scrollTop += 6;
+            if (old !== scroll.scrollTop) frame = requestAnimationFrame(paint);
+          }
+        }
+        function activate() {
+          if (!handle.isConnected) return cancel();
+          ghost = doc.createElement("div");
+          ghost.className = "daily-flow-drag-ghost";
+          doc.body.append(ghost);
+          handle.classList.add("is-dragging");
+          paint();
+        }
+        function move(e) {
+          if (touch && e.touches.length !== 1) return cancel();
+          point = touch ? e.touches[0] : e;
+          if (!ghost) {
+            if (Math.hypot(point.clientX - start.clientX, point.clientY - start.clientY) < 7) return;
+            if (touch) return cancel();
+            activate();
+          }
+          if (e.cancelable) e.preventDefault();
+          e.stopPropagation();
+          if (!frame) frame = requestAnimationFrame(paint);
+        }
+        function cancel() {
+          controller.abort();
+          clearTimeout(timer);
+          if (frame) cancelAnimationFrame(frame);
+          clearTarget();
+          ghost?.remove();
+          handle.classList.remove("is-dragging");
+        }
+        function end(e) {
+          if (!ghost) return cancel();
+          if (e.cancelable) e.preventDefault();
+          e.stopPropagation();
+          const last = touch ? e.changedTouches[0] : e;
+          const hit = doc.elementFromPoint(last.clientX, last.clientY);
+          const result = hit && locate(hit, last.clientY);
+          cancel();
+          if (!touch) {
+            const suppress = (click) => {
+              click.preventDefault();
+              click.stopPropagation();
+            };
+            doc.addEventListener("click", suppress, { capture: true, once: true });
+            setTimeout(() => doc.removeEventListener("click", suppress, true), 0);
+          }
+          if (result && Math.hypot(last.clientX - start.clientX, last.clientY - start.clientY) >= 7) drop(result);
+        }
+        if (touch) {
+          timer = setTimeout(activate, 380);
+          doc.addEventListener("touchcancel", cancel, options);
+          doc.addEventListener("touchstart", cancel, options);
+        }
+        doc.addEventListener(touch ? "touchmove" : "mousemove", move, options);
+        doc.addEventListener(touch ? "touchend" : "mouseup", end, options);
+        doc.addEventListener("keydown", (e) => {
+          if (e.key === "Escape") cancel();
+        }, options);
+        doc.defaultView.addEventListener("blur", cancel, { signal: controller.signal });
+      }
+      handle.addEventListener("mousedown", begin);
+      handle.addEventListener("touchstart", begin, { passive: true });
+    }
+    module2.exports = { bindTaskDrag: bindTaskDrag2 };
   }
 });
 
@@ -33923,6 +34068,7 @@ var { markdown } = require_dist18();
 var { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } = require_dist2();
 var { Decoration, EditorView, ViewPlugin, WidgetType, keymap, placeholder } = require_dist4();
 var core = require_core();
+var { bindTaskDrag } = require_task_drag();
 var tomatoIcon = require_focus_tomato();
 var { renderFocusTrend } = require_focus_trend();
 var { GoogleCalendar, OutlookCalendar } = require_google_calendar();
@@ -34464,15 +34610,22 @@ var DailyFlowView = class extends ItemView {
         const groups = core.groupInboxTasks(this.plugin.data.tasks);
         this.renderTaskGroup(listScroll, "overdue", "\u5DF2\u8FC7\u671F", groups.overdue);
         this.renderTaskGroup(listScroll, "today", "\u4ECA\u5929", groups.today);
-        const today = core.formatLocalDate(/* @__PURE__ */ new Date());
-        const upcoming = core.getNextDaysTasks(this.plugin.data.tasks, 7).filter((task) => task.dueDate > today);
-        this.renderTaskGroup(listScroll, "next7", label, upcoming);
-      } else {
-        this.renderTaskGroup(listScroll, "next7", label, core.getNextDaysTasks(this.plugin.data.tasks, 7));
+      }
+      const now = /* @__PURE__ */ new Date();
+      const upcoming = core.getNextDaysTasks(this.plugin.data.tasks, 7, now);
+      for (let offset = Platform.isMobile ? 1 : 0; offset <= 7; offset++) {
+        const date = core.formatLocalDate(core.addDays(now, offset));
+        const title = offset === 0 ? "\u4ECA\u5929" : offset === 1 ? "\u660E\u5929" : date.slice(5);
+        this.renderTaskGroup(
+          listScroll,
+          date,
+          title + "\uFF0C" + this.weekdayLabelForDate(date),
+          upcoming.filter((task) => task.dueDate === date)
+        );
       }
     }
     if (this.plugin.data.settings.showCompletedTasks) {
-      this.renderTaskGroup(listScroll, "completed", "\u5DF2\u5B8C\u6210", this.plugin.data.tasks.filter((task) => task.completed));
+      this.renderTaskGroup(listScroll, "completed", "\u5DF2\u5B8C\u6210", core.sortTasks(this.plugin.data.tasks.filter((task) => task.completed)));
     }
     if (Platform.isMobile && !listScroll.childElementCount) {
       listScroll.appendChild(createEl("p", "daily-flow-empty", "\u6682\u65E0\u4EFB\u52A1"));
@@ -34706,6 +34859,8 @@ var DailyFlowView = class extends ItemView {
       return;
     }
     const section = createEl("section", "daily-flow-task-group");
+    if (key === "today") section.dataset.date = core.formatLocalDate(/* @__PURE__ */ new Date());
+    else if (core.parseLocalDate(key)) section.dataset.date = key;
     const groupId = `${this.taskFilter}:${key}`;
     const collapsedTaskGroups = new Set(this.plugin.data.settings.collapsedTaskGroups);
     const isCollapsed = collapsedTaskGroups.has(groupId);
@@ -34742,7 +34897,49 @@ var DailyFlowView = class extends ItemView {
       row.addClass("is-selected");
     }
     row.dataset.taskId = task.id;
-    row.addEventListener("contextmenu", (event) => this.openTaskContextMenu(task, event));
+    const handle = dragHandle("\u62D6\u52A8\u5F85\u529E");
+    row.appendChild(handle);
+    const locate = (hit, y) => {
+      const header = hit.closest(".daily-flow-task-group-toggle");
+      const section = header?.parentElement;
+      if (section?.dataset.date && section !== row.parentElement && !task.completed && this.containerEl.contains(section)) {
+        return { element: header, dueDate: section.dataset.date, hint: section.dataset.date + " \xB7 " + task.title };
+      }
+      const target = rowDestination(row, hit, y);
+      if (!target || !this.containerEl.contains(target.element)) return;
+      if (target.element.parentElement !== row.parentElement) {
+        if (task.completed) return;
+        const other = this.plugin.data.tasks.find((item) => item.id === target.element.dataset.taskId);
+        if (!other?.dueDate || other.completed) return;
+        target.dueDate = other.dueDate;
+        target.hint = other.dueDate + " \xB7 " + task.title;
+      }
+      return target;
+    };
+    const move = async ({ element, side, dueDate }) => {
+      if (!element.dataset.taskId) {
+        try {
+          await this.setTaskDueDate(task, dueDate);
+        } catch {
+          new Notice("\u5F85\u529E\u65E5\u671F\u672A\u4FDD\u5B58\uFF0C\u8BF7\u91CD\u8BD5\u3002");
+        }
+        return;
+      }
+      const ids = Array.from(element.parentElement.querySelectorAll("[data-task-id]"), (el) => el.dataset.taskId);
+      const others = ids.filter((id) => id !== task.id);
+      const index = others.indexOf(element.dataset.taskId) + Number(side === "after");
+      if (index === ids.indexOf(task.id)) return;
+      try {
+        await this.plugin.setDailyData(core.moveTask(this.plugin.data, task.id, ids, index, dueDate));
+      } catch {
+        new Notice("\u5F85\u529E\u6392\u5E8F\u672A\u4FDD\u5B58\uFF0C\u8BF7\u91CD\u8BD5\u3002");
+      }
+      this.render();
+    };
+    bindTaskDrag(handle, task.title, locate, move);
+    row.addEventListener("contextmenu", (event) => {
+      if (!event.defaultPrevented) this.openTaskContextMenu(task, event);
+    });
     const checkbox = this.renderTaskRowCheck(task);
     let body;
     if (task.id === this.activeTaskDetailId) {
@@ -34755,6 +34952,7 @@ var DailyFlowView = class extends ItemView {
         body.appendChild(createEl("span", "daily-flow-task-excerpt", task.note.trim().split(/\r?\n/)[0]));
       }
       body.addEventListener("click", () => this.openTaskDetail(task));
+      if (Platform.isMobile) bindTaskDrag(body, task.title, locate, move);
     }
     const overdueDays = this.taskOverdueDays(task);
     const date = createEl("button", "daily-flow-task-date", this.taskDateLabel(task));
@@ -36071,7 +36269,7 @@ var DailyFlowView = class extends ItemView {
       editor.dispatch({ effects: hint.reconfigure(modeHint()) });
       onChange({ ...changes, checklistMode });
       if (checklistMode) {
-        checklist.querySelector('input[type="text"]').focus();
+        checklist.querySelector("textarea").focus();
       } else {
         editor.focus();
       }
@@ -36707,6 +36905,18 @@ var DailyFlowView = class extends ItemView {
     return `${prefix(started)} - ${prefix(ended)}`;
   }
 };
+function dragHandle(label) {
+  const handle = createEl("span", "daily-flow-drag-handle");
+  handle.title = label;
+  handle.appendChild(getIcon("grip-vertical"));
+  return handle;
+}
+function rowDestination(row, hit, y) {
+  const target = hit.closest(row.classList.contains("daily-flow-task-row") ? ".daily-flow-task-row" : ".daily-flow-composer-check-row");
+  if (!target || target === row || target.classList.contains("daily-flow-new-task-row")) return;
+  const bounds = target.getBoundingClientRect();
+  return { element: target, side: y < bounds.top + bounds.height / 2 ? "before" : "after" };
+}
 function renderComposerChecklist(items, onChange, onEmpty) {
   const list = createEl("div", "daily-flow-modal-subtasks");
   const rows = items.map((item) => ({ ...item }));
@@ -36728,23 +36938,35 @@ function renderComposerChecklist(items, onChange, onEmpty) {
       item.completed = check.checked;
       update();
     });
-    const field = createEl("input");
-    field.type = "text";
-    field.value = item.title;
+    const handle = dragHandle("\u62D6\u52A8\u68C0\u67E5\u4E8B\u9879");
+    const wrap = createEl("div", "daily-flow-check-text");
+    const field = createEl("textarea");
+    field.rows = 1;
+    field.value = wrap.dataset.value = item.title;
+    wrap.appendChild(field);
+    bindTaskDrag(handle, item.title || "\u68C0\u67E5\u4E8B\u9879", (hit, y) => {
+      if (list.contains(hit)) return rowDestination(row, hit, y);
+    }, ({ element, side }) => {
+      list.insertBefore(row, side === "after" ? element.nextSibling : element);
+      rows.splice(rows.indexOf(item), 1);
+      rows.splice(Array.from(list.children).indexOf(row), 0, item);
+      update();
+    });
     field.placeholder = "\u6362\u884C\u5373\u53EF\u6DFB\u52A0\u68C0\u67E5\u4E8B\u9879";
     field.setAttribute("aria-label", "\u68C0\u67E5\u4E8B\u9879");
     const saveField = () => {
-      item.title = field.value;
+      item.title = wrap.dataset.value = field.value;
       update();
     };
     field.addEventListener("input", (event) => {
+      wrap.dataset.value = field.value;
       if (!event.isComposing) saveField();
     });
     field.addEventListener("compositionend", saveField);
     function insertLines(lines) {
       const start = field.selectionStart;
       const tail = field.value.slice(field.selectionEnd);
-      field.value = item.title = field.value.slice(0, start) + lines[0];
+      field.value = wrap.dataset.value = item.title = field.value.slice(0, start) + lines[0];
       let last = field;
       let index = rows.indexOf(item) + 1;
       const next = row.nextSibling;
@@ -36755,7 +36977,7 @@ function renderComposerChecklist(items, onChange, onEmpty) {
       }
       const caret = last.value.length;
       last.value += tail;
-      rows[index - 1].title = last.value;
+      rows[index - 1].title = last.parentElement.dataset.value = last.value;
       update();
       last.focus();
       last.setSelectionRange(caret, caret);
@@ -36772,7 +36994,7 @@ function renderComposerChecklist(items, onChange, onEmpty) {
         row.remove();
         if (neighbor) {
           update();
-          neighbor.lastElementChild.focus();
+          neighbor.querySelector("textarea").focus();
         } else {
           onEmpty();
           const blank = { title: "", completed: false };
@@ -36788,7 +37010,7 @@ function renderComposerChecklist(items, onChange, onEmpty) {
         insertLines(lines);
       }
     });
-    row.append(check, field);
+    row.append(handle, check, wrap);
     list.insertBefore(row, before);
     return field;
   }
