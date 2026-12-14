@@ -12,7 +12,7 @@ function bindTaskDrag(handle, label, locate, drop) {
     const start = touch ? event.touches[0] : event;
     const controller = new AbortController();
     const options = { capture: true, passive: false, signal: controller.signal };
-    let ghost, target, timer, frame;
+    let ghost, target, timer, frame, source, lift;
     let point = start;
     function clearTarget() {
       target?.element.removeAttribute("data-drop");
@@ -26,6 +26,10 @@ function bindTaskDrag(handle, label, locate, drop) {
       clearTarget();
       target = hit && locate(hit, y);
       if (target) target.element.dataset.drop = target.side || "inside";
+      if (lift) {
+        lift.style.transform = 'translate3d(' + (x - start.clientX) + 'px,' + (y - start.clientY) + 'px,0) scale(1.04)';
+        ghost.hidden = !target?.hint;
+      }
       ghost.textContent = target?.hint || label;
       ghost.style.left = Math.max(4, Math.min(x - 18, doc.documentElement.clientWidth - ghost.offsetWidth - 4)) + "px";
       ghost.style.top = Math.max(0, y - 42) + "px";
@@ -43,6 +47,27 @@ function bindTaskDrag(handle, label, locate, drop) {
       ghost = doc.createElement("div");
       ghost.className = "daily-flow-drag-ghost";
       doc.body.append(ghost);
+      if (touch) {
+        source = handle.closest(".daily-flow-task-row, .daily-flow-composer-check-row, .daily-flow-agenda-task") || handle;
+        const rect = source.getBoundingClientRect();
+        lift = doc.createElement("div");
+        lift.className = "daily-flow-touch-lift";
+        if (handle.closest(".is-calendar")) lift.classList.add("is-calendar");
+        lift.inert = true;
+        lift.setAttribute("aria-hidden", "true");
+        Object.assign(lift.style, {
+          left: rect.left + "px", top: rect.top + "px", width: rect.width + "px", height: rect.height + "px",
+          transformOrigin: (start.clientX - rect.left) + "px " + (start.clientY - rect.top) + "px"
+        });
+        const copy = source.cloneNode(true);
+        copy.removeAttribute("data-task-id");
+        copy.removeAttribute("id");
+        for (const el of copy.querySelectorAll("[id]")) el.removeAttribute("id");
+        lift.append(copy);
+        (handle.closest(".daily-flow-shell") || doc.body).append(lift);
+        source.classList.add("is-lifted");
+        doc.addEventListener("contextmenu", e => e.preventDefault(), options);
+      }
       handle.classList.add("is-dragging");
       paint();
     }
@@ -64,6 +89,8 @@ function bindTaskDrag(handle, label, locate, drop) {
       if (frame) cancelAnimationFrame(frame);
       clearTarget();
       ghost?.remove();
+      lift?.remove();
+      source?.classList.remove("is-lifted");
       handle.classList.remove("is-dragging");
     }
     function end(e) {

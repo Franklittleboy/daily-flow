@@ -1480,9 +1480,8 @@ class DailyFlowView extends ItemView {
     collapse.addEventListener("click", () => this.openMobileAgenda(null));
     card.appendChild(collapse);
     const list = createEl("div", "daily-flow-agenda-list");
-    const sessions = this.plugin.data.focusSessions.filter(session => core.formatLocalDate(new Date(session.startedAt)) === date);
-    for (const session of sessions.sort((a, b) => b.startedAt.localeCompare(a.startedAt))) {
-      list.appendChild(this.renderFocusRecord(session));
+    for (const entry of [...(this.calendarFocus.get(date) || [])].reverse()) {
+      list.appendChild(entry.freeSessions ? this.focusBar(entry) : this.renderFocusRecord(entry.session));
     }
     for (const task of this.tasksForDate(date)) {
       const row = createEl("div", "daily-flow-agenda-task");
@@ -1555,6 +1554,8 @@ class DailyFlowView extends ItemView {
           });
           column.appendChild(taskButton);
         }
+        const free = this.calendarFocus.get(date)?.find(entry => entry.freeSessions);
+        if (free) column.appendChild(this.focusBar(free));
         column.addEventListener("click", () => this.openTaskModal({ dueDate: date, anchor: column.getBoundingClientRect() }));
         allDay.appendChild(column);
       }
@@ -2723,18 +2724,28 @@ class DailyFlowView extends ItemView {
 
   focusBar(entry) {
     const bar = createEl("button", "daily-flow-calendar-focus");
-    const time = clock(entry.start);
-    bar.title = entry.title + " · " + this.focusTimeRange(entry.session) + " · " + entry.session.actualMinutes + " 分钟";
+    bar.addClass(entry.completed ? "is-completed" : "is-todo");
+    const free = entry.freeSessions;
+    if (free) bar.addClass("is-free-summary");
+    const time = free ? "× " + free.length : clock(entry.start);
+    bar.title = free ? entry.title + " " + time
+      : entry.title + " · " + this.focusTimeRange(entry.session) + " · " + entry.session.actualMinutes + " 分钟";
     bar.setAttribute("aria-label", "专注 · " + bar.title);
     bar.addEventListener("click", event => {
       event.stopPropagation();
-      if (Platform.isMobile && this.calendarMode === "month") {
+      if (Platform.isMobile && this.calendarMode === "month" && bar.closest(".daily-flow-day-cell")) {
         this.openMobileAgenda(core.formatLocalDate(new Date(entry.session.startedAt)));
         return;
       }
-      this.showFloatingPopup(this.renderFocusRecord(entry.session), bar);
+      if (free) {
+        const list = createEl("div", "daily-flow-free-records");
+        for (const session of free) list.appendChild(this.renderFocusRecord(session));
+        this.showFloatingPopup(list, bar);
+      } else {
+        this.showFloatingPopup(this.renderFocusRecord(entry.session), bar);
+      }
     });
-    bar.append(getIcon("timer"), createEl("span", "daily-flow-bar-title", entry.title), createEl("time", "", time));
+    bar.append(getIcon("timer"), createEl("span", "daily-flow-bar-title", entry.title), createEl(free ? "span" : "time", "daily-flow-focus-value", time));
     return bar;
   }
 

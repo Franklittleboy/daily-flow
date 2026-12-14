@@ -17,25 +17,42 @@ function scheduleAt(schedule, minute) {
 }
 
 function focusByDate(data) {
-  const titles = new Map(data.tasks.map(task => [task.id, task.title]));
+  const tasks = new Map(data.tasks.map(task => [task.id, task]));
+  const freeByDay = new Map();
   const days = new Map();
   for (const session of data.focusSessions) {
     const date = new Date(session.startedAt);
-    if (!Number.isFinite(date.getTime())) continue;
+    if (session.mode === "break" || !Number.isFinite(date.getTime())) continue;
     const day = formatLocalDate(date);
     const start = date.getHours() * 60 + date.getMinutes();
     const elapsed = Math.round((Date.parse(session.endedAt) - date.getTime()) / 60000);
-    const title = titles.get(session.taskId) || session.allocations?.[0]?.taskTitle || "自由专注";
     if (!days.has(day)) days.set(day, []);
-    days.get(day).push({ session, title, start, end: Math.min(1440, start + (elapsed || session.actualMinutes || 1)) });
+    const part = session.allocations?.find(item => item.taskId);
+    const taskId = session.taskId || part?.taskId;
+    if (!taskId) {
+      if (!freeByDay.has(day)) {
+        const summary = { session, start, title: "自由专注", completed: true, freeSessions: [] };
+        freeByDay.set(day, summary);
+        days.get(day).push(summary);
+      }
+      freeByDay.get(day).freeSessions.push(session);
+      continue;
+    }
+    const linked = tasks.get(taskId);
+    const title = linked?.title || session.allocations?.find(item => item.taskId === taskId)?.taskTitle || "已删除待办";
+    days.get(day).push({ session, title, completed: linked ? !!linked.completed : true, start,
+      end: Math.min(1440, start + (elapsed || session.actualMinutes || 1)) });
   }
   for (const entries of days.values()) entries.sort((a, b) => a.start - b.start);
+  for (const { freeSessions } of freeByDay.values()) {
+    freeSessions.sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
+  }
   return days;
 }
 
 // A short entry still needs one readable line. Share width only within an overlapping group.
 function timedEntries(tasks, sessions) {
-  const entries = [...sessions];
+  const entries = sessions.filter(entry => !entry.freeSessions);
   for (const task of tasks) {
     if (!task.schedule) continue;
     const start = minutes(task.schedule.start);

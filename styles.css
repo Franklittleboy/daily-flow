@@ -34,6 +34,23 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   cursor: grab;
 }
 .daily-flow-draggable.is-dragging { opacity: .45; }
+.daily-flow-touch-lift {
+  position: fixed;
+  z-index: 9999;
+  border-radius: 6px;
+  background: var(--background-primary);
+  box-shadow: 0 4px 18px #10193030, 0 1px 4px #10193019;
+}
+.daily-flow-touch-lift, .daily-flow-touch-lift * { pointer-events: none; }
+.daily-flow-touch-lift > :first-child {
+  position: static;
+  width: 100% !important;
+  height: 100% !important;
+  max-height: none;
+  margin: 0;
+  box-sizing: border-box;
+}
+.daily-flow-root .is-lifted { opacity: 0; }
 .daily-flow-drag-ghost {
   position: fixed;
   z-index: 10000;
@@ -1064,12 +1081,14 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   white-space: nowrap;
 }
 
+.daily-flow-root .is-calendar :is(.daily-flow-calendar-task,.daily-flow-week-task,.daily-flow-calendar-focus).is-todo,
 .daily-flow-calendar-task.is-todo,
 .daily-flow-week-task.is-todo {
   color: #2f3c68;
   background-color: #9bb1ff;
 }
 
+.daily-flow-root .is-calendar :is(.daily-flow-calendar-task,.daily-flow-week-task,.daily-flow-calendar-focus).is-todo:hover,
 .daily-flow-calendar-task.is-todo:hover,
 .daily-flow-week-task.is-todo:hover {
   background-color: #8498f3;
@@ -1092,6 +1111,7 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   white-space: nowrap;
 }
 
+.daily-flow-root .is-calendar :is(.daily-flow-calendar-task,.daily-flow-week-task,.daily-flow-calendar-focus).is-completed,
 .daily-flow-calendar-task.is-completed,
 .daily-flow-week-task.is-completed {
   color: #727f98;
@@ -1099,6 +1119,7 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   font-weight: 400;
 }
 
+.daily-flow-root .is-calendar :is(.daily-flow-calendar-task,.daily-flow-week-task,.daily-flow-calendar-focus).is-completed:hover,
 .daily-flow-calendar-task.is-completed:hover,
 .daily-flow-week-task.is-completed:hover {
   background: #cfd8fb;
@@ -1322,12 +1343,14 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   height: 20px;
   font-size: 12px;
   overflow: hidden;
-  color: var(--text-muted);
-  border: 1px solid color-mix(in srgb, var(--daily-flow-accent) 35%, transparent);
+  border: 0;
   border-radius: 4px;
-  background: var(--daily-flow-accent-soft);
+  max-width: 100%;
 }
 .daily-flow-calendar-focus svg { flex: none; width: 12px; height: 12px; }
+.daily-flow-week-column > .daily-flow-calendar-focus { width: 100%; margin-bottom: 3px; }
+.daily-flow-calendar-focus .daily-flow-focus-value { flex: none; white-space: nowrap; }
+.daily-flow-main.is-calendar > .daily-flow-free-records.daily-flow-floating-popup,
 .daily-flow-main.is-calendar > .daily-flow-focus-record.daily-flow-floating-popup {
   width: 308px;
   padding: 14px;
@@ -2819,11 +2842,11 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   font: 400 13px/18px var(--font-interface);
 }
 .daily-flow-shell:not(.daily-flow-mobile) .is-calendar .daily-flow-week-task { font-size: 13px; }
-.theme-dark .daily-flow-shell .is-calendar :is(.daily-flow-calendar-task,.daily-flow-week-task,.daily-flow-month-day-list-item).is-todo {
+.theme-dark .daily-flow-shell .is-calendar :is(.daily-flow-calendar-task,.daily-flow-week-task,.daily-flow-month-day-list-item,.daily-flow-calendar-focus).is-todo {
   background: #3c5694;
   color: #f1f5ff;
 }
-.theme-dark .daily-flow-shell .is-calendar :is(.daily-flow-calendar-task,.daily-flow-week-task,.daily-flow-month-day-list-item).is-completed {
+.theme-dark .daily-flow-shell .is-calendar :is(.daily-flow-calendar-task,.daily-flow-week-task,.daily-flow-month-day-list-item,.daily-flow-calendar-focus).is-completed {
   background: #2b3449;
   color: #a0adc6;
 }

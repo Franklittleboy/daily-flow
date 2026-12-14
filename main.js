@@ -30790,7 +30790,7 @@ var require_task_drag = __commonJS({
         const start = touch ? event.touches[0] : event;
         const controller = new AbortController();
         const options = { capture: true, passive: false, signal: controller.signal };
-        let ghost, target, timer, frame;
+        let ghost, target, timer, frame, source, lift;
         let point = start;
         function clearTarget() {
           target?.element.removeAttribute("data-drop");
@@ -30804,6 +30804,10 @@ var require_task_drag = __commonJS({
           clearTarget();
           target = hit && locate(hit, y);
           if (target) target.element.dataset.drop = target.side || "inside";
+          if (lift) {
+            lift.style.transform = "translate3d(" + (x - start.clientX) + "px," + (y - start.clientY) + "px,0) scale(1.04)";
+            ghost.hidden = !target?.hint;
+          }
           ghost.textContent = target?.hint || label;
           ghost.style.left = Math.max(4, Math.min(x - 18, doc.documentElement.clientWidth - ghost.offsetWidth - 4)) + "px";
           ghost.style.top = Math.max(0, y - 42) + "px";
@@ -30821,6 +30825,30 @@ var require_task_drag = __commonJS({
           ghost = doc.createElement("div");
           ghost.className = "daily-flow-drag-ghost";
           doc.body.append(ghost);
+          if (touch) {
+            source = handle.closest(".daily-flow-task-row, .daily-flow-composer-check-row, .daily-flow-agenda-task") || handle;
+            const rect = source.getBoundingClientRect();
+            lift = doc.createElement("div");
+            lift.className = "daily-flow-touch-lift";
+            if (handle.closest(".is-calendar")) lift.classList.add("is-calendar");
+            lift.inert = true;
+            lift.setAttribute("aria-hidden", "true");
+            Object.assign(lift.style, {
+              left: rect.left + "px",
+              top: rect.top + "px",
+              width: rect.width + "px",
+              height: rect.height + "px",
+              transformOrigin: start.clientX - rect.left + "px " + (start.clientY - rect.top) + "px"
+            });
+            const copy = source.cloneNode(true);
+            copy.removeAttribute("data-task-id");
+            copy.removeAttribute("id");
+            for (const el of copy.querySelectorAll("[id]")) el.removeAttribute("id");
+            lift.append(copy);
+            (handle.closest(".daily-flow-shell") || doc.body).append(lift);
+            source.classList.add("is-lifted");
+            doc.addEventListener("contextmenu", (e) => e.preventDefault(), options);
+          }
           handle.classList.add("is-dragging");
           paint();
         }
@@ -30842,6 +30870,8 @@ var require_task_drag = __commonJS({
           if (frame) cancelAnimationFrame(frame);
           clearTarget();
           ghost?.remove();
+          lift?.remove();
+          source?.classList.remove("is-lifted");
           handle.classList.remove("is-dragging");
         }
         function end(e) {
@@ -31152,23 +31182,45 @@ var require_calendar_layout = __commonJS({
       return { ...schedule, start: clock2(start), end: duration ? clock2(start + duration) : "" };
     }
     function focusByDate2(data) {
-      const titles = new Map(data.tasks.map((task) => [task.id, task.title]));
+      const tasks = new Map(data.tasks.map((task) => [task.id, task]));
+      const freeByDay = /* @__PURE__ */ new Map();
       const days = /* @__PURE__ */ new Map();
       for (const session of data.focusSessions) {
         const date = new Date(session.startedAt);
-        if (!Number.isFinite(date.getTime())) continue;
+        if (session.mode === "break" || !Number.isFinite(date.getTime())) continue;
         const day = formatLocalDate(date);
         const start = date.getHours() * 60 + date.getMinutes();
         const elapsed = Math.round((Date.parse(session.endedAt) - date.getTime()) / 6e4);
-        const title = titles.get(session.taskId) || session.allocations?.[0]?.taskTitle || "\u81EA\u7531\u4E13\u6CE8";
         if (!days.has(day)) days.set(day, []);
-        days.get(day).push({ session, title, start, end: Math.min(1440, start + (elapsed || session.actualMinutes || 1)) });
+        const part = session.allocations?.find((item) => item.taskId);
+        const taskId = session.taskId || part?.taskId;
+        if (!taskId) {
+          if (!freeByDay.has(day)) {
+            const summary = { session, start, title: "\u81EA\u7531\u4E13\u6CE8", completed: true, freeSessions: [] };
+            freeByDay.set(day, summary);
+            days.get(day).push(summary);
+          }
+          freeByDay.get(day).freeSessions.push(session);
+          continue;
+        }
+        const linked = tasks.get(taskId);
+        const title = linked?.title || session.allocations?.find((item) => item.taskId === taskId)?.taskTitle || "\u5DF2\u5220\u9664\u5F85\u529E";
+        days.get(day).push({
+          session,
+          title,
+          completed: linked ? !!linked.completed : true,
+          start,
+          end: Math.min(1440, start + (elapsed || session.actualMinutes || 1))
+        });
       }
       for (const entries of days.values()) entries.sort((a, b) => a.start - b.start);
+      for (const { freeSessions } of freeByDay.values()) {
+        freeSessions.sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
+      }
       return days;
     }
     function timedEntries2(tasks, sessions) {
-      const entries = [...sessions];
+      const entries = sessions.filter((entry) => !entry.freeSessions);
       for (const task of tasks) {
         if (!task.schedule) continue;
         const start = minutes(task.schedule.start);
@@ -35470,9 +35522,8 @@ var DailyFlowView = class extends ItemView {
     collapse.addEventListener("click", () => this.openMobileAgenda(null));
     card.appendChild(collapse);
     const list = createEl("div", "daily-flow-agenda-list");
-    const sessions = this.plugin.data.focusSessions.filter((session) => core.formatLocalDate(new Date(session.startedAt)) === date);
-    for (const session of sessions.sort((a, b) => b.startedAt.localeCompare(a.startedAt))) {
-      list.appendChild(this.renderFocusRecord(session));
+    for (const entry of [...this.calendarFocus.get(date) || []].reverse()) {
+      list.appendChild(entry.freeSessions ? this.focusBar(entry) : this.renderFocusRecord(entry.session));
     }
     for (const task of this.tasksForDate(date)) {
       const row = createEl("div", "daily-flow-agenda-task");
@@ -35540,6 +35591,8 @@ var DailyFlowView = class extends ItemView {
           });
           column.appendChild(taskButton);
         }
+        const free = this.calendarFocus.get(date)?.find((entry) => entry.freeSessions);
+        if (free) column.appendChild(this.focusBar(free));
         column.addEventListener("click", () => this.openTaskModal({ dueDate: date, anchor: column.getBoundingClientRect() }));
         allDay.appendChild(column);
       }
@@ -36640,18 +36693,27 @@ var DailyFlowView = class extends ItemView {
   }
   focusBar(entry) {
     const bar = createEl("button", "daily-flow-calendar-focus");
-    const time = clock(entry.start);
-    bar.title = entry.title + " \xB7 " + this.focusTimeRange(entry.session) + " \xB7 " + entry.session.actualMinutes + " \u5206\u949F";
+    bar.addClass(entry.completed ? "is-completed" : "is-todo");
+    const free = entry.freeSessions;
+    if (free) bar.addClass("is-free-summary");
+    const time = free ? "\xD7 " + free.length : clock(entry.start);
+    bar.title = free ? entry.title + " " + time : entry.title + " \xB7 " + this.focusTimeRange(entry.session) + " \xB7 " + entry.session.actualMinutes + " \u5206\u949F";
     bar.setAttribute("aria-label", "\u4E13\u6CE8 \xB7 " + bar.title);
     bar.addEventListener("click", (event) => {
       event.stopPropagation();
-      if (Platform.isMobile && this.calendarMode === "month") {
+      if (Platform.isMobile && this.calendarMode === "month" && bar.closest(".daily-flow-day-cell")) {
         this.openMobileAgenda(core.formatLocalDate(new Date(entry.session.startedAt)));
         return;
       }
-      this.showFloatingPopup(this.renderFocusRecord(entry.session), bar);
+      if (free) {
+        const list = createEl("div", "daily-flow-free-records");
+        for (const session of free) list.appendChild(this.renderFocusRecord(session));
+        this.showFloatingPopup(list, bar);
+      } else {
+        this.showFloatingPopup(this.renderFocusRecord(entry.session), bar);
+      }
     });
-    bar.append(getIcon("timer"), createEl("span", "daily-flow-bar-title", entry.title), createEl("time", "", time));
+    bar.append(getIcon("timer"), createEl("span", "daily-flow-bar-title", entry.title), createEl(free ? "span" : "time", "daily-flow-focus-value", time));
     return bar;
   }
   bindCalendarDrag(button, task) {
