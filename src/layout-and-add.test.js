@@ -158,7 +158,8 @@ test("task detail views show image attachment previews instead of only file name
 
   assert.match(source, /saveAttachment\(file\.name, await file\.arrayBuffer\(\)\)/);
   assert.match(source, /dataUrl/);
-  assert.match(source, /renderAttachments\(attachments,\s*\(attachment\) => this\.openImagePreview\(attachment\)\)/);
+  assert.match(source, /renderAttachments\(attachments, \(frame, image, attachment\) => \{\s*this\.bindImageMenu/);
+  assert.match(source, /this\.openImagePreview\(\{ name: attachment\.name, path: image\.src \}\)/);
   assert.match(source, /isImageAttachment\(attachment\)/);
   assert.match(source, /createEl\("img", "daily-flow-attachment-image"/);
   assert.match(source, /openImagePreview\(attachment\)/);

@@ -74,6 +74,10 @@ class VaultStore {
     const extension = name.match(/\.[a-z0-9]{1,10}$/i)?.[0] || "";
     const label = fileLabel(name.slice(0, name.length - extension.length), "附件");
     const path = await this.availablePath(ATTACHMENTS + core.formatLocalDate(new Date()) + " " + label + (extension || ".bin"));
+    return this.writeAttachment(path, bytes);
+  }
+
+  async writeAttachment(path, bytes) {
     await this.ensureFolder(ATTACHMENTS.slice(0, -1));
     const file = await this.vault.createBinary(path, bytes);
     const saved = new Uint8Array(await this.vault.readBinary(file));
