@@ -165,3 +165,19 @@ test("manual list order survives a vault reload and a dated drop retains the eve
   const reordered = core.moveTask(restored, "first", ["second", "first"], 0);
   assert.deepEqual(core.sortTasks(reordered.tasks).map(t => t.id), ["first", "second"]);
 });
+
+test("opening and reloading synced records are read-only and a note edit writes one file", async t => {
+  const { raw, store, plugin, adapter, newStore } = await fixture(t);
+  await store.save(await store.open(null), raw);
+  const writes = [];
+  const write = adapter.write;
+  adapter.write = (path, text) => { writes.push(path); return write(path, text); };
+  const cold = newStore();
+  const data = await cold.open(await plugin.loadData());
+  const path = cold.paths.tasks.get("first");
+  const refreshed = await cold.read(data, new Set([path]));
+  await cold.save(data, refreshed);
+  assert.deepEqual(writes, []);
+  await cold.save(refreshed, core.updateTask(refreshed, "first", { note: "仅修改这一条" }));
+  assert.deepEqual(writes, [path]);
+});

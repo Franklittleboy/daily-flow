@@ -31,21 +31,42 @@ const TASK_LIST_PANE_MIN_WIDTH = 360;
 const TASK_LIST_PANE_MAX_WIDTH = 760;
 
 class DailyFlowPlugin extends Plugin {
-  async onload() {
+  onload() {
     this.stopped = false;
     this.pendingSave = Promise.resolve();
+    this.ready = this.initialize().catch(error => {
+      if (this.stopped) return;
+      this.loadError = "DailyFlow 加载失败。" + error.message;
+      new Notice(this.loadError, 10000);
+    });
+    this.registerView(VIEW_TYPE_DAILY_FLOW, (leaf) => new DailyFlowView(leaf, this));
+
+    this.addRibbonIcon("calendar-check", "Open DailyFlow", () => {
+      this.activateView();
+    });
+
+    this.addCommand({
+      id: "open-daily-flow",
+      name: "Open DailyFlow",
+      callback: () => this.activateView()
+    });
+  }
+
+  async initialize() {
     const config = await this.loadData();
+    if (this.stopped) return;
     this.store = new VaultStore(this, { parseYaml, stringifyYaml });
-    try {
-      this.data = await this.store.open(config);
-    } catch (error) {
-      new Notice("DailyFlow 数据加载失败。" + error.message, 10000);
-      throw error;
-    }
-    this.saved = this.data;
     this.app.workspace.onLayoutReady(() => {
       if (!this.stopped) this.watchDataFolder();
     });
+    const data = await this.store.open(config);
+    if (this.stopped) return;
+    // Include changes received while the initial file scan was in progress.
+    const changed = this.changedPaths;
+    if (changed?.size) this.changedPaths = new Set();
+    this.data = this.saved = changed?.size ? await this.store.read(data, changed) : data;
+    if (this.stopped) return;
+    if (this.changedPaths?.size) this.scheduleReload();
     this.focusTimer = new FocusTimerController({
       activeFocus: this.data.activeFocus,
       defaultFocusMinutes: this.data.settings.defaultFocusMinutes,
@@ -120,18 +141,6 @@ class DailyFlowPlugin extends Plugin {
       tick();
     });
     this.desktopFocus?.update(this.focusTimer.snapshot());
-
-    this.registerView(VIEW_TYPE_DAILY_FLOW, (leaf) => new DailyFlowView(leaf, this));
-
-    this.addRibbonIcon("calendar-check", "Open DailyFlow", () => {
-      this.activateView();
-    });
-
-    this.addCommand({
-      id: "open-daily-flow",
-      name: "Open DailyFlow",
-      callback: () => this.activateView()
-    });
 
     if (Platform.isDesktopApp && (Platform.isWin || Platform.isMacOS)) {
       const googleClient = typeof DAILYFLOW_GOOGLE_DESKTOP_CLIENT === "undefined" ? null : DAILYFLOW_GOOGLE_DESKTOP_CLIENT;
@@ -234,7 +243,7 @@ class DailyFlowPlugin extends Plugin {
     const changed = path => {
       if (isRecord(path) || path.startsWith(ATTACHMENTS) || path === MARKER) {
         this.changedPaths.add(path);
-        this.scheduleReload();
+        if (this.saved) this.scheduleReload();
       }
     };
     const vault = this.app.vault;
@@ -380,8 +389,6 @@ class DailyFlowView extends ItemView {
     this.taskListScrollPositions = new Map();
     this.quickTaskDrafts = new Map();
     this.pendingInlineTaskTitleFocusId = null;
-    this.focusMode = plugin.data.activeFocus?.mode || "pomodoro";
-    this.focusTaskId = plugin.data.activeFocus?.taskId || null;
   }
 
   getViewType() {
@@ -397,10 +404,31 @@ class DailyFlowView extends ItemView {
   }
 
   async onOpen() {
+    this.closed = false;
+    const root = this.containerEl.children[1];
+    if (!this.plugin.data && !this.plugin.loadError) {
+      root.textContent = "正在加载 DailyFlow…";
+      // Restoring a saved tab must not hold up the rest of the workspace.
+      this.plugin.ready.then(() => {
+        if (!this.closed && !this.plugin.stopped) this.showLoadedView(root);
+      });
+      return;
+    }
+    this.showLoadedView(root);
+  }
+
+  showLoadedView(root) {
+    if (this.plugin.loadError) {
+      root.textContent = this.plugin.loadError;
+      return;
+    }
+    this.focusMode = this.plugin.data.activeFocus?.mode || "pomodoro";
+    this.focusTaskId = this.plugin.data.activeFocus?.taskId || null;
     this.render();
   }
 
   async onClose() {
+    this.closed = true;
     this.stopComposerViewport?.();
     this.monthResizeObserver?.disconnect();
     this.closeFloatingPopup?.();

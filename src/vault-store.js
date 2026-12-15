@@ -115,11 +115,13 @@ class VaultStore {
     const paths = [];
     const pending = [TASKS.slice(0, -1), FOCUS.slice(0, -1)];
     while (pending.length) {
-      const folder = pending.pop();
-      if (!await adapter.exists(folder)) continue;
-      const listing = await adapter.list(folder);
-      paths.push(...listing.files.filter(isRecord));
-      pending.push(...listing.folders.filter(path => /^DailyFlow\/Focus\/\d{4}(\/\d{2}-\d{2})?$/.test(path)));
+      const batch = pending.splice(0, 8);
+      await Promise.all(batch.map(async folder => {
+        if (!await adapter.exists(folder)) return;
+        const listing = await adapter.list(folder);
+        paths.push(...listing.files.filter(isRecord));
+        pending.push(...listing.folders.filter(path => /^DailyFlow\/Focus\/\d{4}(\/\d{2}-\d{2})?$/.test(path)));
+      }));
     }
     return paths;
   }

@@ -19,9 +19,13 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   overflow: hidden;
 }
 
+.view-content.daily-flow-root:has(> .daily-flow-shell:not(.daily-flow-mobile)) {
+  padding-right: 0;
+}
+
 .daily-flow-shell {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 56px;
+  grid-template-columns: minmax(0, 1fr) 48px;
   height: 100%;
   color: var(--text-normal);
   background: var(--background-primary);
@@ -122,7 +126,7 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  padding: 18px 10px;
+  padding: 18px 3px;
   border-left: 1px solid var(--daily-flow-line);
   background: var(--background-primary);
 }

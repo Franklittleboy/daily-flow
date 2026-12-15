@@ -8,7 +8,7 @@ test("DailyFlow uses a compact right navigation rail beside the main content", (
   const styles = readFileSync(path.resolve(__dirname, "../styles.css"), "utf8");
 
   assert.doesNotMatch(source, /renderRail\(\)/);
-  assert.match(styles, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+56px/);
+  assert.match(styles, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+48px/);
   assert.match(styles, /\.daily-flow-main\s*{[^}]*grid-column:\s*1/s);
   assert.doesNotMatch(styles, /\.daily-flow-rail\s*{/);
   assert.match(styles, /\.daily-flow-middle\s*{[^}]*grid-column:\s*2/s);
