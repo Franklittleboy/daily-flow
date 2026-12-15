@@ -996,8 +996,7 @@ class DailyFlowView extends ItemView {
     row.appendChild(checkbox);
     row.appendChild(body);
     row.appendChild(date);
-    if (Platform.isMobile) row.appendChild(createEl("span", "daily-flow-mobile-list-name", "收集箱"));
-    else row.appendChild(timer);
+    if (!Platform.isMobile) row.appendChild(timer);
     return row;
   }
 

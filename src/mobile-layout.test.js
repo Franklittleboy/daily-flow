@@ -177,3 +177,10 @@ test("desktop and mobile Outlook offer only direct connection", () => {
 test("mobile task and agenda titles stay flat", () => {
   assert.match(styles, /button\.daily-flow-task-body, button\.daily-flow-agenda-title\)\s*{[^}]*background: transparent !important;[^}]*box-shadow: none !important;/);
 });
+
+test("phone task rows omit the repeated inbox label and narrow calendar cells fit the count", () => {
+  const source = readFileSync(path.resolve(__dirname, "obsidian-plugin.js"), "utf8");
+  assert.doesNotMatch(source, /daily-flow-mobile-list-name/);
+  assert.match(styles, /\.daily-flow-mobile \.daily-flow-calendar-task:has\(\.daily-flow-pomodoro-count\)\s*{[^}]*display: flex/);
+  assert.match(styles, /\.daily-flow-week-lane \[data-pomodoro-task\] \.daily-flow-pomodoro-count { grid-area: 1 \/ 2/);
+});

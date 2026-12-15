@@ -3269,7 +3269,6 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   height: auto;
   padding: 0;
 }
-.daily-flow-mobile-list-name { grid-area: 2 / 3; font-size: 12px; color: var(--text-faint); }
 .daily-flow-mobile .daily-flow-detail-card.is-panel { position: absolute; inset: 0; z-index: 2; }
 .daily-flow-mobile .daily-flow-detail-back { display: grid; }
 .daily-flow-mobile .daily-flow-detail-layer {
@@ -3445,6 +3444,26 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
 }
 .daily-flow-mobile .daily-flow-day-cell .daily-flow-calendar-focus { height: 15px; }
 .daily-flow-mobile .daily-flow-day-cell time { display: none; }
+.daily-flow-mobile .daily-flow-calendar-task:has(.daily-flow-pomodoro-count) {
+  display: flex;
+  gap: 1px;
+}
+.daily-flow-mobile .is-calendar :is(.daily-flow-day-cell, .daily-flow-week) [data-pomodoro-task] .daily-flow-pomodoro-count {
+  gap: 1px;
+  margin: 0;
+  font-size: 9px;
+}
+.daily-flow-mobile .is-calendar :is(.daily-flow-day-cell, .daily-flow-week) [data-pomodoro-task] .daily-flow-pomodoro-count img {
+  width: 9px;
+  height: 9px;
+}
+.daily-flow-mobile .daily-flow-week-lane .daily-flow-week-task:has(.daily-flow-pomodoro-count) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-auto-rows: 15px;
+}
+.daily-flow-mobile .daily-flow-week-lane [data-pomodoro-task] .daily-flow-pomodoro-count { grid-area: 1 / 2; }
+.daily-flow-mobile .daily-flow-week-lane [data-pomodoro-task] time { grid-column: 1 / -1; }
 .daily-flow-mobile .daily-flow-week-lane time { font-size: 9px; }
 .daily-flow-mobile .daily-flow-week-lane .daily-flow-calendar-focus svg { display: none; }
 .daily-flow-mobile .daily-flow-week-lane > :is(.daily-flow-calendar-focus, .daily-flow-week-task) {
