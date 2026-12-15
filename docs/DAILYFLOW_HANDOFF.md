@@ -12,10 +12,17 @@ This section overrides any older preview wording later in this file.
 ## Current Baseline
 
 - Project: DailyFlow Obsidian plugin.
-- Current release and default baseline for parallel feature work: tag `1.2.0`.
+- Current release and default baseline for parallel feature work: tag `1.2.1`.
 - Do not push to GitHub or create a GitHub Release until Frank explicitly says the feature batch is finished.
 - Local Obsidian plugin directory:
   `/Users/frank/Library/CloudStorage/OneDrive-个人/5 others/ob/.obsidian/plugins/daily-flow/`
+
+## 1.2.1 发布 · 2026-12-15
+
+- 综合预览 `b1611bf` 合入 `feature/release-polish`。包含任务 `f916317` 和 `4ffb6be`、日历 `bb41378`、移动端 `e36a98a`、Mac 待办提醒 `140cf1d`，以及集成分支的后台加载和导航调整 `d10b1a8`。
+- 跨分支共享文件为 `src/core.js`、`src/obsidian-plugin.js`、`styles.css` 和 `main.js`。主要回归测试见 `src/task-detail-popover.test.js`、`src/calendar-views.test.js`、`src/mobile-layout.test.js`、`src/desktop-task-reminders.test.js`、`src/release-integration.test.js` 和 `src/vault-store.test.js`。
+- 图片大小按图片保存在本机，删除仅移除任务内的图片引用。日历任务条只汇总排期当日的番茄，每日统计保留当天实际完成的番茄。
+- 综合预览通过 155 项自动化测试、语法检查和构建。更新时只替换 `main.js`、`manifest.json` 和 `styles.css`。详见[版本说明](../release-notes/1.2.1.md)。
 
 ## 1.2.0 发布 · 2026-12-14
 

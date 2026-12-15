@@ -4,7 +4,7 @@
 
 待办和专注记录保存在当前笔记库中。**不连接任何日历账号，也能离线使用任务、日历和专注功能。**
 
-[下载最新版](https://github.com/Franklittleboy/daily-flow/releases/latest) · [1.2.0 版本说明](https://github.com/Franklittleboy/daily-flow/releases/tag/1.2.0) · [更新日志](https://github.com/Franklittleboy/daily-flow/blob/1.2.0/CHANGELOG.md)
+[下载最新版](https://github.com/Franklittleboy/daily-flow/releases/latest) · [1.2.1 版本说明](https://github.com/Franklittleboy/daily-flow/releases/tag/1.2.1) · [更新日志](https://github.com/Franklittleboy/daily-flow/blob/1.2.1/CHANGELOG.md)
 
 ## 安装与升级
 
@@ -27,6 +27,10 @@
 3. **开始专注**　在「专注」页选中这条待办，使用番茄倒计时或正计时。工作结束后，勾选待办即可完成。
 4. **回顾一天**　在日历的周视图或月视图查看每天完成的番茄数，打开「专注记录」查看每次专注的起止时间和关联待办。
 
+收集箱按日期分组，今天的定时待办会显示开始时间。编辑正文时可在光标位置直接粘贴图片。桌面上右键图片或点图片右上角的三个点，可复制、切换显示大小、另存为或删除引用。手机上可点图片右上角的三个点。
+
+在桌面周、月视图中，右键待办可打开任务菜单，右键空白日期或时间格可按该日期或时段新建待办。任务条显示这条待办在排期当天完成的番茄数。
+
 ### 在不同设备上使用
 
 | 设备 | 常用操作 |
@@ -48,7 +52,7 @@
 
 ## 提醒与外部日历
 
-**桌面提醒无需连接日历。** Windows 或 macOS 上运行 Obsidian 时，设有日期和开始时间的待办会提前 5 分钟弹出提醒。例如，上午 10 点的待办会在 9 点 55 分提醒。弹窗会持续显示，勾选即可完成待办，点标题打开详情，点右上角 × 只关闭提醒。
+**桌面提醒无需连接日历。** Windows 或 macOS 上运行 Obsidian 时，设有日期和开始时间的待办会提前 5 分钟弹出提醒。例如，上午 10 点的待办会在 9 点 55 分提醒。Mac 上全屏使用 Obsidian 时，提醒仍以右上角小窗显示。弹窗会持续显示，勾选即可完成待办，点标题打开详情，点右上角 × 只关闭提醒。
 
 **手机端支持直接连接飞书。** 在「设置 → DailyFlow → 飞书主日历」点「登录飞书」，填写自建应用的 App ID 和 App Secret。点「前往飞书授权」，确认后手动切回 Obsidian。同步完成后，即使电脑关机，飞书也可以按日程提醒。请先在手机上允许飞书通知。
 
@@ -93,10 +97,10 @@ Windows 和 macOS 可在「设置 → DailyFlow」连接以下三个日历，支
 
 ## 本地开发
 
-准备好 Git、Node.js 和 pnpm 后，可用以下命令下载 1.2.0 源码、构建插件并运行测试。[查看源码](https://github.com/Franklittleboy/daily-flow/tree/1.2.0)
+准备好 Git、Node.js 和 pnpm 后，可用以下命令下载 1.2.1 源码、构建插件并运行测试。[查看源码](https://github.com/Franklittleboy/daily-flow/tree/1.2.1)
 
 ```bash
-git clone --branch 1.2.0 --depth 1 https://github.com/Franklittleboy/daily-flow.git
+git clone --branch 1.2.1 --depth 1 https://github.com/Franklittleboy/daily-flow.git
 cd daily-flow
 pnpm install --frozen-lockfile
 pnpm run build
