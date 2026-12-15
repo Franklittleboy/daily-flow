@@ -548,9 +548,13 @@ function getNextDaysTasks(tasks, days, now = new Date()) {
 
 function groupInboxTasks(tasks, now = new Date()) {
   const today = formatLocalDate(now);
+  const tomorrow = formatLocalDate(addDays(now, 1));
+  const weekEnd = formatLocalDate(addDays(now, 7));
   const groups = {
     overdue: [],
     today: [],
+    tomorrow: [],
+    next7: [],
     future: [],
     noDate: []
   };
@@ -562,6 +566,10 @@ function groupInboxTasks(tasks, now = new Date()) {
       groups.overdue.push(task);
     } else if (task.dueDate === today) {
       groups.today.push(task);
+    } else if (task.dueDate === tomorrow) {
+      groups.tomorrow.push(task);
+    } else if (task.dueDate <= weekEnd) {
+      groups.next7.push(task);
     } else {
       groups.future.push(task);
     }

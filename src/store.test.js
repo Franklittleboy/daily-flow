@@ -216,7 +216,8 @@ test("task selectors return today, next days, and inbox groups", () => {
   const groups = groupInboxTasks(data.tasks, now);
   assert.deepEqual(groups.overdue.map((task) => task.title), ["Overdue"]);
   assert.deepEqual(groups.today.map((task) => task.title), ["Today"]);
-  assert.deepEqual(groups.future.map((task) => task.title), ["Future"]);
+  assert.deepEqual(groups.next7.map((task) => task.title), ["Future"]);
+  assert.deepEqual(groups.future, []);
   assert.deepEqual(groups.noDate.map((task) => task.title), ["No date"]);
 });
 

@@ -30705,9 +30705,13 @@ var require_core = __commonJS({
     }
     function groupInboxTasks(tasks, now = /* @__PURE__ */ new Date()) {
       const today = formatLocalDate(now);
+      const tomorrow = formatLocalDate(addDays(now, 1));
+      const weekEnd = formatLocalDate(addDays(now, 7));
       const groups = {
         overdue: [],
         today: [],
+        tomorrow: [],
+        next7: [],
         future: [],
         noDate: []
       };
@@ -30718,6 +30722,10 @@ var require_core = __commonJS({
           groups.overdue.push(task);
         } else if (task.dueDate === today) {
           groups.today.push(task);
+        } else if (task.dueDate === tomorrow) {
+          groups.tomorrow.push(task);
+        } else if (task.dueDate <= weekEnd) {
+          groups.next7.push(task);
         } else {
           groups.future.push(task);
         }
@@ -34795,7 +34803,9 @@ var DailyFlowView = class extends ItemView {
       const groups = core.groupInboxTasks(this.plugin.data.tasks);
       this.renderTaskGroup(listScroll, "overdue", "\u5DF2\u8FC7\u671F", groups.overdue);
       this.renderTaskGroup(listScroll, "today", "\u4ECA\u5929", groups.today);
-      this.renderTaskGroup(listScroll, "future", "\u672A\u6765", groups.future);
+      this.renderTaskGroup(listScroll, "tomorrow", "\u660E\u5929", groups.tomorrow);
+      this.renderTaskGroup(listScroll, "next7", "\u6700\u8FD17\u5929", groups.next7);
+      this.renderTaskGroup(listScroll, "future", "\u66F4\u8FDC", groups.future);
       this.renderTaskGroup(listScroll, "noDate", "\u65E0\u65E5\u671F", groups.noDate);
     } else if (this.taskFilter === "today") {
       const groups = core.groupInboxTasks(this.plugin.data.tasks);
@@ -35065,8 +35075,10 @@ var DailyFlowView = class extends ItemView {
       return;
     }
     const section = createEl("section", "daily-flow-task-group");
-    if (key === "today") section.dataset.date = core.formatLocalDate(/* @__PURE__ */ new Date());
-    else if (core.parseLocalDate(key)) section.dataset.date = key;
+    if (key === "today" || key === "tomorrow") {
+      section.dataset.date = tasks[0].dueDate;
+      if (this.taskFilter === "inbox") title += "\uFF0C" + this.weekdayLabelForDate(section.dataset.date);
+    } else if (core.parseLocalDate(key)) section.dataset.date = key;
     const groupId = `${this.taskFilter}:${key}`;
     const collapsedTaskGroups = new Set(this.plugin.data.settings.collapsedTaskGroups);
     const isCollapsed = collapsedTaskGroups.has(groupId);
@@ -36586,9 +36598,17 @@ var DailyFlowView = class extends ItemView {
     const attachments = task.attachments.map((attachment) => {
       if (!attachment.path.startsWith(ATTACHMENTS)) return attachment;
       const file = this.app.vault.getAbstractFileByPath(attachment.path);
-      return file ? { ...attachment, path: this.app.vault.getResourcePath(file) } : attachment;
+      return file ? { ...attachment, file, path: this.app.vault.getResourcePath(file) } : attachment;
     });
-    content.appendChild(renderAttachments(attachments, (attachment) => this.openImagePreview(attachment)));
+    content.appendChild(renderAttachments(attachments, (frame, image, attachment) => {
+      this.bindImageMenu(frame, image, attachment, async () => {
+        const current = this.plugin.data.tasks.find((item) => item.id === task.id);
+        if (!current) return;
+        const remaining = current.attachments.filter((item) => item.id !== attachment.id);
+        await this.plugin.setDailyData(core.updateTask(this.plugin.data, task.id, { attachments: remaining }));
+        if (this.activeTaskDetailId === task.id) this.render();
+      });
+    }));
     card.appendChild(content);
     const footer = createEl("div", "daily-flow-detail-footer");
     footer.appendChild(createEl("span", "daily-flow-detail-list", "\u25A3 \u6536\u96C6\u7BB1"));
@@ -36640,7 +36660,7 @@ var DailyFlowView = class extends ItemView {
     const editor = createDailyFlowMarkdownEditor(body, task.note, {
       images,
       vault: this.app.vault,
-      preview: (attachment) => this.openImagePreview(attachment),
+      bindImage: (frame, image, attachment, remove) => this.bindImageMenu(frame, image, attachment, remove),
       hint: hint.of(modeHint()),
       onChange: (note) => onChange({ note }, images),
       onSlashTrigger: (view) => {
@@ -36771,6 +36791,62 @@ var DailyFlowView = class extends ItemView {
       }
     });
     input.click();
+  }
+  bindImageMenu(frame, image, attachment, remove) {
+    const key = "daily-flow-small-image-" + attachment.id;
+    frame.classList.toggle("is-small", this.app.loadLocalStorage(key) === true);
+    const more = createEl("button", "daily-flow-attachment-more", "\u2022\u2022\u2022");
+    more.type = "button";
+    more.setAttribute("aria-label", "\u56FE\u7247\u64CD\u4F5C");
+    more.setAttribute("aria-expanded", "false");
+    frame.appendChild(more);
+    image.addEventListener("click", () => {
+      if (image.naturalWidth) this.openImagePreview({ name: attachment.name, path: image.src });
+    });
+    const open = (event) => {
+      event.stopPropagation();
+      event.preventDefault();
+      const small = frame.classList.contains("is-small");
+      const menu = createEl("div", "daily-flow-image-menu");
+      const read = async () => {
+        if (attachment.file) {
+          const bytes = await this.app.vault.readBinary(attachment.file);
+          return new Blob([bytes], { type: imageMime(attachment.name) });
+        }
+        if (!image.src) throw Error("\u8BF7\u7B49\u5F85\u56FE\u7247\u540C\u6B65\u5B8C\u6210\u3002");
+        const response = await fetch(image.src);
+        if (!response.ok) throw Error("\u56FE\u7247\u8BFB\u53D6\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u9644\u4EF6\u662F\u5426\u5DF2\u540C\u6B65\u3002");
+        return response.blob();
+      };
+      const actions = [
+        ["\u590D\u5236", () => copyTaskImage(read)],
+        [small ? "\u5927\u56FE\u663E\u793A" : "\u5C0F\u56FE\u663E\u793A", () => {
+          frame.classList.toggle("is-small", !small);
+          this.app.saveLocalStorage(key, !small);
+          this.activeMarkdownEditor?.requestMeasure();
+        }],
+        ["\u53E6\u5B58\u4E3A", async () => saveTaskImage(attachment.name, await read())],
+        ["\u5220\u9664", remove]
+      ];
+      for (const [label, action] of actions) {
+        const item = createEl("button", "", label);
+        item.addEventListener("click", async () => {
+          this.closeFloatingPopup?.();
+          try {
+            await action();
+          } catch (error) {
+            new Notice("\u56FE\u7247" + label + "\u5931\u8D25\u3002" + error.message);
+          }
+        });
+        menu.appendChild(item);
+      }
+      const { clientX, clientY } = event;
+      const anchor = event.type === "contextmenu" ? { left: clientX, top: clientY, bottom: clientY } : more;
+      this.showFloatingPopup(menu, anchor, anchor === more, () => more.setAttribute("aria-expanded", "false"));
+      more.setAttribute("aria-expanded", String(menu.isConnected));
+    };
+    more.addEventListener("click", open);
+    frame.addEventListener("contextmenu", open);
   }
   openImagePreview(attachment) {
     const source = getAttachmentSource(attachment);
@@ -37540,7 +37616,43 @@ function createTickTickIcon(name) {
   icon.innerHTML = TICKTICK_ICONS[name] || "";
   return icon;
 }
-function renderAttachments(attachments, onPreview) {
+function imageMime(name) {
+  const ext = name.split(".").pop().toLowerCase();
+  return "image/" + (ext === "jpg" ? "jpeg" : ext);
+}
+function copyTaskImage(read) {
+  if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
+    throw Error("\u5F53\u524D\u73AF\u5883\u4E0D\u652F\u6301\u590D\u5236\u56FE\u7247\uFF0C\u8BF7\u4F7F\u7528\u53E6\u5B58\u4E3A\u3002");
+  }
+  const png = read().then(async (source) => {
+    if (source.type === "image/png") return source;
+    const bitmap = await createImageBitmap(source);
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    canvas.getContext("2d").drawImage(bitmap, 0, 0);
+    bitmap.close();
+    return new Promise((resolve, reject) => canvas.toBlob((result) => result ? resolve(result) : reject(Error("\u65E0\u6CD5\u8F6C\u6362\u56FE\u7247\u683C\u5F0F\u3002")), "image/png"));
+  });
+  return navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+}
+async function saveTaskImage(name, blob) {
+  const filename = name.split(/[\\/]/).pop();
+  const dialog = Platform.isDesktopApp && (window.electron || window.require?.("electron"))?.remote?.dialog;
+  if (dialog?.showSaveDialog) {
+    const { canceled, filePath } = await dialog.showSaveDialog({ defaultPath: filename });
+    if (!canceled && filePath) {
+      await window.require("fs").promises.writeFile(filePath, new Uint8Array(await blob.arrayBuffer()));
+    }
+    return;
+  }
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 3e4);
+}
+function renderAttachments(attachments, bindImage) {
   const section = createEl("div", "daily-flow-attachments");
   if (!Array.isArray(attachments) || attachments.length === 0) {
     section.addClass("is-empty");
@@ -37554,14 +37666,7 @@ function renderAttachments(attachments, onPreview) {
       image.alt = attachment.name;
       image.loading = "lazy";
       preview.appendChild(image);
-      preview.addEventListener("click", () => onPreview?.(attachment));
-      const more = createEl("button", "daily-flow-attachment-more", "\u2026");
-      more.setAttribute("aria-label", "Preview image");
-      more.addEventListener("click", (event) => {
-        event.stopPropagation();
-        onPreview?.(attachment);
-      });
-      preview.appendChild(more);
+      bindImage(preview, image, attachment);
       section.appendChild(preview);
     } else {
       section.appendChild(createEl("span", "daily-flow-attachment", `\u2318 ${attachment.name}`));
@@ -37683,7 +37788,7 @@ var InlineImage = class extends WidgetType {
     const image = createEl("img", "daily-flow-inline-image");
     image.alt = "\u56FE\u7247\u5C1A\u672A\u540C\u6B65\u6216\u65E0\u6CD5\u8BFB\u53D6";
     image.addEventListener("load", () => view.requestMeasure());
-    const { vault, images, preview } = this.options;
+    const { vault, images, bindImage } = this.options;
     const file = vault.getAbstractFileByPath(this.path);
     if (file) image.src = vault.getResourcePath(file);
     else if (images.has(this.path)) {
@@ -37693,10 +37798,21 @@ var InlineImage = class extends WidgetType {
       };
       reader.readAsDataURL(images.get(this.path));
     }
-    image.addEventListener("click", () => {
-      if (image.naturalWidth) preview({ name: this.path.split("/").pop(), path: image.src });
+    const frame = createEl("span", "daily-flow-inline-frame");
+    frame.appendChild(image);
+    bindImage(frame, image, { id: this.path, name: this.path.split("/").pop(), file }, () => {
+      if (!frame.isConnected) return;
+      const from = view.posAtDOM(frame);
+      const embed = `![[${this.path}]]`;
+      const to = from + embed.length;
+      const doc = view.state.doc;
+      if (doc.sliceString(from, to) !== embed) throw Error("\u56FE\u7247\u4F4D\u7F6E\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9\u3002");
+      const line = doc.lineAt(from);
+      const end = line.text === embed && to < doc.length ? to + 1 : to;
+      view.dispatch({ changes: { from, to: end }, selection: { anchor: from }, userEvent: "delete" });
+      view.focus();
     });
-    return image;
+    return frame;
   }
 };
 function inlineImages(options) {

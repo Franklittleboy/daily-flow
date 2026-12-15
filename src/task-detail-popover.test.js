@@ -221,3 +221,45 @@ test("pasted images stay at the selection and are verified before the note is sa
   await plugin.persist({ tasks: [{ note: note.replace(`![[${last}]]`, "") }] }, images);
   assert.deepEqual(writes, [middle, first, third, "note"]);
 });
+
+test("desktop image save suggests only the filename, respects cancellation and preserves original bytes", async () => {
+  const pluginModule = { exports: {} };
+  const writes = [];
+  const dialog = {
+    async showSaveDialog({ defaultPath }) {
+      assert.equal(defaultPath, "示例.jpg");
+      return { canceled: this.canceled, filePath: "/chosen/photo.jpg" };
+    }
+  };
+  require("node:vm").runInNewContext(source + "\nmodule.exports.saveImage = saveTaskImage;", {
+    module: pluginModule,
+    window: { electron: { remote: { dialog } }, require(name) {
+      assert.equal(name, "fs");
+      return { promises: { writeFile: (file, bytes) => writes.push([file, [...bytes]]) } };
+    } },
+    require: name => name === "obsidian" ? {
+      Platform: { isDesktopApp: true }, ItemView: class {}, Modal: class {}, Plugin: class {}, PluginSettingTab: class {}
+    } : require(name)
+  });
+  const original = new Blob([Uint8Array.of(255, 216, 0, 123)], { type: "image/jpeg" });
+  dialog.canceled = true;
+  await pluginModule.exports.saveImage("路径/示例.jpg", original);
+  assert.deepEqual(writes, []);
+  dialog.canceled = false;
+  await pluginModule.exports.saveImage("路径\\示例.jpg", original);
+  assert.deepEqual(writes, [["/chosen/photo.jpg", [255, 216, 0, 123]]]);
+});
+
+test("inbox groups are disjoint through day seven across years and preserve the existing next-seven-days view", () => {
+  const core = require("./core");
+  const now = new Date(2026, 11, 30, 23, 59);
+  const tasks = [-1, 0, 1, 2, 7, 8, null].map(offset => ({
+    id: String(offset), dueDate: offset == null ? null : core.formatLocalDate(core.addDays(now, offset))
+  }));
+  tasks.push({ ...tasks[2], id: "done", completed: true, createdAt: "2026-01-01" });
+  const groups = core.groupInboxTasks(tasks.reverse(), now);
+  assert.deepEqual(Object.fromEntries(Object.entries(groups).map(([key, rows]) => [key, rows.map(t => t.id)])), {
+    overdue: ["-1"], today: ["0"], tomorrow: ["1"], next7: ["2", "7"], future: ["8"], noDate: ["null"]
+  });
+  assert.deepEqual(core.getNextDaysTasks(tasks, 7, now).map(t => t.id), ["0", "1", "2", "7"]);
+});

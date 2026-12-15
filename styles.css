@@ -1789,12 +1789,23 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   pointer-events: none;
 }
 
-.daily-flow-detail-md-body .daily-flow-inline-image {
+.daily-flow-inline-frame {
+  display: inline-block;
+  position: relative;
   max-width: 100%;
-  height: auto;
   margin: 4px 0;
   vertical-align: middle;
+}
+
+.daily-flow-detail-md-body .daily-flow-inline-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
   cursor: zoom-in;
+}
+
+.daily-flow-root :is(.daily-flow-inline-frame, .daily-flow-attachment-preview).is-small {
+  max-width: min(160px, 100%);
 }
 
 .daily-flow-detail-md-body .cm-gutters {
@@ -1991,20 +2002,53 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   object-fit: cover;
 }
 
-.daily-flow-attachment-more {
+.daily-flow-root button.daily-flow-attachment-more {
   position: absolute;
-  top: 8px;
-  right: 8px;
+  top: 5px;
+  right: 5px;
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 24px;
+  height: 24px;
+  min-height: 0;
+  padding: 0;
   border: 0;
-  border-radius: 5px;
+  border-radius: 4px;
   color: white;
-  background: rgba(42, 42, 42, 0.62);
-  font-size: 20px;
-  line-height: 1;
+  background: rgba(0, 0, 0, 0.36);
+  font: 600 10px/1 var(--font-interface);
+  letter-spacing: 1px;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+}
+
+:is(.daily-flow-inline-frame, .daily-flow-attachment-preview):hover .daily-flow-attachment-more,
+.daily-flow-root .daily-flow-attachment-more:is(:focus-visible, [aria-expanded="true"]),
+.daily-flow-root .daily-flow-mobile .daily-flow-attachment-more {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.daily-flow-main > .daily-flow-image-menu.daily-flow-floating-popup {
+  width: 140px;
+  padding: 4px 0;
+  border: 0;
+  border-radius: 7px;
+  box-shadow: 0 3px 16px rgb(0 0 0 / 16%);
+}
+
+.daily-flow-root .daily-flow-image-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
+  height: 34px;
+  padding: 0 20px;
+  border-radius: 0;
+  color: var(--text-normal);
+  font-size: 12px;
+  cursor: pointer;
 }
 
 .daily-flow-detail-footer {
