@@ -159,3 +159,65 @@ test("touch drag lifts the whole task or checklist row, keeping the original gra
   assert.match(drag, /lift\.inert = true/);
   assert.match(drag, /lift\?\.remove\(\)/);
 });
+
+test("today's list label shows only the start time, including after in-place changes", async () => {
+  const core = require("./core");
+  const pluginModule = { exports: {} };
+  require("node:vm").runInNewContext(source + "\nmodule.exports.View = DailyFlowView;", {
+    module: pluginModule, CSS: { escape: id => id },
+    require: name => name === "obsidian" ? {
+      Platform: {}, ItemView: class {}, Modal: class {}, Plugin: class {}, PluginSettingTab: class {}
+    } : require(name)
+  });
+  const view = Object.create(pluginModule.exports.View.prototype);
+  const today = core.formatLocalDate(new Date());
+  const tomorrow = core.formatLocalDate(core.addDays(new Date(), 1));
+  const schedule = { start: "15:30", end: "16:30" };
+  assert.equal(view.taskDateLabel({ dueDate: today }), "今天");
+  assert.equal(view.taskDateLabel({ dueDate: today, schedule }), "15:30");
+  assert.equal(view.taskDateLabel({ dueDate: tomorrow, schedule }), tomorrow.slice(5));
+  const date = { setAttribute(_, label) { this.label = label; } };
+  view.containerEl = { querySelector: () => date };
+  view.plugin = { data: core.createTask(core.createEmptyData(), { title: "测试", dueDate: today }),
+    async setDailyData(data) { this.data = data; } };
+  await view.setTaskDueDate(view.plugin.data.tasks[0], today, { start: "00:00" }, true);
+  assert.equal(date.textContent, "00:00");
+  assert.match(date.label, /00:00/);
+});
+
+test("pasted images stay at the selection and are verified before the note is saved", async () => {
+  const { EditorState } = require("@codemirror/state");
+  const pluginModule = { exports: {} };
+  require("node:vm").runInNewContext(source + "\nmodule.exports.paste = pasteTaskImages;", {
+    module: pluginModule, crypto: require("node:crypto"),
+    require: name => name === "obsidian" ? {
+      ItemView: class {}, Modal: class {}, Plugin: class {}, PluginSettingTab: class {}
+    } : require(name)
+  });
+  const Plugin = pluginModule.exports;
+  const images = new Map();
+  const view = { state: EditorState.create({ doc: "上下" }),
+    dispatch(spec) { this.state = this.state.update(spec).state; } };
+  const file = { type: "image/png", arrayBuffer: async () => new ArrayBuffer(3) };
+  const paste = (pos, clipboardData) => {
+    view.dispatch({ selection: { anchor: pos } });
+    return Plugin.paste({ clipboardData, preventDefault() {}, stopPropagation() {} }, view, images);
+  };
+  assert.equal(paste(0, { files: [] }), false);
+  paste(1, { items: [{ getAsFile: () => file }] });
+  paste(0, { files: [file] });
+  paste(view.state.doc.length, { files: [file, file] });
+  const note = view.state.doc.toString();
+  assert.equal(images.size, 4);
+  const [middle, first, third, last] = [...images.keys()];
+  assert.equal(note, `![[${first}]]\n上\n![[${middle}]]\n下\n![[${third}]]\n![[${last}]]\n`);
+  const plugin = new Plugin();
+  const writes = [];
+  plugin.pendingSave = Promise.resolve();
+  plugin.store = {
+    async writeAttachment(path, bytes) { assert.equal(bytes.byteLength, 3); writes.push(path); },
+    async save() { writes.push("note"); }
+  };
+  await plugin.persist({ tasks: [{ note: note.replace(`![[${last}]]`, "") }] }, images);
+  assert.deepEqual(writes, [middle, first, third, "note"]);
+});

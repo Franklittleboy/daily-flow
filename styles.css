@@ -1789,6 +1789,14 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   pointer-events: none;
 }
 
+.daily-flow-detail-md-body .daily-flow-inline-image {
+  max-width: 100%;
+  height: auto;
+  margin: 4px 0;
+  vertical-align: middle;
+  cursor: zoom-in;
+}
+
 .daily-flow-detail-md-body .cm-gutters {
   display: none;
 }

@@ -302,10 +302,18 @@ class DailyFlowPlugin extends Plugin {
     }
   }
 
-  async persist(next) {
+  async persist(next, images) {
     const previous = this.data;
     this.data = next;
     const write = this.pendingSave.then(async () => {
+      // A note must never reach the vault before its pasted files are verified.
+      if (images?.size) {
+        for (const [path, file] of images) {
+          if (!next.tasks.some(task => task.note.includes(`![[${path}]]`))) continue;
+          await this.store.writeAttachment(path, await file.arrayBuffer());
+          images.delete(path);
+        }
+      }
       await this.store.save(previous, next);
       this.saved = next;
     });
@@ -323,8 +331,8 @@ class DailyFlowPlugin extends Plugin {
     }
   }
 
-  async setDailyData(data) {
-    await this.persist(core.normalizeData(data));
+  async setDailyData(data, images) {
+    await this.persist(core.normalizeData(data), images);
     this.syncCalendars();
     this.desktopReminders?.check(this.data.tasks);
     if (this.focusTimer) this.focusTimer.defaultFocusMinutes = this.data.settings.defaultFocusMinutes;
@@ -968,20 +976,15 @@ class DailyFlowView extends ItemView {
       body = createEl("button", "daily-flow-task-body");
       body.appendChild(createEl("span", "daily-flow-task-title", task.title));
       if (task.note) {
-        body.setAttribute("title", task.note);
-        body.appendChild(createEl("span", "daily-flow-task-excerpt", task.note.trim().split(/\r?\n/)[0]));
+        const excerpt = task.note.replace(/!\[\[DailyFlow\/Attachments\/[^\]\n]+\]\]/g, "[图片]");
+        body.setAttribute("title", excerpt);
+        body.appendChild(createEl("span", "daily-flow-task-excerpt", excerpt.trim().split(/\r?\n/)[0]));
       }
       body.addEventListener("click", () => this.openTaskDetail(task));
     }
 
     const overdueDays = this.taskOverdueDays(task);
     const date = createEl("button", "daily-flow-task-date", this.taskDateLabel(task));
-    if (Platform.isMobile && task.dueDate) {
-      const due = core.parseLocalDate(task.dueDate);
-      if (due) date.textContent = due.toLocaleDateString("zh-CN", {
-        month: "long", day: "numeric", ...(due.getFullYear() !== new Date().getFullYear() ? { year: "numeric" } : {})
-      });
-    }
     if (overdueDays) {
       date.addClass("is-overdue");
     } else if (core.isToday(task.dueDate)) {
@@ -1304,9 +1307,14 @@ class DailyFlowView extends ItemView {
     if (schedule && current.schedule) schedule = { ...schedule, key: current.schedule.key };
     await this.plugin.setDailyData(core.updateTask(this.plugin.data, task.id, { dueDate, schedule }));
     if (keepOpen) {
+      const updated = this.plugin.data.tasks.find(item => item.id === task.id);
+      const date = this.containerEl.querySelector(`.daily-flow-task-row[data-task-id="${CSS.escape(task.id)}"] .daily-flow-task-date`);
+      if (date && updated) {
+        date.textContent = this.taskDateLabel(updated);
+        date.setAttribute("aria-label", `编辑日期和时间 · ${date.textContent}`);
+      }
       if (this.activeTaskDetailId === task.id) {
         const label = this.containerEl.querySelector(".daily-flow-detail-date-text");
-        const updated = this.plugin.data.tasks.find(item => item.id === task.id);
         if (label && updated) label.textContent = this.taskDetailDateLabel(updated) + scheduleLabel(updated.schedule);
       }
       return;
@@ -1320,12 +1328,16 @@ class DailyFlowView extends ItemView {
     if (!task.dueDate) {
       return "";
     }
+    if (core.isToday(task.dueDate)) return task.schedule?.start || "今天";
+    if (Platform.isMobile) {
+      const due = core.parseLocalDate(task.dueDate);
+      if (due) return due.toLocaleDateString("zh-CN", {
+        month: "long", day: "numeric", ...(due.getFullYear() !== new Date().getFullYear() ? { year: "numeric" } : {})
+      });
+    }
     const overdueDays = this.taskOverdueDays(task);
     if (overdueDays) {
       return `过期 ${overdueDays} 天`;
-    }
-    if (core.isToday(task.dueDate)) {
-      return "今天";
     }
     return task.dueDate.slice(5);
   }
@@ -2366,7 +2378,7 @@ class DailyFlowView extends ItemView {
         note: draft.note,
         subtasks: draft.subtasks,
         checklistMode: draft.checklistMode
-      }));
+      }), draft.images);
     } catch (error) {
       draft.saving = false;
       new Notice("任务未保存，请重试。");
@@ -2478,8 +2490,8 @@ class DailyFlowView extends ItemView {
     card.appendChild(titleRow);
 
     const content = createEl("div", "daily-flow-detail-content");
-    content.appendChild(this.renderTaskMarkdownBody(task, checklistToggle, (changes) => {
-      void this.saveTaskDetailContent(task.id, changes);
+    content.appendChild(this.renderTaskMarkdownBody(task, checklistToggle, (changes, images) => {
+      void this.saveTaskDetailContent(task.id, changes, images);
     }));
 
     const attachments = task.attachments.map(attachment => {
@@ -2511,11 +2523,11 @@ class DailyFlowView extends ItemView {
     }
   }
 
-  async saveTaskDetailContent(taskId, changes) {
+  async saveTaskDetailContent(taskId, changes, images) {
     const task = this.plugin.data.tasks.find(item => item.id === taskId);
     if (!task) return;
     try {
-      await this.plugin.setDailyData(core.updateTask(this.plugin.data, taskId, changes));
+      await this.plugin.setDailyData(core.updateTask(this.plugin.data, taskId, changes), images);
       const row = this.containerEl.querySelector(`.daily-flow-task-row[data-task-id="${CSS.escape(taskId)}"]`);
       const check = row?.querySelector(".daily-flow-check");
       const updatedTask = this.plugin.data.tasks.find(item => item.id === taskId);
@@ -2538,9 +2550,13 @@ class DailyFlowView extends ItemView {
     const hint = new Compartment();
     let checklistMode = task.checklistMode ?? task.subtasks.length > 0;
     const modeHint = () => placeholder(checklistMode ? "描述" : "输入内容或使用 / 快速插入");
+    const images = task.id ? new Map() : (task.images ??= new Map());
     const editor = createDailyFlowMarkdownEditor(body, task.note, {
+      images,
+      vault: this.app.vault,
+      preview: attachment => this.openImagePreview(attachment),
       hint: hint.of(modeHint()),
-      onChange: (note) => onChange({ note }),
+      onChange: (note) => onChange({ note }, images),
       onSlashTrigger: (view) => {
         this.renderCodeMirrorSlashMenu(wrapper, view, this.plugin.data.settings.slashCommands);
       }
@@ -3573,6 +3589,7 @@ function createDailyFlowMarkdownEditor(parent, markdownText, options) {
         keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
         dailyFlowListFolding(),
         dailyFlowMarkdownPreview(),
+        inlineImages(options),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
             options.onChange(update.state.doc.toString());
@@ -3582,6 +3599,7 @@ function createDailyFlowMarkdownEditor(parent, markdownText, options) {
           }
         }),
         EditorView.domEventHandlers({
+          paste: (event, view) => pasteTaskImages(event, view, options.images),
           blur() {
             options.onSlashTrigger(null);
           }
@@ -3589,6 +3607,87 @@ function createDailyFlowMarkdownEditor(parent, markdownText, options) {
       ]
     })
   });
+}
+
+function pasteTaskImages(event, view, images) {
+  const clipboard = event.clipboardData;
+  if (!clipboard) return false;
+  const files = clipboard.files?.length ? Array.from(clipboard.files)
+    : Array.from(clipboard.items || [], item => item.getAsFile());
+  const pictures = files.filter(file => file?.type.startsWith("image/"));
+  if (!pictures.length) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  const embeds = [];
+  for (const file of pictures) {
+    const ext = file.type.slice(6).toLowerCase();
+    if (!IMAGE_ATTACHMENT_EXTENSIONS.has(ext)) {
+      new Notice("不支持该图片格式，请复制 PNG 或 JPEG 图片。");
+      continue;
+    }
+    const path = ATTACHMENTS + core.formatLocalDate(new Date()) + " 图片-" + crypto.randomUUID() + "." + ext;
+    images.set(path, file);
+    embeds.push(`![[${path}]]`);
+  }
+  if (!embeds.length) return true;
+  const { from, to } = view.state.selection.main;
+  const prefix = from === view.state.doc.lineAt(from).from ? "" : "\n";
+  const insert = prefix + embeds.join("\n") + "\n";
+  view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length },
+    userEvent: "input.paste", scrollIntoView: true });
+  return true;
+}
+
+class InlineImage extends WidgetType {
+  constructor(path, options) {
+    super();
+    this.path = path;
+    this.options = options;
+  }
+
+  eq(other) { return other.path === this.path; }
+
+  toDOM(view) {
+    const image = createEl("img", "daily-flow-inline-image");
+    image.alt = "图片尚未同步或无法读取";
+    image.addEventListener("load", () => view.requestMeasure());
+    const { vault, images, preview } = this.options;
+    const file = vault.getAbstractFileByPath(this.path);
+    if (file) image.src = vault.getResourcePath(file);
+    else if (images.has(this.path)) {
+      const reader = new FileReader();
+      reader.onload = () => { image.src = reader.result; };
+      reader.readAsDataURL(images.get(this.path));
+    }
+    image.addEventListener("click", () => {
+      if (image.naturalWidth) preview({ name: this.path.split("/").pop(), path: image.src });
+    });
+    return image;
+  }
+}
+
+function inlineImages(options) {
+  const field = StateField.define({
+    create: decorate,
+    update(value, transaction) {
+      return transaction.docChanged ? decorate(transaction.state) : value;
+    },
+    provide: field => [
+      EditorView.decorations.from(field),
+      EditorView.atomicRanges.of(view => view.state.field(field))
+    ]
+  });
+  function decorate(state) {
+    const ranges = [];
+    const pattern = /!\[\[(DailyFlow\/Attachments\/[^\[\]\/\\\r\n]+)\]\]/g;
+    for (const match of state.doc.toString().matchAll(pattern)) {
+      if (!isLikelyImageAttachment(match[1])) continue;
+      const widget = new InlineImage(match[1], options);
+      ranges.push(Decoration.replace({ widget }).range(match.index, match.index + match[0].length));
+    }
+    return Decoration.set(ranges);
+  }
+  return field;
 }
 
 function dailyFlowMarkdownPreview() {

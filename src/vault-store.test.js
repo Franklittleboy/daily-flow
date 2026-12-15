@@ -149,6 +149,23 @@ test("missing synced data and unrelated folders cannot initialize an empty store
   assert.equal(await adapter.exists(MARKER), false);
 });
 
+test("repeated editor values do not touch the file timestamp or add sync work", async t => {
+  const { raw, plugin, adapter, store } = await fixture(t);
+  raw.tasks[0].updatedAt = "2026-01-01T00:00:00.000Z";
+  await store.save(await store.open(null), raw);
+  const writes = [];
+  const write = adapter.write;
+  adapter.write = (path, text) => { writes.push(path); return write(path, text); };
+  const original = await store.read(await plugin.loadData());
+  const first = original.tasks[0];
+  const duplicate = core.updateTask(original, first.id, { note: first.note, subtasks: first.subtasks });
+  await store.save(original, duplicate);
+  assert.deepEqual(writes, []);
+  const changed = core.updateTask(duplicate, first.id, { note: "新的内容" });
+  await store.save(duplicate, changed);
+  assert.deepEqual(writes, [store.paths.tasks.get(first.id)]);
+});
+
 test("manual list order survives a vault reload and a dated drop retains the event key", async t => {
   const { raw, store, newStore, plugin } = await fixture(t);
   const data = core.updateTask(raw, "first", { dueDate: "2027-06-10",

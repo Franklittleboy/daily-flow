@@ -30612,31 +30612,33 @@ var require_core = __commonJS({
       if (!title) {
         throw new Error("Task title is required");
       }
+      const previous = next.tasks[index];
       next.tasks[index] = {
-        ...next.tasks[index],
+        ...previous,
         ...typeof changes.checklistMode === "boolean" ? { checklistMode: changes.checklistMode } : {},
         title,
         dueDate: Object.hasOwn(changes, "dueDate") ? changes.dueDate || null : next.tasks[index].dueDate,
         note: Object.hasOwn(changes, "note") ? String(changes.note || "") : next.tasks[index].note,
         kind: Object.hasOwn(changes, "kind") ? changes.kind === "note" ? "note" : "task" : next.tasks[index].kind,
         subtasks: Object.hasOwn(changes, "subtasks") && Array.isArray(changes.subtasks) ? changes.subtasks.map(normalizeSubtask).filter(Boolean) : next.tasks[index].subtasks,
-        attachments: Object.hasOwn(changes, "attachments") && Array.isArray(changes.attachments) ? changes.attachments.map(normalizeAttachment).filter(Boolean) : next.tasks[index].attachments,
-        updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+        attachments: Object.hasOwn(changes, "attachments") && Array.isArray(changes.attachments) ? changes.attachments.map(normalizeAttachment).filter(Boolean) : next.tasks[index].attachments
       };
       const edited = next.tasks[index];
       if (edited.dueDate !== data.tasks[index].dueDate) delete edited.listRank;
       if (Object.hasOwn(changes, "schedule") || !edited.dueDate) {
-        delete edited.schedule;
-        Object.assign(edited, scheduleFields(edited.dueDate, changes.schedule));
+        const { schedule } = scheduleFields(edited.dueDate, changes.schedule);
+        if (schedule) edited.schedule = schedule;
+        else delete edited.schedule;
       }
+      if (JSON.stringify(previous) !== JSON.stringify(edited)) edited.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
       return next;
     }
     function completeTask(data, taskId, completed = true) {
       const next = cloneData(data);
       const task = next.tasks.find((item) => item.id === taskId);
-      if (task) {
+      if (task && task.completed !== Boolean(completed)) {
         if (task.completed && !completed && task.schedule) task.schedule.key = createId("schedule");
-        if (task.completed !== Boolean(completed)) delete task.listRank;
+        delete task.listRank;
         task.completed = Boolean(completed);
         task.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
       }
@@ -30677,6 +30679,7 @@ var require_core = __commonJS({
           moved.listRank = lower + step * (index - first + 1);
         }
       }
+      if (moved.listRank !== source.listRank) moved.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
       return next;
     }
     function sortTasks(tasks) {
@@ -34060,6 +34063,9 @@ var require_vault_store = __commonJS({
         const extension = name.match(/\.[a-z0-9]{1,10}$/i)?.[0] || "";
         const label = fileLabel(name.slice(0, name.length - extension.length), "\u9644\u4EF6");
         const path = await this.availablePath(ATTACHMENTS2 + core2.formatLocalDate(/* @__PURE__ */ new Date()) + " " + label + (extension || ".bin"));
+        return this.writeAttachment(path, bytes);
+      }
+      async writeAttachment(path, bytes) {
         await this.ensureFolder(ATTACHMENTS2.slice(0, -1));
         const file = await this.vault.createBinary(path, bytes);
         const saved = new Uint8Array(await this.vault.readBinary(file));
@@ -34522,10 +34528,17 @@ var DailyFlowPlugin = class extends Plugin {
       if (leaf.view instanceof DailyFlowView && leaf.view.section !== "focus") leaf.view.render();
     }
   }
-  async persist(next) {
+  async persist(next, images) {
     const previous = this.data;
     this.data = next;
     const write = this.pendingSave.then(async () => {
+      if (images?.size) {
+        for (const [path, file] of images) {
+          if (!next.tasks.some((task) => task.note.includes(`![[${path}]]`))) continue;
+          await this.store.writeAttachment(path, await file.arrayBuffer());
+          images.delete(path);
+        }
+      }
       await this.store.save(previous, next);
       this.saved = next;
     });
@@ -34542,8 +34555,8 @@ var DailyFlowPlugin = class extends Plugin {
       throw error;
     }
   }
-  async setDailyData(data) {
-    await this.persist(core.normalizeData(data));
+  async setDailyData(data, images) {
+    await this.persist(core.normalizeData(data), images);
     this.syncCalendars();
     this.desktopReminders?.check(this.data.tasks);
     if (this.focusTimer) this.focusTimer.defaultFocusMinutes = this.data.settings.defaultFocusMinutes;
@@ -35143,21 +35156,14 @@ var DailyFlowView = class extends ItemView {
       body = createEl("button", "daily-flow-task-body");
       body.appendChild(createEl("span", "daily-flow-task-title", task.title));
       if (task.note) {
-        body.setAttribute("title", task.note);
-        body.appendChild(createEl("span", "daily-flow-task-excerpt", task.note.trim().split(/\r?\n/)[0]));
+        const excerpt = task.note.replace(/!\[\[DailyFlow\/Attachments\/[^\]\n]+\]\]/g, "[\u56FE\u7247]");
+        body.setAttribute("title", excerpt);
+        body.appendChild(createEl("span", "daily-flow-task-excerpt", excerpt.trim().split(/\r?\n/)[0]));
       }
       body.addEventListener("click", () => this.openTaskDetail(task));
     }
     const overdueDays = this.taskOverdueDays(task);
     const date = createEl("button", "daily-flow-task-date", this.taskDateLabel(task));
-    if (Platform.isMobile && task.dueDate) {
-      const due = core.parseLocalDate(task.dueDate);
-      if (due) date.textContent = due.toLocaleDateString("zh-CN", {
-        month: "long",
-        day: "numeric",
-        ...due.getFullYear() !== (/* @__PURE__ */ new Date()).getFullYear() ? { year: "numeric" } : {}
-      });
-    }
     if (overdueDays) {
       date.addClass("is-overdue");
     } else if (core.isToday(task.dueDate)) {
@@ -35461,9 +35467,14 @@ var DailyFlowView = class extends ItemView {
     if (schedule && current.schedule) schedule = { ...schedule, key: current.schedule.key };
     await this.plugin.setDailyData(core.updateTask(this.plugin.data, task.id, { dueDate, schedule }));
     if (keepOpen) {
+      const updated = this.plugin.data.tasks.find((item) => item.id === task.id);
+      const date = this.containerEl.querySelector(`.daily-flow-task-row[data-task-id="${CSS.escape(task.id)}"] .daily-flow-task-date`);
+      if (date && updated) {
+        date.textContent = this.taskDateLabel(updated);
+        date.setAttribute("aria-label", `\u7F16\u8F91\u65E5\u671F\u548C\u65F6\u95F4 \xB7 ${date.textContent}`);
+      }
       if (this.activeTaskDetailId === task.id) {
         const label = this.containerEl.querySelector(".daily-flow-detail-date-text");
-        const updated = this.plugin.data.tasks.find((item) => item.id === task.id);
         if (label && updated) label.textContent = this.taskDetailDateLabel(updated) + scheduleLabel(updated.schedule);
       }
       return;
@@ -35476,12 +35487,18 @@ var DailyFlowView = class extends ItemView {
     if (!task.dueDate) {
       return "";
     }
+    if (core.isToday(task.dueDate)) return task.schedule?.start || "\u4ECA\u5929";
+    if (Platform.isMobile) {
+      const due = core.parseLocalDate(task.dueDate);
+      if (due) return due.toLocaleDateString("zh-CN", {
+        month: "long",
+        day: "numeric",
+        ...due.getFullYear() !== (/* @__PURE__ */ new Date()).getFullYear() ? { year: "numeric" } : {}
+      });
+    }
     const overdueDays = this.taskOverdueDays(task);
     if (overdueDays) {
       return `\u8FC7\u671F ${overdueDays} \u5929`;
-    }
-    if (core.isToday(task.dueDate)) {
-      return "\u4ECA\u5929";
     }
     return task.dueDate.slice(5);
   }
@@ -36458,7 +36475,7 @@ var DailyFlowView = class extends ItemView {
         note: draft.note,
         subtasks: draft.subtasks,
         checklistMode: draft.checklistMode
-      }));
+      }), draft.images);
     } catch (error) {
       draft.saving = false;
       new Notice("\u4EFB\u52A1\u672A\u4FDD\u5B58\uFF0C\u8BF7\u91CD\u8BD5\u3002");
@@ -36563,8 +36580,8 @@ var DailyFlowView = class extends ItemView {
     titleRow.append(title, checklistToggle);
     card.appendChild(titleRow);
     const content = createEl("div", "daily-flow-detail-content");
-    content.appendChild(this.renderTaskMarkdownBody(task, checklistToggle, (changes) => {
-      void this.saveTaskDetailContent(task.id, changes);
+    content.appendChild(this.renderTaskMarkdownBody(task, checklistToggle, (changes, images) => {
+      void this.saveTaskDetailContent(task.id, changes, images);
     }));
     const attachments = task.attachments.map((attachment) => {
       if (!attachment.path.startsWith(ATTACHMENTS)) return attachment;
@@ -36592,11 +36609,11 @@ var DailyFlowView = class extends ItemView {
       container.appendChild(card);
     }
   }
-  async saveTaskDetailContent(taskId, changes) {
+  async saveTaskDetailContent(taskId, changes, images) {
     const task = this.plugin.data.tasks.find((item) => item.id === taskId);
     if (!task) return;
     try {
-      await this.plugin.setDailyData(core.updateTask(this.plugin.data, taskId, changes));
+      await this.plugin.setDailyData(core.updateTask(this.plugin.data, taskId, changes), images);
       const row = this.containerEl.querySelector(`.daily-flow-task-row[data-task-id="${CSS.escape(taskId)}"]`);
       const check = row?.querySelector(".daily-flow-check");
       const updatedTask = this.plugin.data.tasks.find((item) => item.id === taskId);
@@ -36619,9 +36636,13 @@ var DailyFlowView = class extends ItemView {
     const hint = new Compartment();
     let checklistMode = task.checklistMode ?? task.subtasks.length > 0;
     const modeHint = () => placeholder(checklistMode ? "\u63CF\u8FF0" : "\u8F93\u5165\u5185\u5BB9\u6216\u4F7F\u7528 / \u5FEB\u901F\u63D2\u5165");
+    const images = task.id ? /* @__PURE__ */ new Map() : task.images ?? (task.images = /* @__PURE__ */ new Map());
     const editor = createDailyFlowMarkdownEditor(body, task.note, {
+      images,
+      vault: this.app.vault,
+      preview: (attachment) => this.openImagePreview(attachment),
       hint: hint.of(modeHint()),
-      onChange: (note) => onChange({ note }),
+      onChange: (note) => onChange({ note }, images),
       onSlashTrigger: (view) => {
         this.renderCodeMirrorSlashMenu(wrapper, view, this.plugin.data.settings.slashCommands);
       }
@@ -37599,6 +37620,7 @@ function createDailyFlowMarkdownEditor(parent, markdownText, options) {
         keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
         dailyFlowListFolding(),
         dailyFlowMarkdownPreview(),
+        inlineImages(options),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
             options.onChange(update.state.doc.toString());
@@ -37608,6 +37630,7 @@ function createDailyFlowMarkdownEditor(parent, markdownText, options) {
           }
         }),
         EditorView.domEventHandlers({
+          paste: (event, view) => pasteTaskImages(event, view, options.images),
           blur() {
             options.onSlashTrigger(null);
           }
@@ -37615,6 +37638,89 @@ function createDailyFlowMarkdownEditor(parent, markdownText, options) {
       ]
     })
   });
+}
+function pasteTaskImages(event, view, images) {
+  const clipboard = event.clipboardData;
+  if (!clipboard) return false;
+  const files = clipboard.files?.length ? Array.from(clipboard.files) : Array.from(clipboard.items || [], (item) => item.getAsFile());
+  const pictures = files.filter((file) => file?.type.startsWith("image/"));
+  if (!pictures.length) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  const embeds = [];
+  for (const file of pictures) {
+    const ext = file.type.slice(6).toLowerCase();
+    if (!IMAGE_ATTACHMENT_EXTENSIONS.has(ext)) {
+      new Notice("\u4E0D\u652F\u6301\u8BE5\u56FE\u7247\u683C\u5F0F\uFF0C\u8BF7\u590D\u5236 PNG \u6216 JPEG \u56FE\u7247\u3002");
+      continue;
+    }
+    const path = ATTACHMENTS + core.formatLocalDate(/* @__PURE__ */ new Date()) + " \u56FE\u7247-" + crypto.randomUUID() + "." + ext;
+    images.set(path, file);
+    embeds.push(`![[${path}]]`);
+  }
+  if (!embeds.length) return true;
+  const { from, to } = view.state.selection.main;
+  const prefix = from === view.state.doc.lineAt(from).from ? "" : "\n";
+  const insert = prefix + embeds.join("\n") + "\n";
+  view.dispatch({
+    changes: { from, to, insert },
+    selection: { anchor: from + insert.length },
+    userEvent: "input.paste",
+    scrollIntoView: true
+  });
+  return true;
+}
+var InlineImage = class extends WidgetType {
+  constructor(path, options) {
+    super();
+    this.path = path;
+    this.options = options;
+  }
+  eq(other) {
+    return other.path === this.path;
+  }
+  toDOM(view) {
+    const image = createEl("img", "daily-flow-inline-image");
+    image.alt = "\u56FE\u7247\u5C1A\u672A\u540C\u6B65\u6216\u65E0\u6CD5\u8BFB\u53D6";
+    image.addEventListener("load", () => view.requestMeasure());
+    const { vault, images, preview } = this.options;
+    const file = vault.getAbstractFileByPath(this.path);
+    if (file) image.src = vault.getResourcePath(file);
+    else if (images.has(this.path)) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        image.src = reader.result;
+      };
+      reader.readAsDataURL(images.get(this.path));
+    }
+    image.addEventListener("click", () => {
+      if (image.naturalWidth) preview({ name: this.path.split("/").pop(), path: image.src });
+    });
+    return image;
+  }
+};
+function inlineImages(options) {
+  const field = StateField.define({
+    create: decorate,
+    update(value, transaction) {
+      return transaction.docChanged ? decorate(transaction.state) : value;
+    },
+    provide: (field2) => [
+      EditorView.decorations.from(field2),
+      EditorView.atomicRanges.of((view) => view.state.field(field2))
+    ]
+  });
+  function decorate(state) {
+    const ranges = [];
+    const pattern = /!\[\[(DailyFlow\/Attachments\/[^\[\]\/\\\r\n]+)\]\]/g;
+    for (const match of state.doc.toString().matchAll(pattern)) {
+      if (!isLikelyImageAttachment(match[1])) continue;
+      const widget = new InlineImage(match[1], options);
+      ranges.push(Decoration.replace({ widget }).range(match.index, match.index + match[0].length));
+    }
+    return Decoration.set(ranges);
+  }
+  return field;
 }
 function dailyFlowMarkdownPreview() {
   return ViewPlugin.fromClass(class {

@@ -438,8 +438,9 @@ function updateTask(data, taskId, changes) {
   if (!title) {
     throw new Error("Task title is required");
   }
+  const previous = next.tasks[index];
   next.tasks[index] = {
-    ...next.tasks[index],
+    ...previous,
     ...(typeof changes.checklistMode === "boolean" ? { checklistMode: changes.checklistMode } : {}),
     title,
     dueDate: Object.hasOwn(changes, "dueDate") ? changes.dueDate || null : next.tasks[index].dueDate,
@@ -450,24 +451,25 @@ function updateTask(data, taskId, changes) {
       : next.tasks[index].subtasks,
     attachments: Object.hasOwn(changes, "attachments") && Array.isArray(changes.attachments)
       ? changes.attachments.map(normalizeAttachment).filter(Boolean)
-      : next.tasks[index].attachments,
-    updatedAt: new Date().toISOString()
+      : next.tasks[index].attachments
   };
   const edited = next.tasks[index];
   if (edited.dueDate !== data.tasks[index].dueDate) delete edited.listRank;
   if (Object.hasOwn(changes, "schedule") || !edited.dueDate) {
-    delete edited.schedule;
-    Object.assign(edited, scheduleFields(edited.dueDate, changes.schedule));
+    const { schedule } = scheduleFields(edited.dueDate, changes.schedule);
+    if (schedule) edited.schedule = schedule;
+    else delete edited.schedule;
   }
+  if (JSON.stringify(previous) !== JSON.stringify(edited)) edited.updatedAt = new Date().toISOString();
   return next;
 }
 
 function completeTask(data, taskId, completed = true) {
   const next = cloneData(data);
   const task = next.tasks.find((item) => item.id === taskId);
-  if (task) {
+  if (task && task.completed !== Boolean(completed)) {
     if (task.completed && !completed && task.schedule) task.schedule.key = createId("schedule");
-    if (task.completed !== Boolean(completed)) delete task.listRank;
+    delete task.listRank;
     task.completed = Boolean(completed);
     task.updatedAt = new Date().toISOString();
   }
@@ -515,6 +517,7 @@ function moveTask(data, id, ids, index, dueDate) {
       moved.listRank = lower + step * (index - first + 1);
     }
   }
+  if (moved.listRank !== source.listRank) moved.updatedAt = new Date().toISOString();
   return next;
 }
 
