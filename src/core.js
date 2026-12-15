@@ -619,19 +619,33 @@ function createFocusSession(data, input) {
   return next;
 }
 
-function countPomodoros(sessions) {
+function focusTaskId(session) {
+  return session.taskId || session.allocations?.find(part => part.taskId)?.taskId;
+}
+
+function pomodoroDate(session) {
+  // Older records only set completed when the countdown reached zero.
+  if (!session.completed || (session.mode && session.mode !== "pomodoro")) return null;
+  const end = new Date(session.endedAt);
+  return Number.isFinite(end.getTime()) ? formatLocalDate(end) : null;
+}
+
+function countPomodoros(sessions, tasks = []) {
+  const dueDates = new Map(tasks.map(task => [task.id, task.dueDate]));
+  const byScheduledTask = new Map();
   const byDate = new Map();
   let total = 0;
   for (const session of sessions) {
-    // Older records only set completed when the countdown reached zero.
-    if (!session.completed || (session.mode && session.mode !== "pomodoro")) continue;
-    const end = new Date(session.endedAt);
-    if (!Number.isFinite(end.getTime())) continue;
-    const date = formatLocalDate(end);
+    const date = pomodoroDate(session);
+    if (!date) continue;
     byDate.set(date, (byDate.get(date) || 0) + 1);
+    const taskId = focusTaskId(session);
+    if (taskId && dueDates.get(taskId) === date) {
+      byScheduledTask.set(taskId, (byScheduledTask.get(taskId) || 0) + 1);
+    }
     total++;
   }
-  return { byDate, total };
+  return { byDate, byScheduledTask, total };
 }
 
 function updateSettings(data, changes) {
@@ -666,6 +680,8 @@ module.exports = {
   getNextDaysTasks,
   groupInboxTasks,
   createFocusSession,
+  focusTaskId,
+  pomodoroDate,
   countPomodoros,
   updateSettings
 };

@@ -1143,6 +1143,7 @@ class DailyFlowView extends ItemView {
     this.closeFloatingPopup?.();
     this.contextMenuTaskId = task.id;
     this.contextMenuPosition = { x: event.clientX, y: event.clientY };
+    if (this.section === "calendar") return this.renderTaskContextMenu();
     this.activeTaskDetailId = task.id;
     this.render();
   }
@@ -1357,6 +1358,8 @@ class DailyFlowView extends ItemView {
     }
     this.calendarRecordCount = this.plugin.data.focusSessions.length;
     this.calendarFocus = focusByDate(this.plugin.data);
+    if (!Platform.isMobile) main.addEventListener("contextmenu", event => this.openCalendarContextMenu(event));
+
     const titleDate = !Platform.isMobile && this.calendarMode === "month"
       ? core.addDays(this.anchorDate, 14)
       : Platform.isMobile && this.calendarMode === "week" ? this.mobileWeekMonth : this.anchorDate;
@@ -1374,16 +1377,52 @@ class DailyFlowView extends ItemView {
     } else {
       this.renderWeek(main);
     }
-    this.updateCalendarPomodoros();
     this.renderMonthDayList(main);
+    this.updateCalendarPomodoros();
     this.renderTaskDetail(main, "popover");
   }
 
+  openCalendarContextMenu(event) {
+    if (event.defaultPrevented || event.pointerType === "touch" || event.target.closest(".daily-flow-calendar-focus, .daily-flow-more-button")) return;
+    const bar = event.target.closest("[data-pomodoro-task]");
+    if (bar) {
+      const task = this.plugin.data.tasks.find(item => item.id === bar.dataset.pomodoroTask);
+      if (task) this.openTaskContextMenu(task, event);
+      return;
+    }
+    const cell = event.target.closest(".daily-flow-day-cell, .daily-flow-week-column, .daily-flow-week-time-cell");
+    if (!cell) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.closeFloatingPopup?.();
+    const anchor = cell.getBoundingClientRect();
+    const schedule = cell.dataset.time ? { start: cell.dataset.time, end: "" } : null;
+    const menu = createEl("div", "daily-flow-task-context-menu");
+    const add = createEl("button", "daily-flow-context-item");
+    add.append(getIcon("plus"), createEl("span", "", "添加任务" + scheduleLabel(schedule)));
+    add.addEventListener("click", () => this.openTaskModal({ dueDate: cell.dataset.date, schedule, anchor }));
+    menu.appendChild(add);
+    this.showFloatingPopup(menu, { left: event.clientX, top: event.clientY, bottom: event.clientY });
+  }
+
   updateCalendarPomodoros() {
-    const { byDate } = core.countPomodoros(this.plugin.data.focusSessions);
-    for (const line of this.containerEl.querySelectorAll("[data-pomodoro-date]")) {
+    const { tasks, focusSessions } = this.plugin.data;
+    const { byDate, byScheduledTask } = core.countPomodoros(focusSessions, tasks);
+    for (const line of this.containerEl.querySelectorAll("[data-pomodoro-date], [data-pomodoro-task]")) {
       line.querySelector(".daily-flow-pomodoro-count")?.remove();
-      appendPomodoroCount(line, byDate.get(line.dataset.pomodoroDate));
+      const { pomodoroDate: date, pomodoroTask: taskId } = line.dataset;
+      const badge = appendPomodoroCount(line, taskId ? byScheduledTask.get(taskId) : byDate.get(date));
+      if (!badge) continue;
+      badge.addEventListener("click", event => {
+        event.stopPropagation();
+        const day = date || tasks.find(task => task.id === taskId)?.dueDate;
+        const list = createEl("div", "daily-flow-free-records");
+        for (const session of focusSessions) {
+          if (core.pomodoroDate(session) !== day || (taskId && core.focusTaskId(session) !== taskId)) continue;
+          list.appendChild(this.renderFocusRecord(session));
+        }
+        this.showFloatingPopup(list, badge);
+      });
     }
   }
 
@@ -1561,6 +1600,7 @@ class DailyFlowView extends ItemView {
       const title = createEl("button", "daily-flow-agenda-title", task.title);
       if (task.completed) title.addClass("is-completed");
       title.addEventListener("click", () => this.openTaskDetail(task));
+      title.dataset.pomodoroTask = task.id;
       this.bindCalendarDrag(title, task);
       row.append(check, title);
       list.appendChild(row);
@@ -1730,6 +1770,7 @@ class DailyFlowView extends ItemView {
         for (const date of days) {
           const slot = createEl("button", "daily-flow-week-time-cell");
           slot.dataset.date = date;
+          slot.dataset.time = clock(hour * 60);
           slot.setAttribute("aria-label", date + " " + clock(hour * 60));
           slot.addEventListener("click", () => this.openTaskModal({ dueDate: date, anchor: slot.getBoundingClientRect() }));
           timeGrid.appendChild(slot);
@@ -2206,6 +2247,7 @@ class DailyFlowView extends ItemView {
     }
     this.activeTaskComposer = {
       anchor: task.anchor,
+      schedule: task.schedule,
       title: "",
       dueDate: task.dueDate || core.formatLocalDate(new Date()),
       note: "",
@@ -2825,6 +2867,7 @@ class DailyFlowView extends ItemView {
     let start = schedule?.start || "";
     let end = schedule?.end || "";
     let saving = Promise.resolve();
+    let refreshCalendar = false;
     const picker = createEl("div", "daily-flow-detail-date-picker");
     picker.setAttribute("aria-label", "选择日期和时间");
     let month = core.parseLocalDate(dueDate) || new Date();
@@ -2835,6 +2878,7 @@ class DailyFlowView extends ItemView {
       }
       const timing = date && start ? { ...schedule, start, end,
         zone: schedule?.zone || Intl.DateTimeFormat().resolvedOptions().timeZone } : null;
+      refreshCalendar = keepOpen && this.section === "calendar" && !this.activeTaskDetailId && !this.activeTaskComposer;
       if (!keepOpen) this.closeFloatingPopup?.();
       saving = saving.then(() => onSelect(date, timing, keepOpen)).catch(() => {
         new Notice("日期和时间未保存，请重试。");
@@ -2912,7 +2956,13 @@ class DailyFlowView extends ItemView {
       picker.append(shortcuts, header, grid, times, actions);
     };
     draw();
-    this.showFloatingPopup(picker, anchor);
+    this.showFloatingPopup(picker, anchor, false, () => {
+      if (!refreshCalendar) return;
+      const main = this.containerEl.querySelector(".daily-flow-main.is-calendar");
+      saving.then(() => {
+        if (main?.isConnected && !this.closeFloatingPopup) this.render();
+      });
+    });
   }
 
   taskDetailDateLabel(task) {
@@ -3000,6 +3050,7 @@ class DailyFlowView extends ItemView {
   }
 
   styleCalendarTask(button, task) {
+    button.dataset.pomodoroTask = task.id;
     button.title = task.title + scheduleLabel(task.schedule);
     button.replaceChildren(createEl("span", "daily-flow-bar-title", task.title));
     if (task.schedule) button.appendChild(createEl("time", "", task.schedule.start));
@@ -4166,6 +4217,7 @@ function appendPomodoroCount(parent, count) {
   icon.draggable = false;
   badge.prepend(icon);
   parent.appendChild(badge);
+  return badge;
 }
 
 function createButton(icon, label, active) {

@@ -2962,7 +2962,17 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   margin-left: auto;
   padding-right: 4px;
 }
-.daily-flow-shell:not(.daily-flow-mobile) .is-calendar .daily-flow-pomodoro-count {
+.daily-flow-main.is-calendar [data-pomodoro-task] .daily-flow-pomodoro-count {
+  margin-left: 2px;
+  font-size: 11px;
+  color: inherit;
+  cursor: pointer;
+}
+.daily-flow-main.is-calendar [data-pomodoro-task] .daily-flow-pomodoro-count img {
+  width: 11px;
+  height: 11px;
+}
+.daily-flow-shell:not(.daily-flow-mobile) .is-calendar [data-pomodoro-date] .daily-flow-pomodoro-count {
   order: -1;
   margin: 0;
 }
