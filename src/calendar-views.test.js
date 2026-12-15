@@ -110,3 +110,55 @@ test("mobile week layout is local, and swipes move a full week without hijacking
   assert.match(source, /row\.setAttribute\("aria-pressed", String\(first === days\[0\]\)\)/);
   assert.match(styles, /\.daily-flow-week-overview\s*{[^}]*grid-template-columns: repeat\(2,/);
 });
+
+test("calendar badges count only tomatoes completed on the scheduled date, including after rescheduling", () => {
+  const { focusByDate, timedEntries } = require("./calendar-layout");
+  const tasks = [{ title: "报告", id: "a", dueDate: "2026-12-14", schedule: { start: "10:00" } },
+    { title: "报告", id: "b", dueDate: "2026-12-14" }];
+  const session = { taskId: "a", mode: "pomodoro", completed: true,
+    startedAt: "2026-12-14T10:00:00", endedAt: "2026-12-14T10:25:00" };
+  const focusSessions = [session, { ...session, startedAt: "2026-12-15T10:00:00", endedAt: "2026-12-15T10:25:00" },
+    { ...session, completed: false }, { ...session, mode: "stopwatch" },
+    { ...session, taskId: null, allocations: [{ taskId: "b", seconds: 1500 }] }, { ...session, taskId: null }];
+  const days = focusByDate({ tasks, focusSessions });
+  const monday = days.get("2026-12-14");
+  assert.equal(monday.length, 1);
+  assert.equal(monday[0].freeSessions.length, 1);
+  assert.equal(timedEntries(tasks, monday).length, 1);
+  assert.equal(days.get("2026-12-15")?.length || 0, 0);
+  const { countPomodoros } = require("./core");
+  const { byDate, byScheduledTask } = countPomodoros(focusSessions, tasks);
+  assert.deepEqual([...byScheduledTask], [["a", 1], ["b", 1]]);
+  assert.equal(byDate.get("2026-12-14"), 3);
+  assert.equal(byDate.get("2026-12-15"), 1);
+  tasks[0].dueDate = "2026-12-16";
+  const moved = countPomodoros(focusSessions, tasks);
+  assert.equal(moved.byScheduledTask.has("a"), false);
+  assert.deepEqual(moved.byDate, byDate);
+  const overnight = { ...session, startedAt: "2026-12-15T23:50:00", endedAt: "2026-12-16T00:15:00" };
+  assert.equal(countPomodoros([...focusSessions, overnight], tasks).byScheduledTask.get("a"), 1);
+});
+
+test("calendar right click opens the existing task menu without opening its editor or consuming long presses", () => {
+  const pluginModule = { exports: {} };
+  require("node:vm").runInNewContext(source + "\nmodule.exports.View = DailyFlowView;", {
+    module: pluginModule,
+    require: name => name === "obsidian" ? {
+      ItemView: class {}, Modal: class {}, Plugin: class {}, PluginSettingTab: class {}
+    } : require(name)
+  });
+  const view = Object.create(pluginModule.exports.View.prototype);
+  view.section = "calendar";
+  view.plugin = { data: { tasks: [{ id: "a" }] } };
+  let menus = 0;
+  view.renderTaskContextMenu = () => menus++;
+  const event = { target: { closest: selector => selector === "[data-pomodoro-task]" ? { dataset: { pomodoroTask: "a" } } : null },
+    clientX: 12, clientY: 55, preventDefault() {}, stopPropagation() {} };
+  view.openCalendarContextMenu({ ...event, pointerType: "touch" });
+  assert.equal(menus, 0);
+  view.openCalendarContextMenu(event);
+  assert.equal(menus, 1);
+  assert.equal(view.contextMenuTaskId, "a");
+  assert.equal(view.contextMenuPosition.y, 55);
+  assert.equal(view.activeTaskDetailId, undefined);
+});

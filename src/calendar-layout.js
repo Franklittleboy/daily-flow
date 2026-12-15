@@ -1,4 +1,4 @@
-const { formatLocalDate } = require("./core");
+const { formatLocalDate, focusTaskId } = require("./core");
 
 function minutes(time) {
   const [h, m] = time.split(":").map(Number);
@@ -27,8 +27,9 @@ function focusByDate(data) {
     const start = date.getHours() * 60 + date.getMinutes();
     const elapsed = Math.round((Date.parse(session.endedAt) - date.getTime()) / 60000);
     if (!days.has(day)) days.set(day, []);
-    const part = session.allocations?.find(item => item.taskId);
-    const taskId = session.taskId || part?.taskId;
+    const taskId = focusTaskId(session);
+    // A scheduled task already has a calendar bar, even after a date change.
+    if (tasks.get(taskId)?.dueDate) continue;
     if (!taskId) {
       if (!freeByDay.has(day)) {
         const summary = { session, start, title: "自由专注", completed: true, freeSessions: [] };

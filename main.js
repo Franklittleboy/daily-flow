@@ -30768,18 +30768,30 @@ var require_core = __commonJS({
       });
       return next;
     }
-    function countPomodoros(sessions) {
+    function focusTaskId(session) {
+      return session.taskId || session.allocations?.find((part) => part.taskId)?.taskId;
+    }
+    function pomodoroDate(session) {
+      if (!session.completed || session.mode && session.mode !== "pomodoro") return null;
+      const end = new Date(session.endedAt);
+      return Number.isFinite(end.getTime()) ? formatLocalDate(end) : null;
+    }
+    function countPomodoros(sessions, tasks = []) {
+      const dueDates = new Map(tasks.map((task) => [task.id, task.dueDate]));
+      const byScheduledTask = /* @__PURE__ */ new Map();
       const byDate = /* @__PURE__ */ new Map();
       let total = 0;
       for (const session of sessions) {
-        if (!session.completed || session.mode && session.mode !== "pomodoro") continue;
-        const end = new Date(session.endedAt);
-        if (!Number.isFinite(end.getTime())) continue;
-        const date = formatLocalDate(end);
+        const date = pomodoroDate(session);
+        if (!date) continue;
         byDate.set(date, (byDate.get(date) || 0) + 1);
+        const taskId = focusTaskId(session);
+        if (taskId && dueDates.get(taskId) === date) {
+          byScheduledTask.set(taskId, (byScheduledTask.get(taskId) || 0) + 1);
+        }
         total++;
       }
-      return { byDate, total };
+      return { byDate, byScheduledTask, total };
     }
     function updateSettings(data, changes) {
       const next = cloneData(data);
@@ -30812,6 +30824,8 @@ var require_core = __commonJS({
       getNextDaysTasks,
       groupInboxTasks,
       createFocusSession,
+      focusTaskId,
+      pomodoroDate,
       countPomodoros,
       updateSettings
     };
@@ -31211,7 +31225,7 @@ var require_focus_trend = __commonJS({
 // src/calendar-layout.js
 var require_calendar_layout = __commonJS({
   "src/calendar-layout.js"(exports2, module2) {
-    var { formatLocalDate } = require_core();
+    var { formatLocalDate, focusTaskId } = require_core();
     function minutes(time) {
       const [h, m] = time.split(":").map(Number);
       return h * 60 + m;
@@ -31236,8 +31250,8 @@ var require_calendar_layout = __commonJS({
         const start = date.getHours() * 60 + date.getMinutes();
         const elapsed = Math.round((Date.parse(session.endedAt) - date.getTime()) / 6e4);
         if (!days.has(day)) days.set(day, []);
-        const part = session.allocations?.find((item) => item.taskId);
-        const taskId = session.taskId || part?.taskId;
+        const taskId = focusTaskId(session);
+        if (tasks.get(taskId)?.dueDate) continue;
         if (!taskId) {
           if (!freeByDay.has(day)) {
             const summary = { session, start, title: "\u81EA\u7531\u4E13\u6CE8", completed: true, freeSessions: [] };
@@ -35336,6 +35350,7 @@ var DailyFlowView = class extends ItemView {
     this.closeFloatingPopup?.();
     this.contextMenuTaskId = task.id;
     this.contextMenuPosition = { x: event.clientX, y: event.clientY };
+    if (this.section === "calendar") return this.renderTaskContextMenu();
     this.activeTaskDetailId = task.id;
     this.render();
   }
@@ -35537,6 +35552,7 @@ var DailyFlowView = class extends ItemView {
     }
     this.calendarRecordCount = this.plugin.data.focusSessions.length;
     this.calendarFocus = focusByDate(this.plugin.data);
+    if (!Platform.isMobile) main.addEventListener("contextmenu", (event) => this.openCalendarContextMenu(event));
     const titleDate = !Platform.isMobile && this.calendarMode === "month" ? core.addDays(this.anchorDate, 14) : Platform.isMobile && this.calendarMode === "week" ? this.mobileWeekMonth : this.anchorDate;
     const title = Platform.isMobile && titleDate.getFullYear() === (/* @__PURE__ */ new Date()).getFullYear() ? titleDate.toLocaleDateString("zh-CN", { month: "long" }) : `${titleDate.getFullYear()}\u5E74${titleDate.getMonth() + 1}\u6708`;
     const heading = !Platform.isMobile && this.calendarMode === "week" ? title + " \xB7 \u7B2C" + this.isoWeekNumber(core.addDays(titleDate, 3)) + "\u5468" : title;
@@ -35548,15 +35564,50 @@ var DailyFlowView = class extends ItemView {
     } else {
       this.renderWeek(main);
     }
-    this.updateCalendarPomodoros();
     this.renderMonthDayList(main);
+    this.updateCalendarPomodoros();
     this.renderTaskDetail(main, "popover");
   }
+  openCalendarContextMenu(event) {
+    if (event.defaultPrevented || event.pointerType === "touch" || event.target.closest(".daily-flow-calendar-focus, .daily-flow-more-button")) return;
+    const bar = event.target.closest("[data-pomodoro-task]");
+    if (bar) {
+      const task = this.plugin.data.tasks.find((item) => item.id === bar.dataset.pomodoroTask);
+      if (task) this.openTaskContextMenu(task, event);
+      return;
+    }
+    const cell = event.target.closest(".daily-flow-day-cell, .daily-flow-week-column, .daily-flow-week-time-cell");
+    if (!cell) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.closeFloatingPopup?.();
+    const anchor = cell.getBoundingClientRect();
+    const schedule = cell.dataset.time ? { start: cell.dataset.time, end: "" } : null;
+    const menu = createEl("div", "daily-flow-task-context-menu");
+    const add = createEl("button", "daily-flow-context-item");
+    add.append(getIcon("plus"), createEl("span", "", "\u6DFB\u52A0\u4EFB\u52A1" + scheduleLabel(schedule)));
+    add.addEventListener("click", () => this.openTaskModal({ dueDate: cell.dataset.date, schedule, anchor }));
+    menu.appendChild(add);
+    this.showFloatingPopup(menu, { left: event.clientX, top: event.clientY, bottom: event.clientY });
+  }
   updateCalendarPomodoros() {
-    const { byDate } = core.countPomodoros(this.plugin.data.focusSessions);
-    for (const line of this.containerEl.querySelectorAll("[data-pomodoro-date]")) {
+    const { tasks, focusSessions } = this.plugin.data;
+    const { byDate, byScheduledTask } = core.countPomodoros(focusSessions, tasks);
+    for (const line of this.containerEl.querySelectorAll("[data-pomodoro-date], [data-pomodoro-task]")) {
       line.querySelector(".daily-flow-pomodoro-count")?.remove();
-      appendPomodoroCount(line, byDate.get(line.dataset.pomodoroDate));
+      const { pomodoroDate: date, pomodoroTask: taskId } = line.dataset;
+      const badge = appendPomodoroCount(line, taskId ? byScheduledTask.get(taskId) : byDate.get(date));
+      if (!badge) continue;
+      badge.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const day = date || tasks.find((task) => task.id === taskId)?.dueDate;
+        const list = createEl("div", "daily-flow-free-records");
+        for (const session of focusSessions) {
+          if (core.pomodoroDate(session) !== day || taskId && core.focusTaskId(session) !== taskId) continue;
+          list.appendChild(this.renderFocusRecord(session));
+        }
+        this.showFloatingPopup(list, badge);
+      });
     }
   }
   renderMonth(main) {
@@ -35724,6 +35775,7 @@ var DailyFlowView = class extends ItemView {
       const title = createEl("button", "daily-flow-agenda-title", task.title);
       if (task.completed) title.addClass("is-completed");
       title.addEventListener("click", () => this.openTaskDetail(task));
+      title.dataset.pomodoroTask = task.id;
       this.bindCalendarDrag(title, task);
       row.append(check, title);
       list.appendChild(row);
@@ -35889,6 +35941,7 @@ var DailyFlowView = class extends ItemView {
         for (const date of days) {
           const slot = createEl("button", "daily-flow-week-time-cell");
           slot.dataset.date = date;
+          slot.dataset.time = clock(hour * 60);
           slot.setAttribute("aria-label", date + " " + clock(hour * 60));
           slot.addEventListener("click", () => this.openTaskModal({ dueDate: date, anchor: slot.getBoundingClientRect() }));
           timeGrid.appendChild(slot);
@@ -36334,6 +36387,7 @@ var DailyFlowView = class extends ItemView {
     }
     this.activeTaskComposer = {
       anchor: task.anchor,
+      schedule: task.schedule,
       title: "",
       dueDate: task.dueDate || core.formatLocalDate(/* @__PURE__ */ new Date()),
       note: "",
@@ -36914,6 +36968,7 @@ var DailyFlowView = class extends ItemView {
     let start = schedule?.start || "";
     let end = schedule?.end || "";
     let saving = Promise.resolve();
+    let refreshCalendar = false;
     const picker = createEl("div", "daily-flow-detail-date-picker");
     picker.setAttribute("aria-label", "\u9009\u62E9\u65E5\u671F\u548C\u65F6\u95F4");
     let month = core.parseLocalDate(dueDate) || /* @__PURE__ */ new Date();
@@ -36928,6 +36983,7 @@ var DailyFlowView = class extends ItemView {
         end,
         zone: schedule?.zone || Intl.DateTimeFormat().resolvedOptions().timeZone
       } : null;
+      refreshCalendar = keepOpen && this.section === "calendar" && !this.activeTaskDetailId && !this.activeTaskComposer;
       if (!keepOpen) this.closeFloatingPopup?.();
       saving = saving.then(() => onSelect(date, timing, keepOpen)).catch(() => {
         new Notice("\u65E5\u671F\u548C\u65F6\u95F4\u672A\u4FDD\u5B58\uFF0C\u8BF7\u91CD\u8BD5\u3002");
@@ -37012,7 +37068,13 @@ var DailyFlowView = class extends ItemView {
       picker.append(shortcuts, header, grid, times, actions);
     };
     draw();
-    this.showFloatingPopup(picker, anchor);
+    this.showFloatingPopup(picker, anchor, false, () => {
+      if (!refreshCalendar) return;
+      const main = this.containerEl.querySelector(".daily-flow-main.is-calendar");
+      saving.then(() => {
+        if (main?.isConnected && !this.closeFloatingPopup) this.render();
+      });
+    });
   }
   taskDetailDateLabel(task) {
     if (!task.dueDate) {
@@ -37094,6 +37156,7 @@ var DailyFlowView = class extends ItemView {
     });
   }
   styleCalendarTask(button, task) {
+    button.dataset.pomodoroTask = task.id;
     button.title = task.title + scheduleLabel(task.schedule);
     button.replaceChildren(createEl("span", "daily-flow-bar-title", task.title));
     if (task.schedule) button.appendChild(createEl("time", "", task.schedule.start));
@@ -38149,6 +38212,7 @@ function appendPomodoroCount(parent, count) {
   icon.draggable = false;
   badge.prepend(icon);
   parent.appendChild(badge);
+  return badge;
 }
 function createButton(icon, label, active) {
   const button = createEl("button", "daily-flow-icon-button");
