@@ -24,7 +24,7 @@ function fixture() {
       windows.push(this);
     }
     removeMenu() {}
-    setVisibleOnAllWorkspaces() {}
+    setVisibleOnAllWorkspaces(visible, options) { this.workspaces = { visible, ...options }; }
     async loadURL(url) { this.html = decodeURIComponent(url); }
     showInactive() { this.shown = true; }
     isDestroyed() { return Boolean(this.destroyed); }
@@ -60,6 +60,36 @@ const task = {
 };
 const start = Date.parse("2026-12-13T00:02:00+08:00");
 const flush = () => new Promise(resolve => setImmediate(resolve));
+
+test("Mac reminders use a compact panel over full-screen spaces without entering full screen", async t => {
+  t.mock.property(process, "platform", "darwin");
+  const { reminders, windows } = fixture();
+  reminders.check([task], start - 300000);
+  await flush();
+  const [win] = windows;
+  assert.equal(win.options.type, "panel");
+  assert.equal(win.options.fullscreen, false);
+  assert.equal(win.options.fullscreenable, false);
+  assert.equal(win.options.width, 356);
+  assert.equal(win.options.height, 111);
+  assert.equal(win.workspaces.visible, true);
+  assert.equal(win.workspaces.visibleOnFullScreen, true);
+  assert.equal(win.shown, true);
+  reminders.close();
+});
+
+test("Windows reminders keep their regular always-on-top window", async t => {
+  t.mock.property(process, "platform", "win32");
+  const { reminders, windows } = fixture();
+  reminders.check([task], start - 300000);
+  await flush();
+  const [win] = windows;
+  assert.equal(win.options.type, undefined);
+  assert.equal(win.workspaces, undefined);
+  assert.equal(win.options.alwaysOnTop, true);
+  assert.equal(win.shown, true);
+  reminders.close();
+});
 
 test("desktop reminder starts five minutes early across midnight, opens the task, and survives restart without duplicates", async () => {
   const { reminders, windows, options, opened } = fixture();

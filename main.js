@@ -33152,7 +33152,9 @@ var require_desktop_task_reminders = __commonJS({
           const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
           const width = Math.min(356, workArea.width);
           const height = Math.min(264, 62 + reminders.length * 49, workArea.height);
+          const isMac = process.platform === "darwin";
           win = new remote.BrowserWindow({
+            ...isMac ? { type: "panel", fullscreen: false, fullscreenable: false } : {},
             x: workArea.x + Math.max(0, workArea.width - width - 16),
             y: workArea.y + Math.min(16, workArea.height - height),
             width,
@@ -33169,7 +33171,7 @@ var require_desktop_task_reminders = __commonJS({
           });
           this.win = win;
           win.removeMenu();
-          if (process.platform === "darwin") {
+          if (isMac) {
             win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
           }
           win.once("closed", () => {
