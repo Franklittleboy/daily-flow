@@ -3445,7 +3445,7 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   background: transparent;
   box-shadow: none;
 }
-.daily-flow-mobile :is(.daily-flow-week-overview, .daily-flow-week-viewport) {
+.daily-flow-mobile :is(.daily-flow-week-overview, .daily-flow-week-viewport, .daily-flow-week-track) {
   touch-action: pan-y pinch-zoom;
   overflow-x: hidden;
   background: var(--mobile-page);
@@ -3468,6 +3468,28 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
 }
 .daily-flow-mobile .daily-flow-week-overview > :nth-child(odd) { border-right: 1px solid var(--daily-flow-line); }
 .daily-flow-week-mini { display: flex; flex-direction: column; }
+.daily-flow-mobile .daily-flow-week-caption [data-holiday] { margin-right: 12px; }
+.daily-flow-root .daily-flow-mobile .daily-flow-week-caption [data-holiday]::after {
+  right: -12px;
+  top: -4px;
+}
+.daily-flow-mobile .daily-flow-week-lane .daily-flow-subscribed-event .daily-flow-bar-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.daily-flow-root .daily-flow-mobile .daily-flow-week-mini [data-holiday]::after {
+  top: -3px;
+  right: -2px;
+  width: 9px;
+  height: 9px;
+  font: 7px/9px var(--font-interface);
+}
+.daily-flow-mobile .daily-flow-agenda-list .daily-flow-subscribed-event {
+  width: 100%;
+  height: 28px;
+  max-height: 28px;
+}
+.daily-flow-root .daily-flow-mobile .is-today .daily-flow-date-line .daily-flow-festival { color: white; }
 .daily-flow-root .daily-flow-mobile .daily-flow-week-mini .daily-flow-week-strip {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
@@ -3600,7 +3622,7 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
 .daily-flow-mobile .daily-flow-month-grid { min-width: 0; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .daily-flow-mobile :is(.daily-flow-month-weekdays, .daily-flow-month-viewport, .daily-flow-weekday, .daily-flow-day-cell) { border: 0; }
 .daily-flow-mobile .daily-flow-month-viewport { overflow-x: hidden; }
-.daily-flow-mobile .daily-flow-month-grid:not(.has-day-agenda) { margin-bottom: 72px; }
+.daily-flow-mobile .daily-flow-month-viewport:not(:has(.has-day-agenda)) { margin-bottom: 72px; }
 .daily-flow-mobile .daily-flow-day-cell { padding: 3px 1px; }
 .daily-flow-mobile .daily-flow-month-grid.has-day-agenda {
   height: 100%;

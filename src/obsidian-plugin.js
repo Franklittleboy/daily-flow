@@ -1692,6 +1692,7 @@ class DailyFlowView extends ItemView {
       row.append(check, title);
       list.appendChild(row);
     }
+    for (const entry of this.subscribedEvents?.(date) || []) list.appendChild(this.subscriptionBar(entry));
     if (!list.childElementCount) {
       const empty = createEl("div", "daily-flow-agenda-empty");
       empty.append(getIcon("calendar-days"), createEl("span", "", "这一天没有待办或专注记录"));
@@ -1749,6 +1750,7 @@ class DailyFlowView extends ItemView {
         const number = createEl("span", "", String(Number(cell.date.slice(8))));
         if (!cell.inMonth) number.addClass("is-muted");
         if (core.isToday(cell.date)) number.addClass("is-today");
+        this.plugin.subscriptions?.decorate(number, cell.date);
         row.appendChild(number);
       }
       row.addEventListener("click", () => {
@@ -1767,6 +1769,7 @@ class DailyFlowView extends ItemView {
       if (core.isToday(date)) label.addClass("is-today");
       const note = index === 0 ? this.isoWeekNumber(core.addDays(this.anchorDate, 3)) + "周" : core.formatLunarDay(date);
       label.append(createEl("span", "", this.weekdayLabelForDate(date)), createEl("small", "", String(Number(date.slice(8)))), createEl("small", "daily-flow-week-note", note));
+      this.plugin.subscriptions?.decorate(label.children[1], date, label.lastElementChild);
       day.appendChild(label);
       for (const task of this.tasksForDate(date)) {
         const bar = createEl("button", "daily-flow-week-task");
@@ -1779,6 +1782,7 @@ class DailyFlowView extends ItemView {
       }
       for (const entry of this.calendarFocus.get(date) || []) day.appendChild(this.focusBar(entry));
       day.addEventListener("click", () => this.openTaskModal({ dueDate: date, anchor: day.getBoundingClientRect() }));
+      for (const entry of this.subscribedEvents?.(date) || []) day.appendChild(this.subscriptionBar(entry));
       overview.appendChild(day);
     }
     this.bindWeekSwipe(overview);
