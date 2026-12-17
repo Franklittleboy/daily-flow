@@ -103,7 +103,9 @@ function mountAgendaPanel(el, send) {
       button.type = "button";
       button.classList.toggle("muted", !cell.inMonth);
       button.classList.toggle("has-activity", activity.has(cell.date));
-      button.setAttribute("aria-label", cell.date);
+      if (cell.mark) button.dataset.holiday = cell.mark;
+      if (cell.festival) button.classList.add("festival");
+      button.setAttribute("aria-label", [cell.date, cell.mark, cell.festival].filter(Boolean).join(" "));
       button.setAttribute("aria-pressed", String(cell.date === selectedDate));
       if (cell.date === data.today) button.setAttribute("aria-current", "date");
       button.append(node("span", String(Number(cell.date.slice(8)))), node("small", cell.lunar));
@@ -219,6 +221,9 @@ const agendaStyles = `
 #calendar-grid { flex:none; display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); column-gap:2px; row-gap:2px; margin-bottom:12px; }
 .weekday { text-align:center; color:var(--muted); font-size:11px; line-height:21px; }
 .calendar-day { position:relative; display:grid; align-content:center; justify-items:center; padding:0; height:32px; line-height:1; border-radius:7px; font-size:13px; }
+.calendar-day[data-holiday]::before { content:attr(data-holiday); position:absolute; top:0; right:0; background:#09ce9c; color:white; width:10px; height:10px; border-radius:50%; font:8px/10px sans-serif; }
+.calendar-day[data-holiday="班"]::before { background:#ff7270; }
+.calendar-day.festival[aria-pressed=false] small { color:#09ce90; }
 .calendar-day small { font-size:9px; margin-top:2px; }
 .calendar-day[aria-current=date] { color:var(--accent-ink); box-shadow:inset 0 0 0 1px var(--accent); }
 .calendar-day[aria-pressed=true] { background:var(--accent); color:#fff; }

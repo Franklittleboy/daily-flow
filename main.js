@@ -32771,7 +32771,7 @@ button{cursor:pointer;border:0;background:transparent;padding:0} button,input,#l
 .info{display:flex;align-items:flex-start;flex-direction:column;min-width:0;gap:2px} #binding,#label{color:var(--muted);font-size:11px} #binding{max-width:100%;display:flex;align-items:center}
 #binding svg{flex:none;width:11px;height:11px} #taskName{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 #time{font-size:20px;font-variant-numeric:tabular-nums} .complete #time{font-size:16px} #wait{font-size:11px;color:var(--muted);border:1px dashed var(--muted);border-radius:10px;padding:0 5px;font-variant-numeric:tabular-nums}
-#tomato{width:32px;height:32px;flex:none} .resting{--rest:#00b68d} .resting #ring{--blue:var(--rest)} .resting #time,.resting #label{color:var(--rest)} #message{position:absolute;bottom:0;left:0;background:Canvas;color:#b34242;font-size:11px}
+#tomato{width:32px;height:32px;flex:none} .resting{--rest:#0cce9b} .resting #ring{--blue:var(--rest)} .resting #time,.resting #label{color:var(--rest)} #message{position:absolute;bottom:0;left:0;background:Canvas;color:#b34242;font-size:11px}
 #picker{height:calc(100vh - 74px);display:flex;flex-direction:column;padding:8px 12px;border-top:1px solid var(--line);gap:7px}
 nav{display:flex;justify-content:center;gap:4px;position:relative} nav button{padding:4px 12px;border-radius:14px;color:var(--muted)}
 nav [aria-pressed=true]{background:color-mix(in srgb,var(--blue) 11%,Canvas);color:var(--blue)} #back{position:absolute;right:0;padding:4px}
@@ -33367,7 +33367,9 @@ var require_mac_agenda_panel = __commonJS({
           button.type = "button";
           button.classList.toggle("muted", !cell.inMonth);
           button.classList.toggle("has-activity", activity.has(cell.date));
-          button.setAttribute("aria-label", cell.date);
+          if (cell.mark) button.dataset.holiday = cell.mark;
+          if (cell.festival) button.classList.add("festival");
+          button.setAttribute("aria-label", [cell.date, cell.mark, cell.festival].filter(Boolean).join(" "));
           button.setAttribute("aria-pressed", String(cell.date === selectedDate));
           if (cell.date === data.today) button.setAttribute("aria-current", "date");
           button.append(node("span", String(Number(cell.date.slice(8)))), node("small", cell.lunar));
@@ -33484,6 +33486,9 @@ var require_mac_agenda_panel = __commonJS({
 #calendar-grid { flex:none; display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); column-gap:2px; row-gap:2px; margin-bottom:12px; }
 .weekday { text-align:center; color:var(--muted); font-size:11px; line-height:21px; }
 .calendar-day { position:relative; display:grid; align-content:center; justify-items:center; padding:0; height:32px; line-height:1; border-radius:7px; font-size:13px; }
+.calendar-day[data-holiday]::before { content:attr(data-holiday); position:absolute; top:0; right:0; background:#09ce9c; color:white; width:10px; height:10px; border-radius:50%; font:8px/10px sans-serif; }
+.calendar-day[data-holiday="\u73ED"]::before { background:#ff7270; }
+.calendar-day.festival[aria-pressed=false] small { color:#09ce90; }
 .calendar-day small { font-size:9px; margin-top:2px; }
 .calendar-day[aria-current=date] { color:var(--accent-ink); box-shadow:inset 0 0 0 1px var(--accent); }
 .calendar-day[aria-pressed=true] { background:var(--accent); color:#fff; }
@@ -33765,7 +33770,8 @@ var require_mac_focus_menu = __commonJS({
     var core2 = require_core();
     var { panelHtml } = require_mac_focus_panel();
     var MacFocusMenu2 = class {
-      constructor({ timer, getElectron, getData, setData, openMain, openSettings, onError }) {
+      constructor({ timer, getElectron, getData, setData, openMain, openSettings, onError, getHoliday }) {
+        this.getHoliday = getHoliday;
         Object.assign(this, { timer, getElectron, getData, setData, openMain, openSettings, onError });
         this.activePage = "focus";
         this.sessionId = null;
@@ -33839,7 +33845,10 @@ var require_mac_focus_menu = __commonJS({
             calendar: {
               label: `${month.getFullYear()}\u5E74${month.getMonth() + 1}\u6708`,
               weekStartsOn,
-              cells: cells.map((cell) => ({ ...cell, lunar: core2.formatLunarDay(cell.date) }))
+              cells: cells.map((cell) => {
+                const { mark, festival, term } = this.getHoliday?.(cell.date) || {};
+                return { ...cell, mark, festival, lunar: festival || term || core2.formatLunarDay(cell.date) };
+              })
             }
           };
           this.sentData = data;
@@ -34336,6 +34345,7 @@ var DailyFlowPlugin = class extends Plugin {
       };
       this.desktopFocus = Platform.isMacOS ? new MacFocusMenu({
         ...options,
+        getHoliday: (date) => this.subscriptions?.label(date),
         setData: (data2) => this.setDesktopTaskData(data2),
         openMain: (taskId) => this.openDesktopTask(taskId),
         openSettings: async () => {

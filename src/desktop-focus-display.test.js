@@ -223,3 +223,10 @@ test("picker restores the compact position unless the user moved it while expand
   display.resize(false);
   assert.deepEqual(bounds, { x: 50, y: 90, width: 200, height: 74 });
 });
+
+test("Windows break label, time and ring share the sampled rest color", () => {
+  const html = require("./windows-focus-panel").windowsPanelHtml(() => null);
+  assert.match(html, /\.resting\{--rest:#0cce9b\}/);
+  assert.match(html, /\.resting #ring\{--blue:var\(--rest\)\}/);
+  assert.match(html, /\.resting #time,\.resting #label\{color:var\(--rest\)\}/);
+});

@@ -143,7 +143,7 @@ button{cursor:pointer;border:0;background:transparent;padding:0} button,input,#l
 .info{display:flex;align-items:flex-start;flex-direction:column;min-width:0;gap:2px} #binding,#label{color:var(--muted);font-size:11px} #binding{max-width:100%;display:flex;align-items:center}
 #binding svg{flex:none;width:11px;height:11px} #taskName{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 #time{font-size:20px;font-variant-numeric:tabular-nums} .complete #time{font-size:16px} #wait{font-size:11px;color:var(--muted);border:1px dashed var(--muted);border-radius:10px;padding:0 5px;font-variant-numeric:tabular-nums}
-#tomato{width:32px;height:32px;flex:none} .resting{--rest:#00b68d} .resting #ring{--blue:var(--rest)} .resting #time,.resting #label{color:var(--rest)} #message{position:absolute;bottom:0;left:0;background:Canvas;color:#b34242;font-size:11px}
+#tomato{width:32px;height:32px;flex:none} .resting{--rest:#0cce9b} .resting #ring{--blue:var(--rest)} .resting #time,.resting #label{color:var(--rest)} #message{position:absolute;bottom:0;left:0;background:Canvas;color:#b34242;font-size:11px}
 #picker{height:calc(100vh - 74px);display:flex;flex-direction:column;padding:8px 12px;border-top:1px solid var(--line);gap:7px}
 nav{display:flex;justify-content:center;gap:4px;position:relative} nav button{padding:4px 12px;border-radius:14px;color:var(--muted)}
 nav [aria-pressed=true]{background:color-mix(in srgb,var(--blue) 11%,Canvas);color:var(--blue)} #back{position:absolute;right:0;padding:4px}

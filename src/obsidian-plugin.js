@@ -88,6 +88,7 @@ class DailyFlowPlugin extends Plugin {
       this.desktopFocus = Platform.isMacOS
         ? new MacFocusMenu({
           ...options,
+          getHoliday: date => this.subscriptions?.label(date),
           setData: data => this.setDesktopTaskData(data),
           openMain: taskId => this.openDesktopTask(taskId),
           openSettings: async () => {

@@ -3,7 +3,8 @@ const core = require("./core");
 const { panelHtml } = require("./mac-focus-panel");
 
 class MacFocusMenu {
-  constructor({ timer, getElectron, getData, setData, openMain, openSettings, onError }) {
+  constructor({ timer, getElectron, getData, setData, openMain, openSettings, onError, getHoliday }) {
+    this.getHoliday = getHoliday;
     Object.assign(this, { timer, getElectron, getData, setData, openMain, openSettings, onError });
     this.activePage = "focus";
     this.sessionId = null;
@@ -73,7 +74,10 @@ class MacFocusMenu {
         calendar: {
           label: `${month.getFullYear()}年${month.getMonth() + 1}月`,
           weekStartsOn,
-          cells: cells.map(cell => ({ ...cell, lunar: core.formatLunarDay(cell.date) }))
+          cells: cells.map(cell => {
+            const { mark, festival, term } = this.getHoliday?.(cell.date) || {};
+            return { ...cell, mark, festival, lunar: festival || term || core.formatLunarDay(cell.date) };
+          })
         }
       };
       this.sentData = data;
