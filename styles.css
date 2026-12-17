@@ -3399,7 +3399,7 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   background: transparent;
   box-shadow: none;
 }
-.daily-flow-mobile :is(.daily-flow-week-overview, .daily-flow-week-viewport) {
+.daily-flow-mobile :is(.daily-flow-week-overview, .daily-flow-week-viewport, .daily-flow-week-track) {
   touch-action: pan-y pinch-zoom;
   overflow-x: hidden;
   background: var(--mobile-page);
@@ -3576,7 +3576,7 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
 .daily-flow-mobile .daily-flow-month-grid { min-width: 0; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .daily-flow-mobile :is(.daily-flow-month-weekdays, .daily-flow-month-viewport, .daily-flow-weekday, .daily-flow-day-cell) { border: 0; }
 .daily-flow-mobile .daily-flow-month-viewport { overflow-x: hidden; }
-.daily-flow-mobile .daily-flow-month-grid:not(.has-day-agenda) { margin-bottom: 72px; }
+.daily-flow-mobile .daily-flow-month-viewport:not(:has(.has-day-agenda)) { margin-bottom: 72px; }
 .daily-flow-mobile .daily-flow-day-cell { padding: 3px 1px; }
 .daily-flow-mobile .daily-flow-month-grid.has-day-agenda {
   height: 100%;
