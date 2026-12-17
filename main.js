@@ -37484,6 +37484,7 @@ var DailyFlowView = class extends ItemView {
       for (const cell of core.getMonthGrid(month.getFullYear(), month.getMonth(), this.plugin.data.settings.weekStartsOn)) {
         const day = createEl("button", "daily-flow-date-picker-day", String(Number(cell.date.slice(8))));
         day.setAttribute("aria-label", cell.date);
+        this.plugin.subscriptions?.decorate(day, cell.date);
         day.setAttribute("aria-pressed", String(cell.date === dueDate));
         day.classList.toggle("is-muted", !cell.inMonth);
         day.classList.toggle("is-selected", cell.date === dueDate);
