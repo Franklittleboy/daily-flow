@@ -2311,6 +2311,11 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   font-size: 13px;
 }
 
+.daily-flow-root .daily-flow-date-picker-day[data-holiday]::after {
+  right: -1px;
+  top: 0;
+}
+
 .daily-flow-root .daily-flow-date-picker-day.is-muted {
   color: var(--text-faint);
 }
