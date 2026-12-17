@@ -162,3 +162,81 @@ test("calendar right click opens the existing task menu without opening its edit
   assert.equal(view.contextMenuPosition.y, 55);
   assert.equal(view.activeTaskDetailId, undefined);
 });
+
+test("scrolling across both calendar buffers keeps contiguous dates and a stable time of day", () => {
+  const core = require("./core");
+  const pluginModule = { exports: {} };
+  const fragment = () => ({ children: [], appendChild(node) { this.children.push(node); } });
+  require("node:vm").runInNewContext(source + "\nmodule.exports.View = DailyFlowView;", {
+    module: pluginModule, Date, document: { createDocumentFragment: fragment },
+    ResizeObserver: class { observe() {} },
+    require: name => name === "obsidian" ? {
+      Platform: {}, ItemView: class {}, Modal: class {}, Plugin: class {}, PluginSettingTab: class {}
+    } : require(name)
+  });
+  const view = new pluginModule.exports.View({}, { data: core.createEmptyData() });
+  const initial = new Date(2026, 11, 28);
+  const header = {};
+  const style = { setProperty() {} };
+  const viewport = {
+    isConnected: true, clientWidth: 752, offsetWidth: 752, clientHeight: 600, style,
+    previousElementSibling: { style: {} }, parentElement: { style, closest: () => viewport },
+    closest: () => viewport, querySelector: () => header,
+    addEventListener(type, fn) { if (type === "scroll") this.scroll = fn; }
+  };
+  view.calendarMode = "week";
+  view.anchorDate = initial;
+  view.weekScrollTop = 640;
+  const row = { clientWidth: 700, addEventListener() {} };
+  const days = view.getSlidingWeekPanels(initial).flatMap(date => view.getVisibleWeekDays(date));
+  view.setupWeekViewport(viewport, row, row, (incoming, shift) => {
+    if (shift > 0) {
+      days.splice(0, shift);
+      days.push(...incoming);
+    } else {
+      days.splice(shift);
+      days.unshift(...incoming);
+    }
+  });
+  for (const direction of [1, -1]) {
+    for (let i = 0; i < 12; i++) {
+      const expected = core.addDays(view.anchorDate, direction * 5);
+      viewport.scrollLeft += direction * 500;
+      viewport.scroll();
+      assert.equal(viewport.scrollTop, 640);
+      assert.equal(row.scrollLeft, viewport.scrollLeft);
+      assert.equal(view.anchorDate.getTime(), expected.getTime());
+      const index = viewport.scrollLeft / 100;
+      assert.deepEqual(days.slice(index, index + 7), view.getVisibleWeekDays(expected));
+    }
+  }
+
+  view.calendarMode = "month";
+  view.monthRowHeight = 120;
+  view.monthVisibleTaskCount = 3;
+  view.fillCalendarPomodoros = () => {};
+  const { cells, initialWeekIndex } = view.getSlidingMonthCells(initial);
+  const makeDay = ({ date }) => ({ dataset: { date }, classList: { toggle() {} } });
+  const grid = {
+    children: cells.map(makeDay),
+    get childElementCount() { return this.children.length; },
+    get firstElementChild() { return { ...this.children[0], remove: () => this.children.shift() }; },
+    get lastElementChild() { return { remove: () => this.children.pop() }; },
+    appendChild(part) { this.children.push(...part.children); },
+    prepend(part) { this.children.unshift(...part.children); }
+  };
+  viewport.firstElementChild = grid;
+  view.setupMonthViewport(viewport, initialWeekIndex, makeDay);
+  for (const direction of [-1, 1]) {
+    for (let i = 0; i < 20; i++) {
+      const expected = core.addDays(view.anchorDate, direction * 28);
+      viewport.scrollTop += direction * 480;
+      viewport.scroll();
+      assert.equal(view.anchorDate.getTime(), expected.getTime());
+      assert.equal(grid.childElementCount, cells.length);
+      const index = viewport.scrollTop / view.monthRowHeight * 7;
+      assert.equal(grid.children[index].dataset.date, core.formatLocalDate(expected));
+    }
+  }
+  assert.equal(view.anchorDate.getTime(), initial.getTime());
+});
