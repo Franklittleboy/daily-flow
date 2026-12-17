@@ -3763,3 +3763,39 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   background: var(--interactive-accent);
   text-decoration: none;
 }
+
+.daily-flow-root [data-holiday] {
+  position: relative;
+  overflow: visible;
+  flex-shrink: 0;
+}
+.daily-flow-root [data-holiday]::after {
+  content: attr(data-holiday);
+  position: absolute;
+  top: -2px;
+  right: -8px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  font: 400 8px/11px var(--font-interface);
+  text-align: center;
+  color: white;
+  background: #09ce9c;
+  pointer-events: none;
+}
+.daily-flow-root [data-holiday="班"]::after { background: #ff7270; }
+.daily-flow-shell:not(.daily-flow-mobile) .is-calendar [data-holiday] { margin-right: 9px; }
+.daily-flow-root .is-calendar .daily-flow-festival { color: #09ce90; }
+.daily-flow-root .is-calendar .daily-flow-subscribed-event {
+  color: var(--text-normal);
+  background: color-mix(in srgb, var(--daily-flow-accent) 14%, var(--background-primary));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--daily-flow-accent) 35%, transparent);
+}
+.daily-flow-subscription-info {
+  display: grid;
+  gap: 5px;
+  padding: 12px;
+  max-width: 280px;
+  overflow-wrap: anywhere;
+}
+.daily-flow-subscription-info small { color: var(--text-muted); }

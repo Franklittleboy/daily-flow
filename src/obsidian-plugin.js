@@ -8,6 +8,7 @@ const { bindTaskDrag } = require("./task-drag");
 const tomatoIcon = require("./focus-tomato");
 const { renderFocusTrend } = require("./focus-trend");
 const { scheduleAt, clock, focusByDate, timedEntries } = require("./calendar-layout");
+const { Subscriptions, HOLIDAYS } = require("./ical-subscriptions");
 const { GoogleCalendar, OutlookCalendar } = require("./google-calendar");
 const { FeishuCalendar } = require("./feishu-calendar");
 const { MobileFeishuCalendar, MobileOutlookCalendar } = require("./feishu-mobile");
@@ -186,6 +187,19 @@ class DailyFlowPlugin extends Plugin {
       this.registerInterval(window.setInterval(() => this.syncCalendars(), 60000));
       this.syncCalendars();
     }
+    this.subscriptions = new Subscriptions(this.app, requestUrl, () => {
+      for (const { view } of this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)) {
+        if (view.section === "calendar" && !view.activeTaskComposer && !view.activeTaskDetailId && !view.closeFloatingPopup) view.render();
+      }
+      if (this.desktopFocus && Platform.isMacOS) {
+        this.desktopFocus.sentMonth = false;
+        this.desktopFocus.update(this.focusTimer.snapshot());
+      }
+    });
+    const refresh = () => this.subscriptions.updateDue();
+    const interval = window.setInterval(refresh, 3600000);
+    this.register(() => window.clearInterval(interval));
+    refresh();
     this.addSettingTab(new DailyFlowSettingTab(this.app, this));
     if (this.desktopReminders) {
       const reminderInterval = timers.setInterval(() => this.desktopReminders.check(this.data.tasks), 5000);
@@ -196,6 +210,7 @@ class DailyFlowPlugin extends Plugin {
 
   onunload() {
     this.stopped = true;
+    this.subscriptions?.pending.clear();
     this.calendars?.forEach(calendar => calendar.close());
     this.desktopReminders?.close();
     this.desktopFocus?.close();
@@ -1425,8 +1440,29 @@ class DailyFlowView extends ItemView {
     this.renderTaskDetail(main, "popover");
   }
 
+  subscribedEvents(date) {
+    return this.plugin.subscriptions?.events.get(date) || [];
+  }
+
+  subscriptionBar(entry, style = "daily-flow-week-task") {
+    const bar = createEl("button", style + " daily-flow-subscribed-event");
+    const time = entry.start == null ? "全天" : clock(entry.start) + (entry.end == null ? "" : "–" + clock(entry.end));
+    bar.appendChild(createEl("span", "daily-flow-bar-title", entry.title));
+    if (entry.start != null) bar.appendChild(createEl("time", "", clock(entry.start)));
+    bar.title = [entry.title, entry.date, time, entry.calendar, "只读"].join(" · ");
+    bar.setAttribute("aria-label", bar.title);
+    bar.addEventListener("click", event => {
+      event.stopPropagation();
+      const card = createEl("div", "daily-flow-subscription-info");
+      card.append(createEl("div", "", entry.title), createEl("small", "", entry.date + " · " + time),
+        createEl("small", "", entry.calendar + " · 只读订阅"));
+      this.showFloatingPopup(card, bar);
+    });
+    return bar;
+  }
+
   openCalendarContextMenu(event) {
-    if (event.defaultPrevented || event.pointerType === "touch" || event.target.closest(".daily-flow-calendar-focus, .daily-flow-more-button")) return;
+    if (event.defaultPrevented || event.pointerType === "touch" || event.target.closest(".daily-flow-calendar-focus, .daily-flow-more-button, .daily-flow-subscribed-event")) return;
     const bar = event.target.closest("[data-pomodoro-task]");
     if (bar) {
       const task = this.plugin.data.tasks.find(item => item.id === bar.dataset.pomodoroTask);
@@ -1526,9 +1562,10 @@ class DailyFlowView extends ItemView {
       dateLine.appendChild(dayNumber);
       if (!Platform.isMobile && date.getDay() === 1) {
         dateLine.appendChild(createEl("span", "daily-flow-lunar", this.isoWeekNumber(date) + "周"));
-      } else if (lunar) {
+      } else if (lunar || this.plugin.subscriptions?.holidays.size) {
         dateLine.appendChild(createEl("span", "daily-flow-lunar", lunar));
       }
+      this.plugin.subscriptions?.decorate(dayNumber, cell.date, dateLine.querySelector(".daily-flow-lunar"));
       const add = createEl("button", "daily-flow-day-add", "＋");
       add.setAttribute("aria-label", "添加任务");
       add.addEventListener("click", (event) => {
@@ -1539,7 +1576,7 @@ class DailyFlowView extends ItemView {
       dayTop.appendChild(add);
       day.appendChild(dayTop);
 
-      const entries = [...this.tasksForDate(cell.date), ...(this.calendarFocus.get(cell.date) || [])];
+      const entries = [...this.tasksForDate(cell.date), ...(this.calendarFocus.get(cell.date) || []), ...this.subscribedEvents(cell.date)];
       const taskList = createEl("div", "daily-flow-day-task-list");
       const visibleCount = this.getVisibleMonthTaskCount();
       for (const [index, task] of entries.slice(0, visibleCount).entries()) {
@@ -1549,7 +1586,9 @@ class DailyFlowView extends ItemView {
           row = createEl("div", "daily-flow-day-overflow-row");
           taskList.appendChild(row);
         }
-        if (task.session) {
+        if (task.calendar) {
+          row.appendChild(this.subscriptionBar(task, "daily-flow-calendar-task"));
+        } else if (task.session) {
           row.appendChild(this.focusBar(task));
         } else {
           const bar = createEl("button", "daily-flow-calendar-task", task.title);
@@ -1775,9 +1814,10 @@ class DailyFlowView extends ItemView {
         title.dataset.pomodoroDate = date;
         title.appendChild(createEl("span", "daily-flow-week-day-number", String(Number(date.slice(8, 10)))));
         const lunar = core.formatLunarDay(date);
-        if (lunar) {
+        if (lunar || this.plugin.subscriptions?.holidays.size) {
           title.appendChild(createEl("span", "daily-flow-lunar", lunar));
         }
+        this.plugin.subscriptions?.decorate(title.firstElementChild, date, title.querySelector(".daily-flow-lunar"));
         title.addEventListener("click", (event) => {
           event.stopPropagation();
           this.openTaskModal({ dueDate: date, anchor: column.getBoundingClientRect() });
@@ -1797,6 +1837,9 @@ class DailyFlowView extends ItemView {
         }
         const free = this.calendarFocus.get(date)?.find(entry => entry.freeSessions);
         if (free) column.appendChild(this.focusBar(free));
+        for (const entry of this.subscribedEvents(date)) {
+          if (entry.start == null) column.appendChild(this.subscriptionBar(entry));
+        }
         column.addEventListener("click", () => this.openTaskModal({ dueDate: date, anchor: column.getBoundingClientRect() }));
         allDay.appendChild(column);
       }
@@ -1823,10 +1866,13 @@ class DailyFlowView extends ItemView {
         const lane = createEl("div", "daily-flow-week-lane");
         lane.dataset.date = date;
         lane.style.gridColumn = (index + 2) + " / " + (index + 3);
-        const entries = timedEntries(this.tasksForDate(date), this.calendarFocus.get(date) || []);
+        const timed = this.subscribedEvents(date).filter(item => item.start != null)
+          .map(item => ({ ...item, end: item.end ?? item.start + 1 }));
+        const entries = timedEntries(this.tasksForDate(date), [...(this.calendarFocus.get(date) || []), ...timed]);
         for (const entry of entries) {
           const { task, start, end, columns, column } = entry;
-          const bar = task ? createEl("button", "daily-flow-week-task", task.title) : this.focusBar(entry);
+          const bar = task ? createEl("button", "daily-flow-week-task", task.title)
+            : entry.calendar ? this.subscriptionBar(entry) : this.focusBar(entry);
           if (task) {
             this.styleCalendarTask(bar, task);
             bar.addEventListener("click", () => this.openTaskDetail(task, bar.getBoundingClientRect()));
@@ -3371,6 +3417,9 @@ class DailyFlowView extends ItemView {
     for (const entry of this.calendarFocus.get(this.activeMonthDayListDate) || []) {
       list.appendChild(this.focusBar(entry));
     }
+    for (const entry of this.subscribedEvents(this.activeMonthDayListDate)) {
+      list.appendChild(this.subscriptionBar(entry, "daily-flow-month-day-list-item"));
+    }
     card.appendChild(list);
     layer.appendChild(card);
     main.appendChild(layer);
@@ -4351,12 +4400,57 @@ class DailyFlowSettingTab extends PluginSettingTab {
     }
   }
 
+  showSubscriptions(container) {
+    const subscriptions = this.plugin.subscriptions;
+    const run = async (button, action) => {
+      button.setDisabled(true);
+      try { await action(); }
+      catch (error) { new Notice(error.message); }
+      finally { button.setDisabled(false); }
+      if (container.isConnected && !this.plugin.stopped) this.display();
+    };
+    container.createEl("h3", { text: "订阅日历" });
+    if (!subscriptions.feeds.some(feed => feed.url === HOLIDAYS)) {
+      new Setting(container).setName("中国节假日与调休")
+        .setDesc("从 ical.muhan.org 订阅，每周自动更新。仅本机显示休、班、节日和节气。")
+        .addButton(button => button.setButtonText("订阅").onClick(() => run(button, () => subscriptions.refresh(HOLIDAYS))));
+    }
+    for (const feed of subscriptions.feeds) {
+      const status = [
+        new URL(feed.url).hostname, feed.events.length + " 条",
+        "更新于 " + new Date(feed.updated).toLocaleString(),
+        feed.skipped ? "已跳过 " + feed.skipped + " 条不支持的日程" : "",
+        subscriptions.failed.has(feed.url) ? "更新失败，正在使用缓存" : ""
+      ].filter(Boolean).join(" · ");
+      new Setting(container).setName(feed.name).setDesc(status)
+        .addButton(button => button.setButtonText("刷新").onClick(() => run(button, () => subscriptions.refresh(feed.url))))
+        .addButton(button => button.setButtonText("退订").onClick(() => run(button, () => subscriptions.remove(feed.url))));
+    }
+    new Setting(container).setName("添加公开日历")
+      .setDesc("仅本机只读，每 6 小时更新。支持全天和定时日程，暂不展开重复规则。")
+      .addButton(button => button.setButtonText("添加订阅").onClick(() => {
+        const modal = new Modal(this.app);
+        modal.titleEl.setText("订阅公开日历");
+        let input;
+        new Setting(modal.contentEl).setName("ICS 地址")
+          .setDesc("仅使用可信的公开 HTTPS 或 webcal 地址。请勿粘贴含私人令牌的链接。")
+          .addText(field => { input = field.setPlaceholder("https://…").inputEl; });
+        new Setting(modal.contentEl).addButton(add => add.setCta().setButtonText("订阅").onClick(() => run(add, async () => {
+          await subscriptions.refresh(input.value);
+          modal.close();
+        })));
+        modal.open();
+      }));
+  }
+
   display() {
     const { containerEl } = this;
     containerEl.empty();
     containerEl.createEl("h2", { text: "DailyFlow" });
 
     this.plugin.calendars?.forEach(calendar => this.showCalendar(containerEl, calendar));
+    this.showSubscriptions(containerEl);
+    containerEl.createEl("h3", { text: "常规" });
 
     new Setting(containerEl)
       .setName("显示数据文件夹")

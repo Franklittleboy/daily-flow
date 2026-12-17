@@ -133,18 +133,30 @@ function createLunarFormatter() {
   }
 }
 
-function formatLunarDay(dateString, formatter = createLunarFormatter()) {
+function lunarParts(dateString, formatter) {
   const date = parseLocalDate(dateString);
   if (!date || !formatter || typeof formatter.formatToParts !== "function") {
-    return "";
+    return {};
   }
 
   const parts = formatter.formatToParts(date);
-  const month = parts.find((part) => part.type === "month")?.value || "";
-  const day = Number(parts.find((part) => part.type === "day")?.value);
+  let month = parts.find((part) => part.type === "month")?.value || "";
+  let day = Number(parts.find((part) => part.type === "day")?.value);
   if (!Number.isInteger(day) || day < 1 || day >= CHINESE_LUNAR_DAYS.length) {
-    return "";
+    return {};
   }
+  // Some ICU versions place the 2027 lunar new year one day late.
+  if (dateString >= "2027-02-06" && dateString < "2027-03-08") {
+    month = "正月";
+    day = daysBetween(new Date(2027, 1, 6), date) + 1;
+  }
+  return { month, day };
+}
+
+let lunarFormatter;
+function formatLunarDay(dateString, formatter = (lunarFormatter ??= createLunarFormatter())) {
+  const { month, day } = lunarParts(dateString, formatter);
+  if (!day) return "";
   return day === 1 ? month : CHINESE_LUNAR_DAYS[day];
 }
 
@@ -677,6 +689,8 @@ module.exports = {
   getWeekDays,
   getMonthGrid,
   formatLunarDay,
+  lunarParts,
+  createLunarFormatter,
   createEmptyData,
   normalizeData,
   createTask,
