@@ -184,3 +184,20 @@ test("phone task rows omit the repeated inbox label and narrow calendar cells fi
   assert.match(styles, /\.daily-flow-mobile \.daily-flow-calendar-task:has\(\.daily-flow-pomodoro-count\)\s*{[^}]*display: flex/);
   assert.match(styles, /\.daily-flow-week-lane \[data-pomodoro-task\] \.daily-flow-pomodoro-count { grid-area: 1 \/ 2/);
 });
+
+test("mobile Outlook requests tasks only on opt-in and requires both grants", async () => {
+  const { authorizeDevice } = require("./feishu-mobile");
+  const { OUTLOOK } = require("./google-calendar-auth");
+  const provider = { ...OUTLOOK, scope: OUTLOOK.scope + " https://graph.microsoft.com/Tasks.ReadWrite" };
+  const run = scope => authorizeDevice(async req => {
+    if (req.url === OUTLOOK.token) return { status: 200, json: {
+      access_token: "test", refresh_token: "test", expires_in: 3600, scope
+    } };
+    assert.equal(new URLSearchParams(req.body).get("scope"), provider.scope);
+    return { status: 200, json: { user_code: "code", device_code: "device", expires_in: 60,
+      verification_uri: "https://microsoft.com/devicelogin" } };
+  }, { client_id: "fixture" }, provider, new AbortController().signal, () => () => {}, async () => {});
+  await assert.rejects(run("Calendars.ReadWrite"), /Tasks.ReadWrite/);
+  await assert.rejects(run("Tasks.ReadWrite"), /日历读写/);
+  assert.ok((await run("Calendars.ReadWrite https://graph.microsoft.com/Tasks.ReadWrite")).access_token);
+});

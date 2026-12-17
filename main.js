@@ -32414,7 +32414,7 @@ var require_feishu_mobile = __commonJS({
       });
     }
     async function authorizeDevice(request, client, provider, signal, show, sleep = wait) {
-      const outlook = provider === OUTLOOK;
+      const outlook = provider.token === OUTLOOK.token;
       const name = outlook ? "Outlook" : "\u98DE\u4E66";
       const registration = "\u8BF7\u68C0\u67E5 Microsoft Entra \u5E94\u7528\u6CE8\u518C\uFF0C\u5728\u300C\u8EAB\u4EFD\u9A8C\u8BC1\u300D\u542F\u7528\u300C\u5141\u8BB8\u516C\u5171\u5BA2\u6237\u7AEF\u6D41\u300D\u5E76\u6388\u4E88 Calendars.ReadWrite \u59D4\u6258\u6743\u9650\u3002";
       const check = () => {
@@ -32502,6 +32502,9 @@ var require_feishu_mobile = __commonJS({
             if (!payload.access_token || !payload.refresh_token || !(payload.expires_in > 0) || !grants.some((scope) => scope === OUTLOOK.grant || scope === "https://graph.microsoft.com/" + OUTLOOK.grant)) {
               throw new Error("\u672A\u83B7\u5F97 Outlook \u65E5\u5386\u8BFB\u5199\u548C\u6301\u7EED\u8BBF\u95EE\u6388\u6743\uFF0C\u8BF7\u91CD\u65B0\u8FDE\u63A5\u3002");
             }
+            if (provider.scope.includes("Tasks.ReadWrite") && !grants.some((scope) => scope === "Tasks.ReadWrite" || scope === "https://graph.microsoft.com/Tasks.ReadWrite")) {
+              throw new Error("\u672A\u83B7\u5F97\u5FAE\u8F6F\u4EFB\u52A1\u8BFB\u5199\u6743\u9650\uFF0C\u8BF7\u6838\u5BF9 Tasks.ReadWrite \u6388\u6743\u3002");
+            }
             return payload;
           }
           if (payload.error === "invalid_client") throw new Error("\u98DE\u4E66\u5E94\u7528\u51ED\u8BC1\u65E0\u6548\uFF0C\u8BF7\u6838\u5BF9 App ID \u548C App Secret\u3002");
@@ -32581,8 +32584,8 @@ var require_feishu_mobile = __commonJS({
         await this.saveSecrets({ client });
         this.write("configured", true);
       }
-      authorizeClient(client) {
-        return authorizeDevice(this.request, client, this.provider, this.login.signal, this.showAuthorization);
+      authorizeClient(client, provider = this.provider) {
+        return authorizeDevice(this.request, client, provider, this.login.signal, this.showAuthorization);
       }
     };
     var MobileFeishuCalendar2 = onMobile(FeishuCalendar2);
