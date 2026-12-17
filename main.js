@@ -34983,17 +34983,20 @@ var DailyFlowView = class extends ItemView {
   }
   async onClose() {
     this.closed = true;
+    this.weekResizeObserver?.disconnect();
+    this.clearCalendarSnapTimer("week");
+    this.clearCalendarSnapTimer("month");
     this.stopComposerViewport?.();
     this.monthResizeObserver?.disconnect();
     this.closeFloatingPopup?.();
     this.destroyActiveMarkdownEditor();
   }
   render() {
-    const weekScroll = this.containerEl.querySelectorAll(".daily-flow-week-time-scroll");
-    if (weekScroll.length) {
-      const viewport = this.containerEl.querySelector(".daily-flow-week-viewport");
-      this.weekScrollTop = weekScroll[Math.round(viewport.scrollLeft / viewport.clientWidth)]?.scrollTop;
-    }
+    const weekScroll = this.containerEl.querySelector(".daily-flow-week-time-scroll");
+    if (weekScroll) this.weekScrollTop = weekScroll.scrollTop;
+    this.weekResizeObserver?.disconnect();
+    this.clearCalendarSnapTimer("week");
+    this.clearCalendarSnapTimer("month");
     this.stopComposerViewport?.();
     this.closeFloatingPopup?.();
     this.monthResizeObserver?.disconnect();
@@ -35888,9 +35891,8 @@ var DailyFlowView = class extends ItemView {
     this.calendarRecordCount = this.plugin.data.focusSessions.length;
     this.calendarFocus = focusByDate(this.plugin.data);
     if (!Platform.isMobile) main.addEventListener("contextmenu", (event) => this.openCalendarContextMenu(event));
-    const titleDate = !Platform.isMobile && this.calendarMode === "month" ? core.addDays(this.anchorDate, 14) : Platform.isMobile && this.calendarMode === "week" ? this.mobileWeekMonth : this.anchorDate;
-    const title = Platform.isMobile && titleDate.getFullYear() === (/* @__PURE__ */ new Date()).getFullYear() ? titleDate.toLocaleDateString("zh-CN", { month: "long" }) : `${titleDate.getFullYear()}\u5E74${titleDate.getMonth() + 1}\u6708`;
-    const heading = !Platform.isMobile && this.calendarMode === "week" ? title + " \xB7 \u7B2C" + this.isoWeekNumber(core.addDays(titleDate, 3)) + "\u5468" : title;
+    const titleDate = this.calendarMode === "month" ? this.visibleCalendarMonth() : Platform.isMobile ? this.mobileWeekMonth : this.anchorDate;
+    const heading = this.calendarHeading(titleDate);
     main.appendChild(this.renderHeader(heading, () => this.openTaskModal({ dueDate: core.formatLocalDate(this.anchorDate) })));
     if (this.calendarMode === "month") {
       this.renderMonth(main);
@@ -35902,6 +35904,13 @@ var DailyFlowView = class extends ItemView {
     this.renderMonthDayList(main);
     this.updateCalendarPomodoros();
     this.renderTaskDetail(main, "popover");
+  }
+  visibleCalendarMonth() {
+    return core.parseLocalDate(this.mobileAgendaDate) || core.addDays(this.anchorDate, 14);
+  }
+  calendarHeading(date) {
+    const title = Platform.isMobile && date.getFullYear() === (/* @__PURE__ */ new Date()).getFullYear() ? date.toLocaleDateString("zh-CN", { month: "long" }) : `${date.getFullYear()}\u5E74${date.getMonth() + 1}\u6708`;
+    return !Platform.isMobile && this.calendarMode === "week" ? title + " \xB7 \u7B2C" + this.isoWeekNumber(core.addDays(date, 3)) + "\u5468" : title;
   }
   subscribedEvents(date) {
     return this.plugin.subscriptions?.events.get(date) || [];
@@ -35949,8 +35958,13 @@ var DailyFlowView = class extends ItemView {
   }
   updateCalendarPomodoros() {
     const { tasks, focusSessions } = this.plugin.data;
-    const { byDate, byScheduledTask } = core.countPomodoros(focusSessions, tasks);
-    for (const line of this.containerEl.querySelectorAll("[data-pomodoro-date], [data-pomodoro-task]")) {
+    this.calendarCounts = core.countPomodoros(focusSessions, tasks);
+    this.fillCalendarPomodoros(this.containerEl);
+  }
+  fillCalendarPomodoros(root) {
+    const { tasks, focusSessions } = this.plugin.data;
+    const { byDate, byScheduledTask } = this.calendarCounts;
+    for (const line of root.querySelectorAll("[data-pomodoro-date], [data-pomodoro-task]")) {
       line.querySelector(".daily-flow-pomodoro-count")?.remove();
       const { pomodoroDate: date, pomodoroTask: taskId } = line.dataset;
       const badge = appendPomodoroCount(line, taskId ? byScheduledTask.get(taskId) : byDate.get(date));
@@ -35976,7 +35990,7 @@ var DailyFlowView = class extends ItemView {
     shell.appendChild(weekdays);
     const viewport = createEl("div", "daily-flow-month-viewport");
     const grid = createEl("div", "daily-flow-month-grid");
-    const { cells, initialWeekIndex } = Platform.isMobile ? { cells: core.getMonthGrid(this.anchorDate.getFullYear(), this.anchorDate.getMonth(), this.plugin.data.settings.weekStartsOn) } : this.getSlidingMonthCells(this.anchorDate);
+    const { cells, initialWeekIndex } = this.getSlidingMonthCells(this.anchorDate);
     const selectedIndex = this.mobileAgendaDate ? cells.findIndex((cell) => cell.date === this.mobileAgendaDate) : -1;
     const weekStart = selectedIndex - selectedIndex % 7;
     const visibleCells = selectedIndex < 0 ? cells : cells.slice(weekStart, weekStart + 14);
@@ -35985,7 +35999,7 @@ var DailyFlowView = class extends ItemView {
       if (visibleCells.length > 7) grid.addClass("has-following-week");
       this.bindAgendaSwipe(viewport);
     }
-    for (const cell of visibleCells) {
+    const makeDay = (cell) => {
       const day = createEl("section", "daily-flow-day-cell");
       day.dataset.date = cell.date;
       const date = core.parseLocalDate(cell.date);
@@ -36065,28 +36079,17 @@ var DailyFlowView = class extends ItemView {
       }
       day.appendChild(taskList);
       day.addEventListener("click", selectDay);
-      grid.appendChild(day);
+      return day;
+    };
+    for (const cell of visibleCells) {
+      grid.appendChild(makeDay(cell));
       if (selectedIndex >= 0 && cell === visibleCells[6]) grid.appendChild(this.renderMobileAgenda());
     }
     viewport.appendChild(grid);
     shell.appendChild(viewport);
     main.appendChild(shell);
-    if (Platform.isMobile) {
-      if (selectedIndex >= 0) return;
-      const weeks = cells.length / 7;
-      this.monthResizeObserver = new ResizeObserver(() => {
-        if (!viewport.isConnected) return;
-        const rowHeight = Math.max(82, Math.floor(viewport.clientHeight / weeks));
-        grid.style.setProperty("--daily-flow-month-row-height", `${rowHeight}px`);
-        const visible = Math.max(1, Math.floor((rowHeight - 42) / 17));
-        if (!this.activeTaskComposer && visible !== this.monthVisibleTaskCount) {
-          this.monthVisibleTaskCount = visible;
-          this.render();
-        }
-      });
-      this.monthResizeObserver.observe(viewport);
-    } else {
-      requestAnimationFrame(() => this.setupMonthViewport(viewport, initialWeekIndex));
+    if (selectedIndex < 0) {
+      requestAnimationFrame(() => this.setupMonthViewport(viewport, initialWeekIndex, makeDay));
     }
   }
   openMobileAgenda(date) {
@@ -36236,27 +36239,34 @@ var DailyFlowView = class extends ItemView {
     main.appendChild(overview);
   }
   renderWeek(main) {
-    const viewport = createEl("div", "daily-flow-week-viewport");
     const track = createEl("div", "daily-flow-week-track");
-    const panelStarts = Platform.isMobile ? [this.anchorDate] : this.getSlidingWeekPanels(this.anchorDate);
-    if (Platform.isMobile) this.bindWeekSwipe(viewport);
-    const timeScrolls = [];
-    for (const anchorDate of panelStarts) {
-      const panel = createEl("div", "daily-flow-week-panel");
-      const week = createEl("div", "daily-flow-week");
-      const days = this.getVisibleWeekDays(anchorDate);
-      if (this.weekAllDayHeight) {
-        week.style.setProperty("--daily-flow-week-all-day-height", `${this.weekAllDayHeight}px`);
-      }
-      const head = createEl("div", "daily-flow-week-head");
-      if (Platform.isMobile) head.dataset.week = this.isoWeekNumber(core.addDays(anchorDate, 3)) + "\u5468";
+    const panel = createEl("div", "daily-flow-week-panel");
+    const week = createEl("div", "daily-flow-week");
+    const head = createEl("div", "daily-flow-week-head");
+    const allDay = createEl("div", "daily-flow-week-all-day");
+    const resizer = createEl("div", "daily-flow-week-resizer");
+    const timeScroll = createEl("div", "daily-flow-week-time-scroll daily-flow-week-viewport");
+    const timeGrid = createEl("div", "daily-flow-week-time-grid");
+    const hours = createEl("div", "daily-flow-week-hours");
+    const dayColumns = createEl("div", "daily-flow-week-days");
+    if (Platform.isMobile) {
+      this.bindWeekSwipe(track);
+      head.dataset.week = this.isoWeekNumber(core.addDays(this.anchorDate, 3)) + "\u5468";
+    }
+    if (this.weekAllDayHeight) {
+      week.style.setProperty("--daily-flow-week-all-day-height", this.weekAllDayHeight + "px");
+    }
+    resizer.addEventListener("pointerdown", (event) => this.startWeekAllDayResize(event, week));
+    for (let hour = 0; hour < 24; hour += 1) {
+      hours.appendChild(createEl("div", "daily-flow-week-time-label", this.hourLabel(hour)));
+    }
+    const fillDays = (days, shift = 0) => {
+      const names = document.createDocumentFragment();
+      const dates = document.createDocumentFragment();
+      const times = document.createDocumentFragment();
       for (const date of days) {
         const label = this.weekdayLabelForDate(date);
-        head.appendChild(createEl("div", "daily-flow-week-day-name", Platform.isMobile ? label.slice(1) : label));
-      }
-      week.appendChild(head);
-      const allDay = createEl("div", "daily-flow-week-all-day");
-      for (const date of days) {
+        names.appendChild(createEl("div", "daily-flow-week-day-name", Platform.isMobile ? label.slice(1) : label));
         const column = createEl("section", "daily-flow-week-column");
         column.dataset.date = date;
         if (core.isToday(date)) {
@@ -36292,33 +36302,22 @@ var DailyFlowView = class extends ItemView {
           if (entry.start == null) column.appendChild(this.subscriptionBar(entry));
         }
         column.addEventListener("click", () => this.openTaskModal({ dueDate: date, anchor: column.getBoundingClientRect() }));
-        allDay.appendChild(column);
-      }
-      week.appendChild(allDay);
-      const resizer = createEl("div", "daily-flow-week-resizer");
-      resizer.addEventListener("pointerdown", (event) => this.startWeekAllDayResize(event, week));
-      week.appendChild(resizer);
-      const timeScroll = createEl("div", "daily-flow-week-time-scroll");
-      const timeGrid = createEl("div", "daily-flow-week-time-grid");
-      for (let hour = 0; hour < 24; hour += 1) {
-        timeGrid.appendChild(createEl("div", "daily-flow-week-time-label", this.hourLabel(hour)));
-        for (const date of days) {
+        dates.appendChild(column);
+        const slots = createEl("div", "daily-flow-week-slots");
+        for (let hour = 0; hour < 24; hour += 1) {
           const slot = createEl("button", "daily-flow-week-time-cell");
           slot.dataset.date = date;
           slot.dataset.time = clock(hour * 60);
           slot.setAttribute("aria-label", date + " " + clock(hour * 60));
           slot.addEventListener("click", () => this.openTaskModal({ dueDate: date, anchor: slot.getBoundingClientRect() }));
-          timeGrid.appendChild(slot);
+          slots.appendChild(slot);
         }
-      }
-      for (const [index, date] of days.entries()) {
         const lane = createEl("div", "daily-flow-week-lane");
         lane.dataset.date = date;
-        lane.style.gridColumn = index + 2 + " / " + (index + 3);
         const timed = this.subscribedEvents(date).filter((item) => item.start != null).map((item) => ({ ...item, end: item.end ?? item.start + 1 }));
         const entries = timedEntries(this.tasksForDate(date), [...this.calendarFocus.get(date) || [], ...timed]);
         for (const entry of entries) {
-          const { task, start, end, columns, column } = entry;
+          const { task, start, end, columns, column: column2 } = entry;
           const bar = task ? createEl("button", "daily-flow-week-task", task.title) : entry.calendar ? this.subscriptionBar(entry) : this.focusBar(entry);
           if (task) {
             this.styleCalendarTask(bar, task);
@@ -36326,21 +36325,30 @@ var DailyFlowView = class extends ItemView {
           }
           bar.style.top = Math.min(start, 1420) / 1440 * 100 + "%";
           bar.style.height = Math.max(20, Math.min(1440, end) - start) / 1440 * 100 + "%";
-          bar.style.left = column * 100 / columns + "%";
+          bar.style.left = column2 * 100 / columns + "%";
           bar.style.width = "calc(" + 100 / columns + "% - 2px)";
           lane.appendChild(bar);
         }
-        timeGrid.appendChild(lane);
+        slots.appendChild(lane);
+        times.appendChild(slots);
       }
-      timeScroll.appendChild(timeGrid);
-      week.appendChild(timeScroll);
-      timeScrolls.push(timeScroll);
-      panel.appendChild(week);
-      track.appendChild(panel);
-    }
-    viewport.appendChild(track);
-    main.appendChild(viewport);
-    requestAnimationFrame(() => this.setupWeekViewport(viewport, timeScrolls, Platform.isMobile ? 0 : 1, panelStarts[0]));
+      if (shift) {
+        this.fillCalendarPomodoros(dates);
+        this.fillCalendarPomodoros(times);
+      }
+      shiftCalendarCells(head, names, shift);
+      shiftCalendarCells(allDay, dates, shift);
+      shiftCalendarCells(dayColumns, times, shift);
+    };
+    const starts = Platform.isMobile ? [this.anchorDate] : this.getSlidingWeekPanels(this.anchorDate);
+    fillDays(starts.flatMap((anchorDate) => this.getVisibleWeekDays(anchorDate)));
+    timeGrid.append(hours, dayColumns);
+    timeScroll.appendChild(timeGrid);
+    week.append(head, allDay, resizer, timeScroll);
+    panel.appendChild(week);
+    track.appendChild(panel);
+    main.appendChild(track);
+    requestAnimationFrame(() => this.setupWeekViewport(timeScroll, head, allDay, fillDays));
   }
   weekdayLabels() {
     const labels = ["\u5468\u4E00", "\u5468\u4E8C", "\u5468\u4E09", "\u5468\u56DB", "\u5468\u4E94", "\u5468\u516D", "\u5468\u65E5"];
@@ -37601,24 +37609,16 @@ var DailyFlowView = class extends ItemView {
     }
   }
   moveCalendar(direction) {
-    this.mobileAgendaDate = null;
-    const next = new Date(this.anchorDate);
-    if (Platform.isMobile && this.calendarMode === "month") {
-      next.setDate(1);
-      next.setMonth(next.getMonth() + direction);
-    } else if (this.calendarMode === "month") {
-      const month = core.addDays(next, 14);
+    if (this.calendarMode === "month") {
+      const month = this.visibleCalendarMonth();
       month.setDate(1);
       month.setMonth(month.getMonth() + direction);
       this.anchorDate = core.startOfWeek(month, this.plugin.data.settings.weekStartsOn);
-      this.closeMonthDayList();
-      this.render();
-      return;
     } else {
-      next.setDate(next.getDate() + direction * 7);
-      if (Platform.isMobile) this.mobileWeekMonth = core.addDays(next, 3);
+      this.anchorDate = core.addDays(this.anchorDate, direction * 7);
+      if (Platform.isMobile) this.mobileWeekMonth = core.addDays(this.anchorDate, 3);
     }
-    this.anchorDate = next;
+    this.mobileAgendaDate = null;
     this.closeMonthDayList();
     this.render();
   }
@@ -37630,7 +37630,7 @@ var DailyFlowView = class extends ItemView {
     if (mode === "month") {
       const first = /* @__PURE__ */ new Date();
       first.setDate(1);
-      this.anchorDate = Platform.isMobile ? /* @__PURE__ */ new Date() : core.startOfWeek(first, this.plugin.data.settings.weekStartsOn);
+      this.anchorDate = core.startOfWeek(first, this.plugin.data.settings.weekStartsOn);
     } else {
       this.anchorDate = core.startOfWeek(/* @__PURE__ */ new Date(), this.plugin.data.settings.weekStartsOn);
       if (Platform.isMobile) this.mobileWeekMonth = /* @__PURE__ */ new Date();
@@ -37643,70 +37643,103 @@ var DailyFlowView = class extends ItemView {
     }
   }
   getSlidingWeekPanels(anchorDate) {
-    return [core.addDays(anchorDate, -1), anchorDate, core.addDays(anchorDate, 1)];
+    return [core.addDays(anchorDate, -7), anchorDate, core.addDays(anchorDate, 7)];
   }
   getVisibleWeekDays(anchorDate) {
     return Array.from({ length: 7 }, (_, index) => core.formatLocalDate(core.addDays(anchorDate, index)));
   }
   getSlidingMonthCells(anchorDate) {
-    const start = core.startOfWeek(core.addDays(anchorDate, -35), this.plugin.data.settings.weekStartsOn);
+    const initialWeekIndex = 6;
+    const start = core.startOfWeek(core.addDays(anchorDate, -initialWeekIndex * 7), this.plugin.data.settings.weekStartsOn);
+    const activeMonth = core.addDays(anchorDate, 14).getMonth();
     const cells = [];
-    for (let index = 0; index < 15 * 7; index += 1) {
+    for (let index = 0; index < 18 * 7; index += 1) {
       const date = core.addDays(start, index);
       cells.push({
         date: core.formatLocalDate(date),
-        inMonth: date.getMonth() === core.addDays(anchorDate, 14).getMonth()
+        inMonth: date.getMonth() === activeMonth
       });
     }
-    return { cells, initialWeekIndex: 5 };
+    return { cells, initialWeekIndex };
   }
-  setupWeekViewport(viewport, timeScrolls, initialIndex, firstPanelStart) {
-    if (!viewport.isConnected) {
-      return;
-    }
-    viewport.scrollLeft = viewport.clientWidth * initialIndex;
-    for (const timeScroll of timeScrolls) {
-      if (this.weekScrollTop == null) timeScroll.scrollTop = 8 * 64;
-      else timeScroll.scrollTop = this.weekScrollTop;
-      const week = timeScroll.parentElement;
+  setupWeekViewport(timeScroll, head, allDay, fillDays) {
+    if (!timeScroll.isConnected) return;
+    if (this.weekScrollTop == null) timeScroll.scrollTop = 8 * 64;
+    else timeScroll.scrollTop = this.weekScrollTop;
+    const week = timeScroll.parentElement;
+    const align = () => {
       week.style.setProperty("--week-scrollbar", timeScroll.offsetWidth - timeScroll.clientWidth + "px");
+    };
+    if (Platform.isMobile) {
+      align();
+      return;
     }
-    if (Platform.isMobile) return;
-    viewport.dataset.rangeStart = core.formatLocalDate(firstPanelStart);
-    viewport.addEventListener("scroll", () => this.scheduleWeekSnap(viewport), { passive: true });
+    let start = core.addDays(this.anchorDate, -7);
+    let width = 0;
+    let lastLeft = -1;
+    const scroll = () => {
+      if (!width || !timeScroll.isConnected || lastLeft === timeScroll.scrollLeft) return;
+      let left = timeScroll.scrollLeft;
+      const shift = left < width * 0.35 ? -7 : left > width * 1.65 ? 7 : 0;
+      if (shift) {
+        start = core.addDays(start, shift);
+        const incoming = shift < 0 ? start : core.addDays(start, 14);
+        fillDays(this.getVisibleWeekDays(incoming), shift);
+        left -= Math.sign(shift) * width;
+        timeScroll.scrollLeft = left;
+      }
+      lastLeft = timeScroll.scrollLeft;
+      head.scrollLeft = allDay.scrollLeft = lastLeft;
+      const index = Math.round(lastLeft * 7 / width);
+      const date = core.addDays(start, index);
+      if (date.getTime() !== this.anchorDate.getTime()) {
+        this.anchorDate = date;
+        week.closest("main").querySelector(".daily-flow-header h2").textContent = this.calendarHeading(date);
+      }
+      this.snapCalendar(timeScroll, "week", index * width / 7);
+    };
+    const resize = () => {
+      if (!timeScroll.isConnected) return;
+      align();
+      const nextWidth = head.clientWidth;
+      if (nextWidth === width || !nextWidth) return;
+      const index = core.daysBetween(start, this.anchorDate);
+      width = nextWidth;
+      timeScroll.scrollLeft = index * width / 7;
+      lastLeft = -1;
+      scroll();
+    };
+    resize();
+    this.weekResizeObserver = new ResizeObserver(resize);
+    this.weekResizeObserver.observe(timeScroll);
+    timeScroll.addEventListener("scroll", scroll, { passive: true });
+    const forwardWheel = (event) => {
+      if (event.ctrlKey) return;
+      const delta = event.deltaX || (event.shiftKey ? event.deltaY : 0);
+      if (!delta || !event.shiftKey && Math.abs(delta) < Math.abs(event.deltaY)) return;
+      event.preventDefault();
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? width : 1;
+      timeScroll.scrollLeft += delta * unit;
+    };
+    for (const row of [head, allDay]) row.addEventListener("wheel", forwardWheel, { passive: false });
   }
-  scheduleWeekSnap(viewport) {
-    this.clearCalendarSnapTimer("week");
-    this.calendarSnapTimers.week = setTimeout(() => {
-      if (!viewport.isConnected) {
-        return;
-      }
-      const panelWidth = viewport.clientWidth;
-      if (!panelWidth) {
-        requestAnimationFrame(() => this.scheduleWeekSnap(viewport));
-        return;
-      }
-      const targetIndex = Math.round(viewport.scrollLeft / panelWidth);
-      const targetLeft = targetIndex * panelWidth;
-      viewport.scrollTo({ left: targetLeft, behavior: "smooth" });
-      const start = core.parseLocalDate(viewport.dataset.rangeStart);
-      if (start) {
-        this.anchorDate = core.addDays(start, targetIndex);
-        if (!Platform.isMobile) {
-          const date = this.anchorDate;
-          viewport.closest("main").querySelector(".daily-flow-header h2").textContent = date.getFullYear() + "\u5E74" + (date.getMonth() + 1) + "\u6708 \xB7 \u7B2C" + this.isoWeekNumber(core.addDays(date, 3)) + "\u5468";
-        }
-      }
-    }, 140);
+  snapCalendar(viewport, mode, target) {
+    this.clearCalendarSnapTimer(mode);
+    const axis = mode === "week" ? "left" : "top";
+    const position = mode === "week" ? viewport.scrollLeft : viewport.scrollTop;
+    if (Math.abs(target - position) < 1) return;
+    this.calendarSnapTimers[mode] = setTimeout(() => {
+      if (viewport.isConnected) viewport.scrollTo({ [axis]: target, behavior: "smooth" });
+    }, 160);
   }
-  setupMonthViewport(viewport, initialWeekIndex) {
+  setupMonthViewport(viewport, initialWeekIndex, makeDay) {
     if (!viewport.isConnected) {
       return;
     }
-    const month = core.addDays(this.anchorDate, 14);
+    const month = this.visibleCalendarMonth();
     const weeks = core.getMonthGrid(month.getFullYear(), month.getMonth(), this.plugin.data.settings.weekStartsOn).length / 7;
-    const rowHeight = Math.max(100, Math.floor(viewport.clientHeight / weeks));
-    const visibleTaskCount = Math.max(2, Math.floor((rowHeight - 34) / 22));
+    const rowHeight = Math.max(Platform.isMobile ? 82 : 100, Math.floor(viewport.clientHeight / weeks));
+    const visibleTaskCount = Platform.isMobile ? Math.max(1, Math.floor((rowHeight - 42) / 17)) : Math.max(2, Math.floor((rowHeight - 34) / 22));
     if (this.monthRowHeight !== rowHeight || this.monthVisibleTaskCount !== visibleTaskCount) {
       this.monthRowHeight = rowHeight;
       this.monthVisibleTaskCount = visibleTaskCount;
@@ -37723,33 +37756,39 @@ var DailyFlowView = class extends ItemView {
       if (!this.activeTaskComposer && !this.activeTaskDetailId && height !== viewport.clientHeight) this.render();
     });
     this.monthResizeObserver.observe(viewport);
-    viewport.dataset.rangeStart = core.formatLocalDate(core.startOfWeek(core.addDays(this.anchorDate, -35), this.plugin.data.settings.weekStartsOn));
-    viewport.addEventListener("scroll", () => this.scheduleMonthSnap(viewport), { passive: true });
-  }
-  scheduleMonthSnap(viewport) {
-    this.clearCalendarSnapTimer("month");
-    this.calendarSnapTimers.month = setTimeout(() => {
-      if (!viewport.isConnected) {
-        return;
+    const grid = viewport.firstElementChild;
+    let start = core.parseLocalDate(grid.firstElementChild.dataset.date);
+    let previousIndex = initialWeekIndex;
+    viewport.addEventListener("scroll", () => {
+      if (!viewport.isConnected) return;
+      let top = viewport.scrollTop;
+      const row = top / rowHeight;
+      const shift = row < initialWeekIndex - 3 ? -4 : row > initialWeekIndex + 3 ? 4 : 0;
+      if (shift) {
+        const incoming = document.createDocumentFragment();
+        const first = core.addDays(start, shift < 0 ? shift * 7 : grid.childElementCount);
+        for (let i = 0; i < Math.abs(shift) * 7; i++) {
+          incoming.appendChild(makeDay({ date: core.formatLocalDate(core.addDays(first, i)), inMonth: true }));
+        }
+        this.fillCalendarPomodoros(incoming);
+        shiftCalendarCells(grid, incoming, shift * 7);
+        start = core.addDays(start, shift * 7);
+        top -= shift * rowHeight;
+        viewport.scrollTop = top;
       }
-      const rowHeight = Number.parseFloat(getComputedStyle(viewport).getPropertyValue("--daily-flow-month-row-height"));
-      if (!rowHeight) {
-        requestAnimationFrame(() => this.scheduleMonthSnap(viewport));
-        return;
-      }
-      const targetIndex = Math.round(viewport.scrollTop / rowHeight);
-      const targetTop = targetIndex * rowHeight;
-      viewport.scrollTo({ top: targetTop, behavior: "smooth" });
-      const start = core.parseLocalDate(viewport.dataset.rangeStart);
-      if (start) {
-        this.anchorDate = core.addDays(start, targetIndex * 7);
-        const middle = core.addDays(this.anchorDate, 14);
-        viewport.closest("main").querySelector(".daily-flow-header h2").textContent = middle.getFullYear() + "\u5E74" + (middle.getMonth() + 1) + "\u6708";
-        for (const day of viewport.querySelectorAll(".daily-flow-day-cell")) {
-          day.classList.toggle("is-muted", core.parseLocalDate(day.dataset.date).getMonth() !== middle.getMonth());
+      const index = Math.round(top / rowHeight);
+      if (shift || previousIndex !== index) {
+        previousIndex = index;
+        this.anchorDate = core.addDays(start, index * 7);
+        const middle = this.visibleCalendarMonth();
+        viewport.closest("main").querySelector(".daily-flow-header h2").textContent = this.calendarHeading(middle);
+        const monthKey = core.formatLocalDate(middle).slice(0, 7);
+        for (const day of grid.children) {
+          day.classList.toggle("is-muted", !day.dataset.date.startsWith(monthKey));
         }
       }
-    }, 140);
+      this.snapCalendar(viewport, "month", index * rowHeight);
+    }, { passive: true });
   }
   openMonthDayList(date) {
     if (Platform.isMobile) return this.openMobileAgenda(date);
@@ -38805,6 +38844,14 @@ function createEl(tag, className, text) {
     element.textContent = text;
   }
   return element;
+}
+function shiftCalendarCells(container, incoming, shift) {
+  for (let i = 0; i < Math.abs(shift); i++) {
+    const outgoing = shift > 0 ? container.firstElementChild : container.lastElementChild;
+    outgoing.remove();
+  }
+  if (shift < 0) container.prepend(incoming);
+  else container.appendChild(incoming);
 }
 function appendPomodoroCount(parent, count) {
   if (!count) return;
