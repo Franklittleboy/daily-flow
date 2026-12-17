@@ -35808,6 +35808,7 @@ var DailyFlowView = class extends ItemView {
       row.append(check, title);
       list.appendChild(row);
     }
+    for (const entry of this.subscribedEvents?.(date) || []) list.appendChild(this.subscriptionBar(entry));
     if (!list.childElementCount) {
       const empty = createEl("div", "daily-flow-agenda-empty");
       empty.append(getIcon("calendar-days"), createEl("span", "", "\u8FD9\u4E00\u5929\u6CA1\u6709\u5F85\u529E\u6216\u4E13\u6CE8\u8BB0\u5F55"));
@@ -35868,6 +35869,7 @@ var DailyFlowView = class extends ItemView {
         const number = createEl("span", "", String(Number(cell.date.slice(8))));
         if (!cell.inMonth) number.addClass("is-muted");
         if (core.isToday(cell.date)) number.addClass("is-today");
+        this.plugin.subscriptions?.decorate(number, cell.date);
         row.appendChild(number);
       }
       row.addEventListener("click", () => {
@@ -35886,6 +35888,7 @@ var DailyFlowView = class extends ItemView {
       if (core.isToday(date)) label.addClass("is-today");
       const note = index === 0 ? this.isoWeekNumber(core.addDays(this.anchorDate, 3)) + "\u5468" : core.formatLunarDay(date);
       label.append(createEl("span", "", this.weekdayLabelForDate(date)), createEl("small", "", String(Number(date.slice(8)))), createEl("small", "daily-flow-week-note", note));
+      this.plugin.subscriptions?.decorate(label.children[1], date, label.lastElementChild);
       day.appendChild(label);
       for (const task of this.tasksForDate(date)) {
         const bar = createEl("button", "daily-flow-week-task");
@@ -35898,6 +35901,7 @@ var DailyFlowView = class extends ItemView {
       }
       for (const entry of this.calendarFocus.get(date) || []) day.appendChild(this.focusBar(entry));
       day.addEventListener("click", () => this.openTaskModal({ dueDate: date, anchor: day.getBoundingClientRect() }));
+      for (const entry of this.subscribedEvents?.(date) || []) day.appendChild(this.subscriptionBar(entry));
       overview.appendChild(day);
     }
     this.bindWeekSwipe(overview);

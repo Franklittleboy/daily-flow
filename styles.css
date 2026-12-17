@@ -3422,6 +3422,28 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
 }
 .daily-flow-mobile .daily-flow-week-overview > :nth-child(odd) { border-right: 1px solid var(--daily-flow-line); }
 .daily-flow-week-mini { display: flex; flex-direction: column; }
+.daily-flow-mobile .daily-flow-week-caption [data-holiday] { margin-right: 12px; }
+.daily-flow-root .daily-flow-mobile .daily-flow-week-caption [data-holiday]::after {
+  right: -12px;
+  top: -4px;
+}
+.daily-flow-mobile .daily-flow-week-lane .daily-flow-subscribed-event .daily-flow-bar-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.daily-flow-root .daily-flow-mobile .daily-flow-week-mini [data-holiday]::after {
+  top: -3px;
+  right: -2px;
+  width: 9px;
+  height: 9px;
+  font: 7px/9px var(--font-interface);
+}
+.daily-flow-mobile .daily-flow-agenda-list .daily-flow-subscribed-event {
+  width: 100%;
+  height: 28px;
+  max-height: 28px;
+}
+.daily-flow-root .daily-flow-mobile .is-today .daily-flow-date-line .daily-flow-festival { color: white; }
 .daily-flow-root .daily-flow-mobile .daily-flow-week-mini .daily-flow-week-strip {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
