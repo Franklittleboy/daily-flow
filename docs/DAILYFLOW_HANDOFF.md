@@ -12,10 +12,18 @@ This section overrides any older preview wording later in this file.
 ## Current Baseline
 
 - Project: DailyFlow Obsidian plugin.
-- Current release and default baseline for parallel feature work: tag `1.2.1`.
+- Current release and default baseline for parallel feature work: tag `1.3.0`.
 - Do not push to GitHub or create a GitHub Release until Frank explicitly says the feature batch is finished.
 - Local Obsidian plugin directory:
   `/Users/frank/Library/CloudStorage/OneDrive-个人/5 others/ob/.obsidian/plugins/daily-flow/`
+
+## 1.3.0 发布 · 2026-12-17
+
+- 以 `1.2.1` 的 `155f140` 为基线，综合预览 `84098ea` 已合入 `feature/release-polish`。各分支共同修改 `src/obsidian-plugin.js` 和构建产物 `main.js`，日历、任务与移动端另共同修改 `styles.css`。
+- `feature/calendar-views` 的 `3e3196a`、`7f64745` 增加本机只读 ICS 订阅、调休标记及周月连续滚动。回归测试见 `src/ical-subscriptions.test.js`、`src/calendar-views.test.js`。后续更新节气日期表时检查 `src/holiday-labels.js`，当前覆盖 2025 至 2027 年。
+- `feature/mobile-layout` 的 `53cf4d6`、`25e054e` 适配手机订阅日程、角标、触摸滚动和底部导航。手机周览继续按周翻页。`feature/task-detail-popover` 的 `caefe1f` 在日期选择器显示调休。相关测试见 `src/mobile-layout.test.js` 和 `src/task-detail-popover.test.js`。
+- `feature/focus-page` 的 `b0ffc6d` 更新 Mac 菜单栏小月历和 Windows 休息状态配色。相关测试见 `src/focus-page.test.js` 和 `src/desktop-focus-display.test.js`。
+- 综合预览通过 163 项自动化测试、语法检查和构建。浏览器模拟覆盖跨年往返和手机触摸滚动，真实设备仍需检查触控板与触屏惯性。详见[版本说明](../release-notes/1.3.0.md)。
 
 ## 1.2.1 发布 · 2026-12-15
 

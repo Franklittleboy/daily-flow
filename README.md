@@ -4,7 +4,7 @@
 
 待办和专注记录保存在当前笔记库中。**不连接任何日历账号，也能离线使用任务、日历和专注功能。**
 
-[下载最新版](https://github.com/Franklittleboy/daily-flow/releases/latest) · [1.2.1 版本说明](https://github.com/Franklittleboy/daily-flow/releases/tag/1.2.1) · [更新日志](https://github.com/Franklittleboy/daily-flow/blob/1.2.1/CHANGELOG.md)
+[下载最新版](https://github.com/Franklittleboy/daily-flow/releases/latest) · [1.3.0 版本说明](https://github.com/Franklittleboy/daily-flow/releases/tag/1.3.0) · [更新日志](https://github.com/Franklittleboy/daily-flow/blob/1.3.0/CHANGELOG.md)
 
 ## 安装与升级
 
@@ -29,6 +29,8 @@
 
 收集箱按日期分组，今天的定时待办会显示开始时间。编辑正文时可在光标位置直接粘贴图片。桌面上右键图片或点图片右上角的三个点，可复制、切换显示大小、另存为或删除引用。手机上可点图片右上角的三个点。
 
+桌面周视图可以左右连续滚动，停下时按天对齐，保留当前时间轴的上下位置。电脑和手机的月视图都可以上下连续滚动，跨月、跨年查看日程。
+
 在桌面周、月视图中，右键待办可打开任务菜单，右键空白日期或时间格可按该日期或时段新建待办。任务条显示这条待办在排期当天完成的番茄数。
 
 ### 在不同设备上使用
@@ -49,6 +51,15 @@
 - **专注时长**计入已记录的番茄倒计时和正计时，包括提前结束的专注，扣除暂停时间，按开始日期计算。「近 7 天」包含今天和此前 6 天。
 - **番茄统计**在桌面上可悬停日期查看当天明细。点击月份右侧的展开按钮，查看每天的专注任务、开始时间和时长。手机展开后按日期分组。
 - **专注趋势**按日可看 7、14、30 天，按周可看 4、8、12 个完整周。左右滑动或拖动查看历史，用双指或加减按钮缩放。点「日／周」旁的展开按钮，可以在当前页面单独查看趋势图。
+
+## 订阅节假日和公开日历
+
+打开「设置 → DailyFlow → 订阅日历」，按需添加以下日历。
+
+- **中国节假日与调休**　点「订阅」从 `ical.muhan.org` 获取安排，每周自动更新。日历用绿色「休」标出放假日，用红色「班」标出补班日。任务日期选择器和 Mac 菜单栏小月历也会显示角标。
+- **其他公开日历**　点「添加订阅」，粘贴可信的公开 HTTPS 或 webcal 格式的 ICS 地址。每 6 小时自动更新，支持全天和定时日程，暂不展开重复规则。请勿使用含私人令牌的链接。
+
+订阅为只读，地址和缓存保存在本机。其他设备需分别订阅。可在同一设置页手动刷新或退订，刷新失败时仍可查看上次成功获取的日程。
 
 ## 提醒与外部日历
 
@@ -97,10 +108,10 @@ Windows 和 macOS 可在「设置 → DailyFlow」连接以下三个日历，支
 
 ## 本地开发
 
-准备好 Git、Node.js 和 pnpm 后，可用以下命令下载 1.2.1 源码、构建插件并运行测试。[查看源码](https://github.com/Franklittleboy/daily-flow/tree/1.2.1)
+准备好 Git、Node.js 和 pnpm 后，可用以下命令下载 1.3.0 源码、构建插件并运行测试。[查看源码](https://github.com/Franklittleboy/daily-flow/tree/1.3.0)
 
 ```bash
-git clone --branch 1.2.1 --depth 1 https://github.com/Franklittleboy/daily-flow.git
+git clone --branch 1.3.0 --depth 1 https://github.com/Franklittleboy/daily-flow.git
 cd daily-flow
 pnpm install --frozen-lockfile
 pnpm run build
