@@ -1,3 +1,4 @@
+const { OutlookReminders } = require("./outlook-reminders");
 const { authorize, exchange, parseClient, GOOGLE, OUTLOOK } = require("./google-calendar-auth");
 
 const EVENTS = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
@@ -95,7 +96,7 @@ class CalendarSync {
     this.closed = true;
     this.login?.abort();
   }
-  async call(method, path, body, headers = {}) {
+  async call(method, path, body, headers = {}, endpoint = this.endpoint) {
     for (let attempt = 0; attempt < 2; attempt++) {
       if (this.closed || !this.enabled) throw new Error("日历同步已暂停");
       if (!this.token || Date.now() >= this.expires) {
@@ -105,7 +106,7 @@ class CalendarSync {
         this.cacheToken(tokens);
       }
       if (this.closed || !this.enabled) throw new Error("日历同步已暂停");
-      const response = await this.request({ url: this.endpoint + path, method, throw: false,
+      const response = await this.request({ url: endpoint + path, method, throw: false,
         headers: { Authorization: "Bearer " + this.token, ...headers },
         ...(body ? { contentType: "application/json", body: JSON.stringify(body) } : {}) });
       if (attempt === 1 || (response.status !== 401 && !this.provider.tokenExpired?.(response))) return response;
@@ -133,10 +134,13 @@ class CalendarSync {
       this.pending = false;
       const desired = new Set();
       const errors = [];
+      const managed = this.reminders?.state?.active ? await this.reminders.reconcile(errors) : null;
+      if (managed && this.pending) continue;
       for (const task of this.plugin.data.tasks) {
         if (this.closed || !this.enabled) return;
         if (!task.schedule || !task.dueDate || task.completed || task.kind === "note") continue;
         const id = await this.hash(task.id + "/" + task.schedule.key);
+        if (managed?.has(id)) continue;
         desired.add(id);
         const event = eventFor(task);
         const signature = await this.hash(JSON.stringify(event));
@@ -165,7 +169,7 @@ class CalendarSync {
         this.status = errors.length + " 项待同步 · " + errors[0];
         continue;
       }
-      this.status = "已同步到主日历";
+      this.status = this.reminders?.state?.active ? "已同步到微软待办" : "已同步到主日历";
     }
   }
 }
@@ -207,8 +211,54 @@ const OUTLOOK_KEY = "String {54e51f27-48cc-4b79-b2b2-851f386c6289} Name DailyFlo
 class OutlookCalendar extends CalendarSync {
   constructor(plugin, request) {
     super(plugin, request, OUTLOOK, "https://graph.microsoft.com/v1.0/me/calendar/events");
+    this.reminders = new OutlookReminders(this);
     this.defaultClient = { client_id: "3b60e53f-f8a1-46ae-9bb2-e6eb9a10fddb" };
   }
+  async connect() {
+    if (!this.read("connected")) this.write("reminders", null);
+    return super.connect();
+  }
+
+  async testReminders(checkOnly = false) {
+    if (this.login || this.running) throw new Error("请等待当前同步结束后再开启。");
+    if (!this.enabled || !this.read("connected")) throw new Error("请先连接并启用 Outlook 主日历。");
+    this.login = new AbortController();
+    this.upgrading = true;
+    try {
+      if (checkOnly) return await this.reminders.checkTrial();
+      if (this.reminders.state?.active) throw new Error("可勾选待办已启用。");
+      if (this.reminders.state?.trial) return await this.reminders.createTrial();
+      const { client } = await this.secrets();
+      const endpoint = "https://graph.microsoft.com/v1.0/me/calendar";
+      const original = await this.call("GET", "?$select=id", null, {}, endpoint);
+      this.check(original);
+      const provider = { ...OUTLOOK, scope: OUTLOOK.scope + " https://graph.microsoft.com/Tasks.ReadWrite" };
+      const tokens = await this.authorizeClient(client, provider);
+      const grants = tokens.scope?.split(" ").map(value => value.replace("https://graph.microsoft.com/", "")) || [];
+      if (!grants.includes("Tasks.ReadWrite") || !grants.includes(OUTLOOK.grant)) {
+        throw new Error("请为同一微软账号授予 Tasks.ReadWrite 和 Calendars.ReadWrite 权限。");
+      }
+      const selected = await this.request({ url: endpoint + "?$select=id", method: "GET", throw: false,
+        headers: { Authorization: "Bearer " + tokens.access_token } });
+      this.check(selected);
+      if (!original.json?.id || selected.json?.id !== original.json.id) {
+        throw new Error("请选择当前 Outlook 主日历使用的同一个账号。原授权未更改。");
+      }
+      if (this.closed || !this.enabled || this.login.signal.aborted) return;
+      await this.saveSecrets({ client, refresh_token: tokens.refresh_token });
+      this.cacheToken(tokens);
+      await this.reminders.createTrial();
+    } finally {
+      this.login = null;
+      this.upgrading = false;
+      await this.sync();
+    }
+  }
+
+  sync() {
+    if (!this.upgrading) return super.sync();
+  }
+
   parseClient(value) {
     const id = String(value).trim();
     if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) throw new Error("请填写 Microsoft Entra 应用注册中的应用程序（客户端）ID。");
