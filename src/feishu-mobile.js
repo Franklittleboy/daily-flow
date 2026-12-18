@@ -47,7 +47,7 @@ function wait(ms, signal) {
 
 // Device authorization lets iOS suspend Obsidian while the user approves in the browser.
 async function authorizeDevice(request, client, provider, signal, show, sleep = wait) {
-  const outlook = provider === OUTLOOK;
+  const outlook = provider.token === OUTLOOK.token;
   const name = outlook ? "Outlook" : "飞书";
   const registration = "请检查 Microsoft Entra 应用注册，在「身份验证」启用「允许公共客户端流」并授予 Calendars.ReadWrite 委托权限。";
   const check = () => {
@@ -119,6 +119,10 @@ async function authorizeDevice(request, client, provider, signal, show, sleep = 
         if (!payload.access_token || !payload.refresh_token || !(payload.expires_in > 0) ||
             !grants.some(scope => scope === OUTLOOK.grant || scope === "https://graph.microsoft.com/" + OUTLOOK.grant)) {
           throw new Error("未获得 Outlook 日历读写和持续访问授权，请重新连接。");
+        }
+        if (provider.scope.includes("Tasks.ReadWrite") &&
+            !grants.some(scope => scope === "Tasks.ReadWrite" || scope === "https://graph.microsoft.com/Tasks.ReadWrite")) {
+          throw new Error("未获得微软任务读写权限，请核对 Tasks.ReadWrite 授权。");
         }
         return payload;
       }
@@ -196,8 +200,8 @@ const onMobile = Calendar => class extends Calendar {
     this.write("configured", true);
   }
 
-  authorizeClient(client) {
-    return authorizeDevice(this.request, client, this.provider, this.login.signal, this.showAuthorization);
+  authorizeClient(client, provider = this.provider) {
+    return authorizeDevice(this.request, client, provider, this.login.signal, this.showAuthorization);
   }
 };
 
