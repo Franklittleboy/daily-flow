@@ -12,10 +12,16 @@ This section overrides any older preview wording later in this file.
 ## Current Baseline
 
 - Project: DailyFlow Obsidian plugin.
-- Stable release: `1.3.0`. Prerelease and feature baseline: `1.4.0-beta.1` (use explicit `--base=1.4.0-beta.1` when syncing feature branches).
+- Stable release: `1.3.0`. Prerelease and feature baseline: `1.4.1-beta.1` (use explicit `--base=1.4.1-beta.1` when syncing feature branches).
 - Do not push to GitHub or create a GitHub Release until Frank explicitly says the feature batch is finished.
 - Local Obsidian plugin directory:
   `/Users/frank/Library/CloudStorage/OneDrive-个人/5 others/ob/.obsidian/plugins/daily-flow/`
+
+## 1.4.1-beta.1 测试版 · 2026-12-18
+
+- 基于 `1.4.0-beta.1`（`7d6204a`），日历分支 `feature/calendar-views` 的 `c770248` 已通过四分支综合预览并快进到发布分支。共享入口为 `src/obsidian-plugin.js`，增量查询在 `src/outlook-reminders.js`，同步更新构建产物 `main.js`。
+- Mac 和 Windows 仅在 DailyFlow 可见时检查微软待办增量，命中关联完成项后由原同步流程核实。查询进度只存内存，原有每分钟同步保留。移动端不注册 10 秒定时器。
+- 回归测试见 `src/calendar-views.test.js` 和 `src/outlook-reminders.test.js`。综合预览 189 项通过。模拟中，微软在第 1 秒返回完成状态时，桌面等待从 59 秒缩短到 9 秒，手机新增增量请求为 0。实际端到端耗时和续航尚未实测。
 
 ## 1.4.0-beta.1 测试版 · 2026-12-18
 

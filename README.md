@@ -4,7 +4,7 @@
 
 待办和专注记录保存在当前笔记库中。**不连接任何日历账号，也能离线使用任务、日历和专注功能。**
 
-[下载正式版](https://github.com/Franklittleboy/daily-flow/releases/latest) · [1.4.0-beta.1 测试版](https://github.com/Franklittleboy/daily-flow/releases/tag/1.4.0-beta.1) · [更新日志](https://github.com/Franklittleboy/daily-flow/blob/1.4.0-beta.1/CHANGELOG.md)
+[下载正式版](https://github.com/Franklittleboy/daily-flow/releases/latest) · [1.4.1-beta.1 测试版](https://github.com/Franklittleboy/daily-flow/releases/tag/1.4.1-beta.1) · [更新日志](https://github.com/Franklittleboy/daily-flow/blob/1.4.1-beta.1/CHANGELOG.md)
 
 ## 安装与升级
 
@@ -83,6 +83,8 @@ Windows 和 macOS 可在「设置 → DailyFlow」连接以下三个日历，支
 
 ### 在 iPhone 日历中勾选 Outlook 待办（1.4 测试版）
 
+已经启用可勾选待办的用户只需更新电脑端即可体验加速，无需重新授权。在 iPhone 自带「提醒事项」或「日历」勾选后，保持 Mac 或 Windows 上的 DailyFlow 页面可见。桌面端每 10 秒检查一次微软待办的变化，发现关联待办已完成时提前同步。手机端没有增加轮询。实际等待时间还取决于 iPhone 向微软同步的速度。
+
 升级后仍默认使用日程。切换前请更新所有参与 Outlook 同步的设备，暂时不能更新的设备先暂停同步，以免旧版重新创建日程。
 
 1. 在 iPhone 为同一 Outlook 账户开启提醒事项和通知，在苹果日历里显示「计划的提醒事项」。
@@ -119,10 +121,10 @@ Windows 和 macOS 可在「设置 → DailyFlow」连接以下三个日历，支
 
 ## 本地开发
 
-准备好 Git、Node.js 和 pnpm 后，可用以下命令下载 1.4.0-beta.1 源码、构建插件并运行测试。[查看源码](https://github.com/Franklittleboy/daily-flow/tree/1.4.0-beta.1)
+准备好 Git、Node.js 和 pnpm 后，可用以下命令下载 1.4.1-beta.1 源码、构建插件并运行测试。[查看源码](https://github.com/Franklittleboy/daily-flow/tree/1.4.1-beta.1)
 
 ```bash
-git clone --branch 1.4.0-beta.1 --depth 1 https://github.com/Franklittleboy/daily-flow.git
+git clone --branch 1.4.1-beta.1 --depth 1 https://github.com/Franklittleboy/daily-flow.git
 cd daily-flow
 pnpm install --frozen-lockfile
 pnpm run build
