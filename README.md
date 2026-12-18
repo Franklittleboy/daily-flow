@@ -4,9 +4,11 @@
 
 待办和专注记录保存在当前笔记库中。**不连接任何日历账号，也能离线使用任务、日历和专注功能。**
 
-[下载最新版](https://github.com/Franklittleboy/daily-flow/releases/latest) · [1.3.0 版本说明](https://github.com/Franklittleboy/daily-flow/releases/tag/1.3.0) · [更新日志](https://github.com/Franklittleboy/daily-flow/blob/1.3.0/CHANGELOG.md)
+[下载正式版](https://github.com/Franklittleboy/daily-flow/releases/latest) · [1.4.0-beta.1 测试版](https://github.com/Franklittleboy/daily-flow/releases/tag/1.4.0-beta.1) · [更新日志](https://github.com/Franklittleboy/daily-flow/blob/1.4.0-beta.1/CHANGELOG.md)
 
 ## 安装与升级
+
+正式版为 1.3.0。试用 iPhone 可勾选待办时，请从上方测试版链接的 Assets 下载三个插件文件。默认更新渠道可能只提供正式版。
 
 适用于 Obsidian 1.5.0 及以上版本，支持桌面端和移动端。
 
@@ -77,7 +79,16 @@ Windows 和 macOS 可在「设置 → DailyFlow」连接以下三个日历，支
 | Outlook | 已内置客户端 ID，点「连接 Outlook 日历」，在微软网页登录并授权即可。 |
 | 飞书 | 使用团队账号创建自建应用，配置用户权限和回调地址并发布。点「登录飞书」，首次填写 App ID 和 App Secret。详见[飞书权限与配置步骤](https://github.com/Franklittleboy/daily-flow/releases/tag/1.0.0)。 |
 
-**同步方向为 DailyFlow → 外部主日历。** 带日期和开始时间的未完成待办会生成日程，并设置提前 5 分钟提醒。在 DailyFlow 改期会更新日程，完成或删除待办会移除对应日程。暂停同步后，已经写入的日程仍可能提醒。
+**默认同步方向为 DailyFlow → 外部主日历。** 带日期和开始时间的未完成待办会生成日程，并设置提前 5 分钟提醒。在 DailyFlow 改期会更新日程，完成或删除待办会移除对应日程。暂停同步后，已经写入的日程仍可能提醒。
+
+### 在 iPhone 日历中勾选 Outlook 待办（1.4 测试版）
+
+升级后仍默认使用日程。切换前请更新所有参与 Outlook 同步的设备，暂时不能更新的设备先暂停同步，以免旧版重新创建日程。
+
+1. 在 iPhone 为同一 Outlook 账户开启提醒事项和通知，在苹果日历里显示「计划的提醒事项」。
+2. 在一台设备上打开「设置 → DailyFlow → Outlook 主日历 → iPhone 日历可勾选待办」，点「授权并测试」。确认测试项提前 5 分钟提醒后勾选，在插件里点「检查回传」。已通过测试的设备可直接进入下一步。
+3. 点「切换为待办…」并确认。仅带日期和开始时间的待办参与转换，插件核对新待办的提醒设置后再移除对应的旧日程。
+4. 其他设备使用同一账户「加入已有同步」。完成状态可双向同步，标题与时间仍在 DailyFlow 编辑。需要立即查看结果时点「立即同步」。
 
 <details>
 <summary>如何在 iPhone 自带日历中查看飞书日程？</summary>
@@ -92,7 +103,7 @@ Windows 和 macOS 可在「设置 → DailyFlow」连接以下三个日历，支
 
 ## 数据存储与多设备同步
 
-要在另一台设备上继续编辑待办、查看专注记录，请同步笔记库。外部日历只接收日程，无法替代笔记库同步。
+要在另一台设备上继续编辑待办、查看专注记录，请同步笔记库。日程和完成状态同步无法替代笔记库同步。
 
 | 库内位置 | 保存内容 |
 | --- | --- |
@@ -108,10 +119,10 @@ Windows 和 macOS 可在「设置 → DailyFlow」连接以下三个日历，支
 
 ## 本地开发
 
-准备好 Git、Node.js 和 pnpm 后，可用以下命令下载 1.3.0 源码、构建插件并运行测试。[查看源码](https://github.com/Franklittleboy/daily-flow/tree/1.3.0)
+准备好 Git、Node.js 和 pnpm 后，可用以下命令下载 1.4.0-beta.1 源码、构建插件并运行测试。[查看源码](https://github.com/Franklittleboy/daily-flow/tree/1.4.0-beta.1)
 
 ```bash
-git clone --branch 1.3.0 --depth 1 https://github.com/Franklittleboy/daily-flow.git
+git clone --branch 1.4.0-beta.1 --depth 1 https://github.com/Franklittleboy/daily-flow.git
 cd daily-flow
 pnpm install --frozen-lockfile
 pnpm run build

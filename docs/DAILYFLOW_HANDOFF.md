@@ -12,10 +12,17 @@ This section overrides any older preview wording later in this file.
 ## Current Baseline
 
 - Project: DailyFlow Obsidian plugin.
-- Current release and default baseline for parallel feature work: tag `1.3.0`.
+- Stable release: `1.3.0`. Prerelease and feature baseline: `1.4.0-beta.1` (use explicit `--base=1.4.0-beta.1` when syncing feature branches).
 - Do not push to GitHub or create a GitHub Release until Frank explicitly says the feature batch is finished.
 - Local Obsidian plugin directory:
   `/Users/frank/Library/CloudStorage/OneDrive-个人/5 others/ob/.obsidian/plugins/daily-flow/`
+
+## 1.4.0-beta.1 测试版 · 2026-12-18
+
+- 正式版保留 `1.3.0`（`c43fe8a`），综合预览 `07af288` 已合入 `feature/release-polish`。
+- 日历分支 `d1e39c9`、`e2f7f0e`、`ef45593` 增加 Outlook 任务授权测试、找回测试、勾选回传与多设备协同，移动端 `6737058` 增加按需任务授权。回归测试见 `src/outlook-reminders.test.js`。
+- 升级不自动切换。先更新各设备或暂停旧版同步。仅首台设备确认提醒与回传后切换，其他设备用同一微软账号加入。不要代用户转换日程。真实 iPhone 测试项已验证提前提醒与勾选回传，三端同时使用仍待实测。
+- 发布前在 Mac 独立 Obsidian 库加载测试版，使用模拟微软服务、内存凭据和模拟测试项时间，验证设置按钮、取消与确认切换、第二设备加入、防重复、完成回写及重新读取。另有 185 项自动化测试和三端并发模拟。未转换真实日程。
 
 ## 1.3.0 发布 · 2026-12-17
 
