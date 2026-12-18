@@ -269,7 +269,11 @@ test("desktop and phone settings require a separate confirmation, cancellation k
       tab.showOutlookReminders({}, calendar, action => action());
     };
     render();
+    assert.ok(buttons.has("找回测试项"));
     await buttons.get("授权并测试")();
+    calendar.reminders.save(null);
+    await buttons.get("找回测试项")();
+    assert.equal(rows.size, 1);
     render();
     assert.ok(!buttons.has("切换为待办…"));
     const state = calendar.reminders.state;
@@ -286,4 +290,69 @@ test("desktop and phone settings require a separate confirmation, cancellation k
     assert.equal(events.size, 0);
     assert.equal(calendar.reminders.state.active, true);
   }
+});
+
+test("an accepted trial keeps its id even if the creation response omits times", async () => {
+  const { calendar, rows } = server();
+  const request = calendar.request;
+  calendar.request = async req => {
+    const result = await request(req);
+    if (req.method === "POST" && req.url.endsWith("/tasks")) return { status: 201, json: { id: result.json.id } };
+    return result;
+  };
+  await calendar.testReminders();
+  const saved = calendar.reminders.state;
+  assert.equal(saved.trial, [...rows.keys()][0]);
+  assert.ok(!saved.checked && !saved.active);
+  await assert.rejects(calendar.testReminders(true), /还没收到/);
+  assert.equal(rows.size, 1);
+});
+
+test("recover the latest existing trial across midnight without another login or remote change", async () => {
+  const { calendar, rows, calls } = server();
+  const start = new Date(2026, 0, 4, 0, 3).getTime();
+  const item = (id, when) => ({ id, title: "DailyFlow 提醒测试 · 00:03", status: "completed",
+    createdDateTime: new Date(when - 610000).toISOString() });
+  rows.set("latest", item("latest", start));
+  rows.set("prior", item("prior", start - 86400000));
+  rows.set("different", { ...item("different", start + 86400000), title: "开会 · 00:03" });
+  calendar.authorizeClient = () => assert.fail("unexpected login");
+  await calendar.testReminders(true);
+  assert.deepEqual(calendar.reminders.state, { list: "list", trial: "latest", start });
+  await assert.rejects(calendar.reminders.activate(), /先完成/);
+  await calendar.testReminders(true);
+  assert.equal(calendar.reminders.state.checked, true);
+  assert.ok(!calendar.reminders.state.active);
+  assert.ok(calls.every(call => call.startsWith("GET todo/lists")));
+});
+
+test("recovery never creates a test or a list if no matching trial exists", async () => {
+  const { calendar, calls, rows } = server();
+  rows.set("other", { id: "other", title: "DailyFlow 提醒测试 · 18:15 个人", createdDateTime: new Date().toISOString() });
+  await assert.rejects(calendar.testReminders(true), /未找到/);
+  assert.ok(!calendar.reminders.state);
+  assert.ok(calls.every(call => call.startsWith("GET todo/lists")));
+});
+
+test("equivalent UTC midnight and China Standard Time alarms pass, a wrong alarm keeps the event", async () => {
+  const graph = server();
+  const { calendar, events, rows } = graph;
+  const request = calendar.request;
+  let minute = "54";
+  calendar.request = async req => {
+    const result = await request(req);
+    if (result.json?.title === "开会") {
+      const row = rows.get(result.json.id);
+      row.dueDateTime = { dateTime: "2027-01-02T16:00:00.0000000", timeZone: "UTC" };
+      row.reminderDateTime = { dateTime: "2027-01-03T14:" + minute + ":00.0000000", timeZone: "China Standard Time" };
+      return { status: 200, json: structuredClone(row) };
+    }
+    return result;
+  };
+  await graph.start();
+  assert.equal(events.size, 1);
+  minute = "55";
+  await calendar.sync();
+  assert.equal(events.size, 0);
+  assert.equal(rows.size, 2);
 });

@@ -4456,7 +4456,8 @@ class DailyFlowSettingTab extends PluginSettingTab {
       return;
     }
     if (!state?.trial) {
-      setting.setDesc("请先在 iPhone 打开此 Outlook 账户的「提醒事项」，在苹果日历勾选「计划的提醒事项」。授权后只在微软 DailyFlow 列表添加一条约 10 分钟后开始的测试待办，保留原日程。");
+      setting.setDesc("已收到测试提醒？点「找回测试项」继续。首次使用请在 iPhone 开启此账户的提醒事项，在苹果日历勾选「计划的提醒事项」。授权后会创建一条约 10 分钟后开始的测试待办，保留原日程。");
+      setting.addButton(b => b.setButtonText("找回测试项").onClick(() => run(() => calendar.testReminders(true))));
     } else {
       const clock = ms => new Date(ms).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
       const times = new Date(state.start).toLocaleDateString() + " " + clock(state.start) + " 开始，预计 " + clock(state.start - 300000) + " 提醒。";

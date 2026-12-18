@@ -12,11 +12,26 @@ function fields(title, start) {
     reminderDateTime: { dateTime: alarm.toISOString().slice(0, 19), timeZone: "UTC" } };
 }
 
+function graphTime(value) {
+  if (!value?.dateTime || !value.timeZone) return NaN;
+  const timeZone = value.timeZone === "China Standard Time" ? "Asia/Shanghai" : value.timeZone;
+  try { return timestamp({ dateTime: value.dateTime.slice(0, 19), timeZone }) * 1000; }
+  catch { return NaN; }
+}
+
 function verified(item, expected) {
-  const alarm = item?.reminderDateTime;
-  return item?.id && item.status !== "completed" && item.isReminderOn && alarm?.dateTime &&
-    item.dueDateTime?.dateTime?.slice(0, 10) === expected.dueDateTime.dateTime.slice(0, 10) &&
-    timestamp({ ...alarm, dateTime: alarm.dateTime.slice(0, 19) }) === timestamp(expected.reminderDateTime);
+  if (!item?.id || item.status === "completed" || !item.isReminderOn ||
+      graphTime(item.reminderDateTime) !== graphTime(expected.reminderDateTime)) return false;
+  const due = item.dueDateTime;
+  const date = expected.dueDateTime.dateTime.slice(0, 10);
+  if (due?.dateTime?.slice(0, 10) === date) return true;
+  // A local midnight can be returned as the previous calendar day in UTC.
+  const ms = graphTime(due);
+  if (!Number.isFinite(ms)) return false;
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: expected.dueDateTime.timeZone,
+    year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(ms);
+  const local = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  return local.year + "-" + local.month + "-" + local.day === date;
 }
 
 class OutlookReminders {
@@ -52,10 +67,39 @@ class OutlookReminders {
     return rows;
   }
 
-  async createTrial() {
+  async findList() {
     const lists = (await this.collection("")).filter(list => list.displayName === "DailyFlow");
     if (lists.length > 1 || lists[0]?.isShared) throw new Error("请确保只有一个名为 DailyFlow 的非共享微软待办列表。");
-    const list = lists[0] || await this.request("POST", "", { displayName: "DailyFlow" });
+    return lists[0];
+  }
+
+  async recoverTrial() {
+    const list = await this.findList();
+    const rows = list?.id ? await this.collection(taskPath(list.id) + "?$top=100") : [];
+    let latest;
+    for (const row of rows) {
+      const match = /^DailyFlow 提醒测试 · ((?:[01]\d|2[0-3]):[0-5]\d)$/.exec(row.title);
+      if (!row.id || !match) continue;
+      // Completed items can lose their alarm. The old test started 10–11 minutes after creation.
+      let start = graphTime(row.reminderDateTime) + 5 * MINUTE;
+      if (!Number.isFinite(start) || new Date(start).toTimeString().slice(0, 5) !== match[1]) {
+        const created = Date.parse(row.createdDateTime);
+        if (!Number.isFinite(created)) continue;
+        const nearby = created + 10 * MINUTE;
+        start = new Date(core.formatLocalDate(new Date(nearby)) + "T" + match[1] + ":00").getTime();
+        // Pick the nearest local date for tests straddling midnight.
+        const day = 24 * 60 * MINUTE;
+        start += Math.round((nearby - start) / day) * day;
+        if (!Number.isFinite(start) || Math.abs(start - nearby) > 5 * MINUTE) continue;
+      }
+      if (!latest || start > latest.start) latest = { list: list.id, trial: row.id, start };
+    }
+    if (!latest) throw new Error("未找到匹配的测试项。请确认 Outlook 账号和 DailyFlow 列表，稍后再试。");
+    this.save(latest);
+  }
+
+  async createTrial() {
+    const list = await this.findList() || await this.request("POST", "", { displayName: "DailyFlow" });
     if (!list?.id) throw new Error("未能创建 DailyFlow 待办列表。");
     const start = new Date((Math.ceil(Date.now() / MINUTE) + 10) * MINUTE);
     const clock = start.toTimeString().slice(0, 5);
@@ -63,7 +107,8 @@ class OutlookReminders {
       dateTime: core.formatLocalDate(start) + "T" + clock + ":00", timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
     });
     const trial = await this.request("POST", taskPath(list.id), body);
-    if (!verified(trial, body)) throw new Error("微软未确认测试时间或提前 5 分钟提醒，原日程照常保留。");
+    // The create response can be partial. Keep the id so the user can check the actual phone result.
+    if (!trial?.id) throw new Error("未收到测试项编号。若手机已收到提醒，请点「找回测试项」。");
     this.save({ list: list.id, trial: trial.id, start: start.getTime() });
   }
 

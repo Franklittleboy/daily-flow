@@ -225,7 +225,10 @@ class OutlookCalendar extends CalendarSync {
     this.login = new AbortController();
     this.upgrading = true;
     try {
-      if (checkOnly) return await this.reminders.checkTrial();
+      if (checkOnly) {
+        if (!this.reminders.state?.trial) return await this.reminders.recoverTrial();
+        return await this.reminders.checkTrial();
+      }
       if (this.reminders.state?.active) throw new Error("可勾选待办已启用。");
       if (this.reminders.state?.trial) return await this.reminders.createTrial();
       const { client } = await this.secrets();
@@ -251,12 +254,13 @@ class OutlookCalendar extends CalendarSync {
     } finally {
       this.login = null;
       this.upgrading = false;
-      await this.sync();
+      if (!checkOnly || this.pending) await this.sync();
     }
   }
 
   sync() {
     if (!this.upgrading) return super.sync();
+    this.pending = true;
   }
 
   parseClient(value) {
