@@ -240,3 +240,59 @@ test("scrolling across both calendar buffers keeps contiguous dates and a stable
   }
   assert.equal(view.anchorDate.getTime(), initial.getTime());
 });
+
+test("only visible desktop DailyFlow views poll for Outlook completions, mobile keeps its normal sync", async () => {
+  const { runInNewContext } = require("node:vm");
+  for (const platform of ["isMobile", "isMacOS", "isWin"]) {
+    const mobile = platform === "isMobile";
+    const timers = new Map(), events = {}, document = { hidden: false };
+    let polls = 0, syncs = 0, visible = true;
+    class Outlook {
+      constructor() { this.reminders = { pollCompletions: () => polls++ }; }
+      sync() { syncs++; }
+    }
+    class Other { sync() {} update() {} check() {} }
+    const mocks = {
+      obsidian: { Platform: { [platform]: true, isDesktopApp: !mobile },
+        Plugin: class {}, PluginSettingTab: class {}, Modal: class {}, ItemView: class {} },
+      "./vault-store": { VaultStore: class { async open() { return require("./core").createEmptyData(); } } },
+      "./google-calendar": { GoogleCalendar: Other, OutlookCalendar: Outlook },
+      "./feishu-calendar": { FeishuCalendar: Other },
+      "./feishu-mobile": { MobileOutlookCalendar: Outlook, MobileFeishuCalendar: Other },
+      "./desktop-focus-display": { DesktopFocusDisplay: Other },
+      "./mac-focus-menu": { MacFocusMenu: Other },
+      "./desktop-task-reminders": { DesktopTaskReminders: Other }
+    };
+    const mod = { exports: {} };
+    runInNewContext(source, { module: mod, require: name => mocks[name] || require(name), document,
+      window: { setInterval(fn, ms) { timers.set(ms, fn); } } });
+    const plugin = new mod.exports();
+    const view = { containerEl: { getClientRects: () => visible ? [1] : [] } };
+    plugin.app = { workspace: { onLayoutReady() {}, getLeavesOfType: () => [{ view }] }, loadLocalStorage() {} };
+    plugin.loadData = async () => ({});
+    plugin.register = plugin.registerInterval = plugin.addSettingTab = plugin.addCommand = () => {};
+    plugin.registerDomEvent = (_, name, handler) => { events[name] = handler; };
+    await plugin.initialize();
+    assert.equal(syncs, 1);
+    timers.get(60000)();
+    assert.equal(syncs, 2);
+    if (mobile) {
+      assert.equal(timers.has(10000), false);
+      assert.equal(events.focus, undefined);
+      events.visibilitychange();
+      assert.equal(syncs, 3);
+      continue;
+    }
+    events.focus();
+    events.focus();
+    assert.equal(polls, 1);
+    timers.get(10000)();
+    document.hidden = true;
+    timers.get(10000)();
+    document.hidden = false;
+    visible = false;
+    timers.get(10000)();
+    assert.equal(polls, 2);
+    assert.equal(syncs, 2);
+  }
+});

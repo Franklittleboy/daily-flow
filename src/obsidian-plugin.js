@@ -188,6 +188,20 @@ class DailyFlowPlugin extends Plugin {
       this.registerInterval(window.setInterval(() => this.syncCalendars(), 60000));
       this.syncCalendars();
     }
+    const outlook = Platform.isDesktopApp && this.calendars?.find(calendar => calendar instanceof OutlookCalendar);
+    if (outlook) {
+      let lastCheck = 0;
+      const checkCompletions = () => {
+        if (document.hidden || !this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)
+          .some(leaf => leaf.view.containerEl.getClientRects().length)) return;
+        lastCheck = Date.now();
+        return outlook.reminders.pollCompletions();
+      };
+      this.registerInterval(window.setInterval(checkCompletions, 10000));
+      this.registerDomEvent(window, "focus", () => {
+        if (Date.now() - lastCheck >= 5000) checkCompletions();
+      });
+    }
     this.subscriptions = new Subscriptions(this.app, requestUrl, () => {
       for (const { view } of this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)) {
         if (view.section === "calendar" && !view.activeTaskComposer && !view.activeTaskDetailId && !view.closeFloatingPopup) view.render();

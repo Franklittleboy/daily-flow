@@ -31683,6 +31683,9 @@ var require_outlook_reminders = __commonJS({
       const local = Object.fromEntries(parts.map((part) => [part.type, part.value]));
       return local.year + "-" + local.month + "-" + local.day === date;
     }
+    function editingTasks(plugin) {
+      return plugin.changedPaths?.size || globalThis.document?.activeElement?.closest(".daily-flow-root :is(input, textarea, [contenteditable=true])");
+    }
     var OutlookReminders = class {
       constructor(calendar) {
         this.calendar = calendar;
@@ -31719,6 +31722,60 @@ var require_outlook_reminders = __commonJS({
           next = link.slice(LISTS.length);
         } while (next);
         return rows;
+      }
+      // Delta pages are hints only. The normal sync rechecks the list, binding and
+      // current local task before accepting a completion. Keep cursors off disk.
+      async pollCompletions() {
+        const cal = this.calendar;
+        if (this.polling || Date.now() < this.retryAfter || cal.closed || cal.running || cal.login || cal.upgrading || !cal.enabled || !cal.read("connected") || !cal.token || Date.now() >= cal.expires) return;
+        const state = this.state;
+        if (!state?.active || !state.list || !state.links || editingTasks(cal.plugin)) return;
+        const linked = new Set(Object.values(state.links).map((link) => link.remote));
+        if (!linked.size) return;
+        const endpoint = LISTS + taskPath(state.list) + "/delta";
+        const token = cal.token;
+        this.polling = true;
+        try {
+          let url = this.cursor?.list === state.list ? this.cursor.url : endpoint + "?$select=id,status&$top=100";
+          const seen = /* @__PURE__ */ new Set();
+          let changed = false;
+          while (true) {
+            if (seen.has(url)) throw new Error("\u5FAE\u8F6F\u5F85\u529E\u589E\u91CF\u5206\u9875\u91CD\u590D");
+            seen.add(url);
+            const response = await cal.request({
+              url,
+              method: "GET",
+              throw: false,
+              headers: { Authorization: "Bearer " + token }
+            });
+            if (cal.closed || !cal.enabled || token !== cal.token || !cal.read("connected") || cal.running) return;
+            if (response.status === 429) {
+              const seconds = Number(response.headers?.["retry-after"] || response.headers?.["Retry-After"]);
+              this.retryAfter = Date.now() + Math.max(MINUTE, (seconds || 0) * 1e3);
+              return;
+            }
+            cal.check(response);
+            const page = response.json;
+            const next = page?.["@odata.nextLink"];
+            const link = next || page?.["@odata.deltaLink"];
+            if (!Array.isArray(page?.value) || typeof link !== "string" || decodeURIComponent(link.split("?")[0]) !== decodeURIComponent(endpoint) || !link.includes("?")) {
+              throw new Error("\u5FAE\u8F6F\u5F85\u529E\u589E\u91CF\u54CD\u5E94\u65E0\u6548");
+            }
+            changed || (changed = page.value.some((row) => row.status === "completed" && linked.has(row.id)));
+            url = endpoint + link.slice(link.indexOf("?"));
+            if (!next) break;
+          }
+          if (changed) {
+            if (editingTasks(cal.plugin)) return;
+            await cal.sync();
+          }
+          this.cursor = { list: state.list, url };
+        } catch {
+          this.cursor = null;
+          this.retryAfter = Date.now() + MINUTE;
+        } finally {
+          this.polling = false;
+        }
       }
       async findList() {
         const lists = (await this.collection("")).filter((list) => list.displayName === "DailyFlow");
@@ -31934,7 +31991,7 @@ var require_outlook_reminders = __commonJS({
                 continue;
               }
               if (remote?.status === "completed") {
-                if (plugin.changedPaths?.size || globalThis.document?.activeElement?.closest(".daily-flow-root :is(input, textarea, [contenteditable=true])")) continue;
+                if (editingTasks(plugin)) continue;
                 const current = plugin.data.tasks.find((t) => t.id === task.id);
                 if (current?.schedule?.key !== task.schedule.key || current.updatedAt !== task.updatedAt || current.completed) continue;
                 const next = core2.completeTask(plugin.data, task.id, true);
@@ -35164,16 +35221,16 @@ var DailyFlowPlugin = class extends Plugin {
       ];
     } else if (Platform.isMobile) {
       const showAuthorization = (calendar, url, code) => {
-        const outlook = calendar instanceof OutlookCalendar;
+        const outlook2 = calendar instanceof OutlookCalendar;
         const modal = new Modal(this.app);
-        modal.titleEl.setText(outlook ? "Outlook \u8BBE\u5907\u6388\u6743" : "\u98DE\u4E66\u8BBE\u5907\u6388\u6743");
+        modal.titleEl.setText(outlook2 ? "Outlook \u8BBE\u5907\u6388\u6743" : "\u98DE\u4E66\u8BBE\u5907\u6388\u6743");
         const content = modal.contentEl;
         content.addClass("daily-flow-mobile-feishu");
-        content.createEl("p", { text: outlook ? "\u5728\u5FAE\u8F6F\u7F51\u9875\u8F93\u5165\u4E0B\u65B9\u4EE3\u7801\uFF0C\u767B\u5F55\u4E0E\u7535\u8111\u76F8\u540C\u7684 Microsoft \u8D26\u53F7\uFF0C\u5B8C\u6210\u540E\u5207\u56DE Obsidian\u3002\u6388\u6743\u52A0\u5BC6\u4FDD\u5B58\u5728\u672C\u673A\u3002" : "\u8BF7\u7528\u81EA\u5DF1\u7684\u98DE\u4E66\u56E2\u961F\u8D26\u53F7\u786E\u8BA4\u6388\u6743\uFF0C\u518D\u5207\u56DE Obsidian\u3002\u7B49\u5F85\u671F\u95F4\u4E0D\u8981\u5173\u95ED\u6B64\u7A97\u53E3\u3002" });
+        content.createEl("p", { text: outlook2 ? "\u5728\u5FAE\u8F6F\u7F51\u9875\u8F93\u5165\u4E0B\u65B9\u4EE3\u7801\uFF0C\u767B\u5F55\u4E0E\u7535\u8111\u76F8\u540C\u7684 Microsoft \u8D26\u53F7\uFF0C\u5B8C\u6210\u540E\u5207\u56DE Obsidian\u3002\u6388\u6743\u52A0\u5BC6\u4FDD\u5B58\u5728\u672C\u673A\u3002" : "\u8BF7\u7528\u81EA\u5DF1\u7684\u98DE\u4E66\u56E2\u961F\u8D26\u53F7\u786E\u8BA4\u6388\u6743\uFF0C\u518D\u5207\u56DE Obsidian\u3002\u7B49\u5F85\u671F\u95F4\u4E0D\u8981\u5173\u95ED\u6B64\u7A97\u53E3\u3002" });
         if (code) {
-          if (!outlook) content.createEl("p", { text: "\u5982\u9700\u9A8C\u8BC1\u7801\uFF0C\u8BF7\u6838\u5BF9\u4EE5\u4E0B\u4EE3\u7801\u3002\u8BF7\u52FF\u8F6C\u53D1\u3002" });
+          if (!outlook2) content.createEl("p", { text: "\u5982\u9700\u9A8C\u8BC1\u7801\uFF0C\u8BF7\u6838\u5BF9\u4EE5\u4E0B\u4EE3\u7801\u3002\u8BF7\u52FF\u8F6C\u53D1\u3002" });
           content.createEl("code", { text: code });
-          if (outlook) {
+          if (outlook2) {
             const copy = content.createEl("button", { text: "\u590D\u5236\u4EE3\u7801" });
             copy.addEventListener("click", async () => {
               try {
@@ -35186,7 +35243,7 @@ var DailyFlowPlugin = class extends Plugin {
           }
         }
         content.createEl("a", {
-          text: outlook ? "\u524D\u5F80\u5FAE\u8F6F\u6388\u6743" : "\u524D\u5F80\u98DE\u4E66\u6388\u6743",
+          text: outlook2 ? "\u524D\u5F80\u5FAE\u8F6F\u6388\u6743" : "\u524D\u5F80\u98DE\u4E66\u6388\u6743",
           cls: "mod-cta",
           href: url,
           attr: { target: "_blank", rel: "noopener noreferrer" }
@@ -35211,6 +35268,19 @@ var DailyFlowPlugin = class extends Plugin {
     if (this.calendars) {
       this.registerInterval(window.setInterval(() => this.syncCalendars(), 6e4));
       this.syncCalendars();
+    }
+    const outlook = Platform.isDesktopApp && this.calendars?.find((calendar) => calendar instanceof OutlookCalendar);
+    if (outlook) {
+      let lastCheck = 0;
+      const checkCompletions = () => {
+        if (document.hidden || !this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW).some((leaf) => leaf.view.containerEl.getClientRects().length)) return;
+        lastCheck = Date.now();
+        return outlook.reminders.pollCompletions();
+      };
+      this.registerInterval(window.setInterval(checkCompletions, 1e4));
+      this.registerDomEvent(window, "focus", () => {
+        if (Date.now() - lastCheck >= 5e3) checkCompletions();
+      });
     }
     this.subscriptions = new Subscriptions(this.app, requestUrl, () => {
       for (const { view } of this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)) {

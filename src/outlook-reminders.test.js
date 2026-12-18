@@ -556,3 +556,107 @@ test("the same completed item survives a lost local mapping and a missing linked
   assert.equal(graph.rows.size, 2);
   assert.equal(graph.events.size, 0);
 });
+
+test("a foreground check uses incremental reads and only a linked completion triggers reconciliation", async () => {
+  const graph = server();
+  await graph.start();
+  const { calendar, rows, calls } = graph;
+  const reminders = calendar.reminders;
+  const active = [...rows.values()].at(-1);
+  const path = "https://graph.microsoft.com/v1.0/me/todo/lists/list/tasks/delta";
+  const next = path + "?$skiptoken=page";
+  const delta = path + "?$deltatoken=state";
+  const responses = [
+    { value: [{ id: active.id, status: "notStarted" }], "@odata.nextLink": next },
+    { value: [{ id: "unrelated", status: "completed" }], "@odata.deltaLink": delta },
+    { value: [{ id: active.id, status: "completed" }], "@odata.deltaLink": delta }
+  ];
+  const request = calendar.request;
+  const reads = [];
+  calendar.request = async req => {
+    if (!req.url.startsWith(path)) return request(req);
+    reads.push(req);
+    return { status: 200, json: responses.shift() };
+  };
+  calls.length = 0;
+  await reminders.pollCompletions();
+  assert.equal(reads.length, 2);
+  assert.equal(reads[0].method, "GET");
+  assert.equal(new URL(reads[0].url).searchParams.get("$select"), "id,status");
+  assert.equal(reads[1].url, next);
+  assert.deepEqual(calls, []);
+  assert.ok(!JSON.stringify(reminders.state).includes("deltatoken"));
+  active.status = "completed";
+  await reminders.pollCompletions();
+  assert.equal(reads[2].url, delta);
+  assert.equal(calendar.plugin.data.tasks[0].completed, true);
+  assert.equal(rows.size, 2);
+  assert.equal(graph.events.size, 0);
+  assert.ok(calls.every(call => call.startsWith("GET ")));
+  await reminders.pollCompletions();
+  assert.equal(reads.length, 3);
+});
+
+test("completion checks skip editing, paused or busy clients and ignore late responses", async () => {
+  const graph = server();
+  await graph.start();
+  const { calendar, rows } = graph;
+  const reminders = calendar.reminders;
+  const active = [...rows.values()].at(-1);
+  const requests = [];
+  calendar.request = req => new Promise(resolve => requests.push({ req, resolve }));
+  await calendar.setEnabled(false);
+  await reminders.pollCompletions();
+  calendar.write("paused", false);
+  calendar.plugin.changedPaths = new Set(["incoming"]);
+  await reminders.pollCompletions();
+  calendar.plugin.changedPaths.clear();
+  calendar.running = Promise.resolve();
+  await reminders.pollCompletions();
+  calendar.running = null;
+  calendar.expires = 0;
+  await reminders.pollCompletions();
+  calendar.expires = Infinity;
+  assert.equal(requests.length, 0);
+  const inFlight = reminders.pollCompletions();
+  await reminders.pollCompletions();
+  assert.equal(requests.length, 1);
+  calendar.close();
+  requests[0].resolve({ status: 200, json: {
+    value: [{ id: active.id, status: "completed" }],
+    "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/todo/lists/list/tasks/delta?$deltatoken=late"
+  } });
+  await inFlight;
+  assert.ok(!reminders.cursor);
+  assert.ok(!calendar.plugin.data.tasks[0].completed);
+});
+
+test("invalid or throttled completion feeds back off without disabling normal sync", async () => {
+  for (const response of [
+    { status: 200, json: { value: [], "@odata.nextLink": "https://example.org/?page=2" } },
+    { status: 200, json: { value: [] } },
+    { status: 410 }, { status: 429, headers: { "Retry-After": "120" } }, null
+  ]) {
+    const graph = server();
+    await graph.start();
+    const { calendar, rows } = graph;
+    const request = calendar.request;
+    const reads = [];
+    calendar.request = async req => {
+      if (!req.url.includes("/delta") && !req.url.includes("example.org")) return request(req);
+      reads.push(req.url);
+      if (!response) throw new Error("offline");
+      return response;
+    };
+    const before = Date.now();
+    await calendar.reminders.pollCompletions();
+    await calendar.reminders.pollCompletions();
+    assert.equal(reads.length, 1);
+    assert.ok(calendar.reminders.retryAfter >= before + (response?.status === 429 ? 120000 : 60000));
+    assert.ok(!calendar.reminders.cursor);
+    [...rows.values()].at(-1).status = "completed";
+    await calendar.sync();
+    assert.equal(calendar.plugin.data.tasks[0].completed, true);
+    assert.equal(rows.size, 2);
+  }
+});

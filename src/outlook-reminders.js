@@ -37,6 +37,11 @@ function verified(item, expected) {
   return local.year + "-" + local.month + "-" + local.day === date;
 }
 
+function editingTasks(plugin) {
+  return plugin.changedPaths?.size ||
+    globalThis.document?.activeElement?.closest(".daily-flow-root :is(input, textarea, [contenteditable=true])");
+}
+
 class OutlookReminders {
   constructor(calendar) {
     this.calendar = calendar;
@@ -71,6 +76,62 @@ class OutlookReminders {
       next = link.slice(LISTS.length);
     } while (next);
     return rows;
+  }
+
+  // Delta pages are hints only. The normal sync rechecks the list, binding and
+  // current local task before accepting a completion. Keep cursors off disk.
+  async pollCompletions() {
+    const cal = this.calendar;
+    if (this.polling || Date.now() < this.retryAfter || cal.closed || cal.running || cal.login ||
+        cal.upgrading || !cal.enabled || !cal.read("connected") || !cal.token || Date.now() >= cal.expires) return;
+    const state = this.state;
+    if (!state?.active || !state.list || !state.links || editingTasks(cal.plugin)) return;
+    const linked = new Set(Object.values(state.links).map(link => link.remote));
+    if (!linked.size) return;
+    const endpoint = LISTS + taskPath(state.list) + "/delta";
+    const token = cal.token;
+    this.polling = true;
+    try {
+      let url = this.cursor?.list === state.list ? this.cursor.url : endpoint + "?$select=id,status&$top=100";
+      const seen = new Set();
+      let changed = false;
+      while (true) {
+        if (seen.has(url)) throw new Error("微软待办增量分页重复");
+        seen.add(url);
+        // An optional read must not start a second token refresh alongside normal sync.
+        const response = await cal.request({ url, method: "GET", throw: false,
+          headers: { Authorization: "Bearer " + token } });
+        if (cal.closed || !cal.enabled || token !== cal.token || !cal.read("connected") || cal.running) return;
+        if (response.status === 429) {
+          const seconds = Number(response.headers?.["retry-after"] || response.headers?.["Retry-After"]);
+          this.retryAfter = Date.now() + Math.max(MINUTE, (seconds || 0) * 1000);
+          return;
+        }
+        cal.check(response);
+        const page = response.json;
+        const next = page?.["@odata.nextLink"];
+        const link = next || page?.["@odata.deltaLink"];
+        if (!Array.isArray(page?.value) || typeof link !== "string" ||
+            decodeURIComponent(link.split("?")[0]) !== decodeURIComponent(endpoint) || !link.includes("?")) {
+          throw new Error("微软待办增量响应无效");
+        }
+        changed ||= page.value.some(row => row.status === "completed" && linked.has(row.id));
+        // Use only the opaque query on our own Graph endpoint.
+        url = endpoint + link.slice(link.indexOf("?"));
+        if (!next) break;
+      }
+      if (changed) {
+        if (editingTasks(cal.plugin)) return;
+        await cal.sync();
+      }
+      this.cursor = { list: state.list, url };
+    } catch {
+      // A stale cursor or offline device must not disrupt the one-minute full sync.
+      this.cursor = null;
+      this.retryAfter = Date.now() + MINUTE;
+    } finally {
+      this.polling = false;
+    }
   }
 
   async findList() {
@@ -291,7 +352,7 @@ class OutlookReminders {
             continue;
           }
           if (remote?.status === "completed") {
-            if (plugin.changedPaths?.size || globalThis.document?.activeElement?.closest(".daily-flow-root :is(input, textarea, [contenteditable=true])")) continue;
+            if (editingTasks(plugin)) continue;
             const current = plugin.data.tasks.find(t => t.id === task.id);
             if (current?.schedule?.key !== task.schedule.key || current.updatedAt !== task.updatedAt || current.completed) continue;
             const next = core.completeTask(plugin.data, task.id, true);
