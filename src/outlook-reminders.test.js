@@ -58,7 +58,11 @@ function server() {
     const body = req.body && JSON.parse(req.body);
     const ok = json => ({ status: 200, json: structuredClone(json) });
     calls.push(req.method + " " + path);
-    if (path === "calendar") return ok({ id: "mine" });
+    if (path === "calendar") return ok({ id: "mine", singleValueExtendedProperties: graph.mode });
+    if (path === "calendars/mine" && req.method === "PATCH") {
+      graph.mode = body.singleValueExtendedProperties;
+      return ok({ id: "mine" });
+    }
     if (path === "calendar/events") {
       const key = url.searchParams.get("$filter").match(/value eq '([a-f0-9]+)'/)[1];
       return ok({ value: events.has(key) ? [{ id: key }] : [] });
@@ -70,10 +74,24 @@ function server() {
     if (graph.offline) throw new Error("offline");
     if (path === "todo/lists") return ok({ value: [{ id: "list", displayName: "DailyFlow" }] });
     if (path === "todo/lists/list") return ok({ id: "list", isShared: !!graph.shared });
+    if (path.startsWith("todo/lists/list/extensions")) {
+      if (req.method === "POST") {
+        if (graph.lock) return { status: 409 };
+        graph.lock = { ...body, id: body.extensionName };
+      }
+      if (!graph.lock) return { status: 404 };
+      if (req.method === "DELETE") { graph.lock = null; return { status: 204 }; }
+      return ok(graph.lock);
+    }
+    if (path.endsWith("/linkedResources")) {
+      const row = rows.get(path.split("/").at(-2));
+      return ok({ value: row?.linkedResources || [] });
+    }
     if (path === "todo/lists/list/tasks") {
       if (req.method === "GET") return ok({ value: [...rows.values()], "@odata.nextLink": graph.next });
       const id = "remote-" + calls.length;
       rows.set(id, { id, status: "notStarted", ...body, isReminderOn: !graph.badTime });
+      if (graph.loseReply) { graph.loseReply = false; throw new Error("timeout"); }
       return ok(rows.get(id));
     }
     const id = path.split("/").pop();
@@ -355,4 +373,186 @@ test("equivalent UTC midnight and China Standard Time alarms pass, a wrong alarm
   await calendar.sync();
   assert.equal(events.size, 0);
   assert.equal(rows.size, 2);
+});
+
+function device(graph, tasks = [structuredClone(graph.task)]) {
+  const cal = fixture(graph.calendar.request, tasks);
+  cal.authorizeClient = graph.calendar.authorizeClient;
+  cal.saveSecrets = () => {};
+  cal.send = graph.calendar.send;
+  cal.reminders.save({ list: "list", active: true, multi: true, links: {} });
+  return cal;
+}
+
+test("three independent clients racing to create one timed task send only one reminder", async () => {
+  const graph = server();
+  const clients = [device(graph), device(graph), device(graph)];
+  await Promise.all(clients.map(c => c.sync()));
+  await Promise.all(clients.map(c => c.sync()));
+  assert.equal(graph.calls.filter(c => c === "POST todo/lists/list/tasks").length, 1);
+  assert.equal(graph.rows.size, 1);
+  assert.equal(graph.events.size, 0);
+  const [row] = graph.rows.values();
+  assert.ok(row.isReminderOn);
+  assert.equal(row.reminderDateTime.dateTime, "2027-01-03T06:55:00");
+  for (const c of clients) assert.equal(Object.values(c.reminders.state.links)[0].remote, row.id);
+});
+
+test("a late device recognizes an already checked item and a local completion without a link is exported", async () => {
+  const graph = server();
+  const mac = device(graph);
+  await mac.sync();
+  const [row] = graph.rows.values();
+  const windows = device(graph, [{ ...graph.task, completed: true }]);
+  await windows.sync();
+  assert.equal(row.status, "completed");
+  const phone = device(graph);
+  await Promise.all([mac.sync(), phone.sync()]);
+  assert.equal(phone.plugin.data.tasks[0].completed, true);
+  assert.equal(mac.plugin.data.tasks[0].completed, true);
+  assert.equal(graph.rows.size, 1);
+  assert.equal(graph.events.size, 0);
+});
+
+test("a lost create response and offline edits never create a fallback calendar reminder", async () => {
+  const graph = server();
+  const mac = device(graph);
+  graph.loseReply = true;
+  await mac.sync();
+  assert.ok(graph.lock);
+  // A second device briefly sees a stale, empty list while the POST is propagating.
+  const stale = device(graph);
+  const request = stale.request;
+  stale.request = req => req.method === "GET" && req.url.includes("/tasks?")
+    ? { status: 200, json: { value: [] } } : request(req);
+  await stale.sync();
+  assert.equal(graph.events.size, 0);
+  assert.equal(graph.rows.size, 1);
+  await mac.sync();
+  assert.equal(graph.rows.size, 1);
+  graph.offline = true;
+  mac.plugin.data.tasks[0].updatedAt = "2026-12-18T01:01:00Z";
+  mac.plugin.data.tasks[0].title = "改期";
+  await mac.sync();
+  assert.equal(graph.events.size, 0);
+  graph.offline = false;
+  await mac.sync();
+  assert.equal([...graph.rows.values()][0].title, "改期");
+});
+
+test("an offline stale device cannot overwrite a newer schedule or re-arm a dismissed alarm", async () => {
+  const graph = server();
+  const mac = device(graph);
+  const phone = device(graph);
+  await mac.sync();
+  await phone.sync();
+  const task = mac.plugin.data.tasks[0];
+  task.schedule.start = "16:00";
+  task.updatedAt = "2026-12-18T01:01:00Z";
+  await mac.sync();
+  await phone.sync();
+  const [row] = graph.rows.values();
+  assert.equal(row.dueDateTime.dateTime, "2027-01-03T16:00:00");
+  row.isReminderOn = false;
+  row.reminderDateTime = null;
+  await phone.sync();
+  assert.equal(row.isReminderOn, false);
+  assert.equal(graph.events.size, 0);
+});
+
+test("a second device joins the verified account without sending another test, or a legacy event", async () => {
+  const graph = server();
+  await graph.start();
+  assert.equal(graph.rows.size, 2);
+  const win = fixture(graph.calendar.request, [structuredClone(graph.task)]);
+  win.authorizeClient = graph.calendar.authorizeClient;
+  win.saveSecrets = () => {};
+  await win.sync();
+  assert.match(win.status, /加入已有同步/);
+  assert.ok(!graph.calls.includes("POST calendar/events"));
+  await win.testReminders(false, true);
+  assert.equal(win.reminders.state.active, true);
+  assert.equal(win.reminders.state.list, "list");
+  assert.equal(graph.rows.size, 2);
+  assert.equal(Object.values(win.reminders.state.links)[0].remote, [...graph.rows.keys()].at(-1));
+  assert.equal(graph.calls.filter(c => c === "POST todo/lists/list/tasks").length, 2);
+  assert.equal(graph.calls.filter(c => c === "PATCH calendars/mine").length, 1);
+  assert.ok(!graph.calls.includes("POST calendar/events"));
+});
+
+test("a device cannot join a different or unverified list and never sends a trial", async () => {
+  const graph = server();
+  const win = fixture(graph.calendar.request);
+  win.authorizeClient = graph.calendar.authorizeClient;
+  win.saveSecrets = () => {};
+  await assert.rejects(win.testReminders(false, true), /先在已通过/);
+  await graph.start();
+  graph.mode[0].value = "another-list";
+  await assert.rejects(win.testReminders(false, true), /核对微软账号/);
+  assert.ok(!win.reminders.state);
+  assert.equal(graph.rows.size, 2);
+});
+
+test("an interrupted writer expires and the next sync recovers without extra alerts", async () => {
+  const graph = server();
+  const win = device(graph);
+  graph.lock = { owner: "another", expires: String(Date.now() + 90000) };
+  await win.sync();
+  assert.equal(graph.rows.size, 0);
+  assert.equal(graph.events.size, 0);
+  assert.equal(graph.lock.owner, "another");
+  graph.lock.expires = String(Date.now() - 10000);
+  await win.sync();
+  assert.equal(graph.lock, null);
+  await win.sync();
+  assert.equal(graph.rows.size, 1);
+  assert.equal(graph.lock, null);
+});
+
+test("a fresh vault with older files does not replace a newer remote edit, even after joining", async () => {
+  const graph = server();
+  const mac = device(graph);
+  await mac.sync();
+  const [row] = graph.rows.values();
+  row.title = "已改期";
+  row.lastModifiedDateTime = "2026-12-19T00:00:00Z";
+  const mobile = device(graph);
+  await mobile.sync();
+  assert.equal(row.title, "已改期");
+  assert.equal(graph.rows.size, 1);
+  assert.equal(graph.events.size, 0);
+});
+
+test("a failed coordination check keeps calendar mode and the original event", async () => {
+  const graph = server();
+  const cal = graph.calendar;
+  await cal.sync();
+  await cal.testReminders();
+  cal.reminders.save({ ...cal.reminders.state, checked: true });
+  const request = cal.request;
+  cal.request = req => req.url.includes("/extensions") ? { status: 403 } : request(req);
+  await assert.rejects(cal.reminders.activate(), /403/);
+  assert.ok(!cal.reminders.state.active);
+  assert.equal(graph.events.size, 1);
+  assert.equal(graph.mode, undefined);
+});
+
+test("the same completed item survives a lost local mapping and a missing linkedResources expansion", async () => {
+  const graph = server();
+  await graph.start();
+  const row = [...graph.rows.values()].at(-1);
+  row.status = "completed";
+  const late = device(graph);
+  const request = late.request;
+  late.request = async req => {
+    const res = await request(req);
+    if (req.method === "GET" && req.url.includes("/tasks?")) {
+      for (const item of res.json.value) delete item.linkedResources;
+    }
+    return res;
+  };
+  await late.sync();
+  assert.equal(late.plugin.data.tasks[0].completed, true);
+  assert.equal(graph.rows.size, 2);
+  assert.equal(graph.events.size, 0);
 });

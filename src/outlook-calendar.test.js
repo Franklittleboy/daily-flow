@@ -59,6 +59,7 @@ test("two providers run together, pause independently and resume outstanding Out
   const outlook = new OutlookCalendar(plugin, async ({ method, url, body }) => {
     const endpoint = new URL(url);
     assert.equal(endpoint.origin, "https://graph.microsoft.com");
+    if (endpoint.pathname === "/v1.0/me/calendar") return { status: 200, json: { id: "primary" } };
     if (method === "GET") {
       assert.equal(endpoint.pathname, "/v1.0/me/calendar/events");
       assert.match(endpoint.searchParams.get("$filter"), /singleValueExtendedProperties\/any/);

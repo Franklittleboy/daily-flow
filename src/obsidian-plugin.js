@@ -4452,11 +4452,14 @@ class DailyFlowSettingTab extends PluginSettingTab {
     const setting = new Setting(container).setName("iPhone 日历可勾选待办");
     if (Platform.isMobile) setting.settingEl.addClass("daily-flow-mobile-feishu");
     if (state?.active) {
-      setting.setDesc("已启用。仅同步定时待办，提前 5 分钟提醒。在苹果日历勾选后，打开 DailyFlow 或点上方「立即同步」回传。其他设备请暂停 Outlook 主日历同步，避免重复。");
+      setting.setDesc("本机已加入。仅同步定时待办，提前 5 分钟提醒。其他设备连接同一 Outlook 账号后，点「加入已有同步」。");
       return;
     }
+    if (!state?.checked) {
+      setting.addButton(b => b.setButtonText("加入已有同步").onClick(() => run(() => calendar.testReminders(false, true))));
+    }
     if (!state?.trial) {
-      setting.setDesc("已收到测试提醒？点「找回测试项」继续。首次使用请在 iPhone 开启此账户的提醒事项，在苹果日历勾选「计划的提醒事项」。授权后会创建一条约 10 分钟后开始的测试待办，保留原日程。");
+      setting.setDesc("其他设备已切换？请用同一账号加入，无需重复测试。已收到测试提醒？点「找回测试项」继续。首次使用请在 iPhone 开启此账户的提醒事项，在苹果日历勾选「计划的提醒事项」。授权后会创建一条约 10 分钟后开始的测试待办，保留原日程。");
       setting.addButton(b => b.setButtonText("找回测试项").onClick(() => run(() => calendar.testReminders(true))));
     } else {
       const clock = ms => new Date(ms).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
@@ -4466,7 +4469,7 @@ class DailyFlowSettingTab extends PluginSettingTab {
         setting.addButton(b => b.setButtonText("切换为待办…").onClick(() => {
           const modal = new Modal(this.app);
           modal.titleEl.setText("确认已收到提前 5 分钟提醒？");
-          modal.contentEl.createEl("p", { text: "仅在一台设备启用，请先在其他设备暂停 Outlook 主日历同步。切换后，DailyFlow 会把有具体时间的待办写入微软 DailyFlow 列表，确认提醒设置后移除对应的原日程。勾选会同步完成原待办。" });
+          modal.contentEl.createEl("p", { text: "请先将其他设备更新到支持多设备同步的版本。切换后，DailyFlow 会在此账号记录同步模式，把定时待办写入微软 DailyFlow 列表，确认提醒后移除对应的旧日程。其他设备可加入并同步完成状态。" });
           new Setting(modal.contentEl)
             .addButton(cancel => cancel.setButtonText("保留原日程").onClick(() => modal.close()))
             .addButton(confirm => confirm.setButtonText("已收到，确认切换").setCta().onClick(() => {

@@ -2,6 +2,9 @@ const core = require("./core");
 const { timestamp } = require("./calendar-time");
 
 const LISTS = "https://graph.microsoft.com/v1.0/me/todo/lists";
+const CALENDAR = "https://graph.microsoft.com/v1.0/me/calendar";
+const MODE_KEY = "String {54e51f27-48cc-4b79-b2b2-851f386c6289} Name DailyFlowReminders";
+const WRITER = "io.github.franklittleboy.dailyflow.writer";
 const MINUTE = 60000;
 const taskPath = list => "/" + encodeURIComponent(list) + "/tasks";
 const itemPath = (list, id) => taskPath(list) + "/" + encodeURIComponent(id);
@@ -35,7 +38,10 @@ function verified(item, expected) {
 }
 
 class OutlookReminders {
-  constructor(calendar) { this.calendar = calendar; }
+  constructor(calendar) {
+    this.calendar = calendar;
+    this.resourceKeys = new Map();
+  }
   get state() { return this.calendar.read("reminders"); }
   save(state) { this.calendar.write("reminders", state); }
 
@@ -99,6 +105,7 @@ class OutlookReminders {
   }
 
   async createTrial() {
+    if ((await this.accountMode()).listKey) throw new Error("此账号已启用可勾选待办，请点「加入已有同步」。");
     const list = await this.findList() || await this.request("POST", "", { displayName: "DailyFlow" });
     if (!list?.id) throw new Error("未能创建 DailyFlow 待办列表。");
     const start = new Date((Math.ceil(Date.now() / MINUTE) + 10) * MINUTE);
@@ -126,13 +133,117 @@ class OutlookReminders {
     this.save({ ...state, checked: true });
   }
 
+  // This flag is readable with calendar-only consent, before a second device
+  // has requested Tasks.ReadWrite. It contains no task content or credentials.
+  async accountMode() {
+    const query = new URLSearchParams({ "$select": "id",
+      "$expand": "singleValueExtendedProperties($filter=id eq '" + MODE_KEY + "')" });
+    const response = await this.calendar.call("GET", "?" + query, null, {}, CALENDAR);
+    this.calendar.check(response);
+    const { id, singleValueExtendedProperties = [] } = response.json;
+    if (!id) throw new Error("无法确认 Outlook 主日历。");
+    return { id, listKey: singleValueExtendedProperties.find(prop => prop.id?.toLowerCase() === MODE_KEY.toLowerCase())?.value };
+  }
+
+  async publishMode(list) {
+    const target = await this.findList();
+    if (target?.id !== list) throw new Error("请检查已通过测试的 DailyFlow 列表是否仍在此账号中。");
+    const listKey = await this.calendar.hash(list);
+    const mode = await this.accountMode();
+    if (!mode.listKey) {
+      // Check that the account supports coordination before replacing any old reminders.
+      const probe = await this.claim(list);
+      await probe.release();
+      const response = await this.calendar.call("PATCH", "/" + encodeURIComponent(mode.id),
+        { singleValueExtendedProperties: [{ id: MODE_KEY, value: listKey }] }, {}, CALENDAR + "s");
+      this.calendar.check(response);
+      if ((await this.accountMode()).listKey === listKey) return;
+    } else if (mode.listKey === listKey) return;
+    throw new Error("无法确认账号的 DailyFlow 列表，保留原日程。");
+  }
+
+  async join() {
+    const mode = await this.accountMode();
+    const list = await this.findList();
+    if (!list?.id || await this.calendar.hash(list.id) !== mode.listKey) {
+      throw new Error("未找到已启用的 DailyFlow 列表，请核对微软账号。");
+    }
+    this.save({ ...this.state, active: true, list: list.id, links: {}, multi: true });
+  }
+
   async activate() {
     const state = this.state;
-    if (!state?.checked || state.active || !this.calendar.enabled || !this.calendar.read("connected") || this.calendar.login || this.calendar.running) {
+    if (!state?.checked || state.active || !this.calendar.enabled || !this.calendar.read("connected") || this.calendar.login || this.calendar.running || this.calendar.upgrading) {
       throw new Error("请先完成提醒测试，等待同步结束后再切换。");
     }
-    this.save({ ...state, active: true, links: {} });
-    await this.calendar.sync();
+    this.calendar.upgrading = true;
+    try {
+      await this.publishMode(state.list);
+      this.save({ ...state, active: true, links: {}, multi: true });
+    } finally {
+      this.calendar.upgrading = false;
+      await this.calendar.sync();
+    }
+  }
+
+  // To Do doesn't take an event transactionId. Compete for one named extension
+  // on the private list, then re-read the task index before creating anything.
+  async claim(list) {
+    const path = "/" + encodeURIComponent(list) + "/extensions";
+    const owner = crypto.randomUUID();
+    const expires = Date.now() + 90000;
+    const read = async () => {
+      const res = await this.calendar.call("GET", path + "/" + WRITER, null, {}, LISTS);
+      if (res.status === 404) return null;
+      this.calendar.check(res);
+      return res.json;
+    };
+    const release = async token => {
+      const current = await read();
+      if (current?.owner === token) await this.request("DELETE", path + "/" + WRITER, null, current);
+    };
+    const existing = await read();
+    if (existing) {
+      if (existing.owner && Number(existing.expires) < Date.now()) await release(existing.owner);
+      throw new Error("其他设备正在同步，稍后自动重试。");
+    }
+    const result = await this.calendar.call("POST", path, { "@odata.type": "microsoft.graph.openTypeExtension",
+      extensionName: WRITER, owner, expires: String(expires) }, {}, LISTS);
+    const current = await read();
+    if (current?.owner === owner) return {
+      valid: async () => Date.now() + 10000 < expires && (await read())?.owner === owner,
+      release: () => release(owner)
+    };
+    if (!current) this.calendar.check(result);
+    throw new Error("其他设备正在同步或写入尚未确认，稍后自动重试。");
+  }
+
+  async index(state, scheduled) {
+    const rows = await this.collection(taskPath(state.list) + "?$top=100");
+    const byId = new Map(rows.map(row => [row.id, row]));
+    const byKey = new Map();
+    const known = new Map(Object.entries(state.links).map(([id, link]) => [link.remote, id]));
+    const missing = [...scheduled.keys()].some(id => !state.links[id]);
+    for (const id of this.resourceKeys.keys()) {
+      if (!byId.has(id)) this.resourceKeys.delete(id);
+    }
+    for (const row of rows) {
+      if (row.id === state.trial) continue;
+      let key = known.get(row.id);
+      if (!key && missing) {
+        key = this.resourceKeys.get(row.id);
+        if (!key) {
+          const refs = row.linkedResources?.length ? row.linkedResources :
+            await this.collection(itemPath(state.list, row.id) + "/linkedResources");
+          key = refs.find(ref => ref.applicationName === "DailyFlow")?.externalId;
+          if (key) this.resourceKeys.set(row.id, key);
+        }
+      }
+      if (!key || !scheduled.has(key)) continue;
+      if (byKey.has(key)) throw new Error("存在重复的 DailyFlow 微软待办，请检查列表。");
+      byKey.set(key, row);
+    }
+    return { byKey, byId };
   }
 
   async reconcile(errors) {
@@ -141,66 +252,88 @@ class OutlookReminders {
     const { plugin } = this.calendar;
     const managed = new Set();
     const tasks = new Map(plugin.data.tasks.map(task => [task.id, task]));
-    const active = new Map();
+    const scheduled = new Map();
     for (const task of tasks.values()) {
-      if (task.kind === "note" || !task.schedule || !task.dueDate || task.completed) continue;
+      if (task.kind === "note" || !task.schedule || !task.dueDate) continue;
       const id = await this.calendar.hash(task.id + "/" + task.schedule.key);
-      active.set(id, task);
-      // An outage must not recreate an event for a task already switched to Reminders.
-      if (state.links[id]?.verified && state.links[id].updated === task.updatedAt && !this.calendar.ledger[id]) managed.add(id);
+      scheduled.set(id, task);
     }
-    if (!active.size && !Object.keys(state.links).length) return managed;
+    let claim;
+    let awaitingCreate = false;
     try {
+      if (!state.multi) {
+        await this.publishMode(state.list);
+        state.multi = true;
+        this.save(state);
+      }
+      if (!scheduled.size && !Object.keys(state.links).length) return managed;
       const path = taskPath(state.list);
       const list = await this.request("GET", "/" + encodeURIComponent(state.list));
       if (list?.id !== state.list || list.isShared) throw new Error("请检查 DailyFlow 微软待办列表是否存在或已共享。");
-      const rows = await this.collection(path + "?$top=100");
-      const byId = new Map(rows.map(row => [row.id, row]));
-      const byKey = new Map();
-      const known = new Set(Object.values(state.links).map(link => link.remote));
-      const recovering = [...active.keys()].some(id => !state.links[id]);
-      for (const row of rows) {
-        if (!recovering || row.id === state.trial || known.has(row.id) || row.status === "completed") continue;
-        const refs = row.linkedResources || await this.collection(itemPath(state.list, row.id) + "/linkedResources");
-        const key = refs.find(ref => ref.applicationName === "DailyFlow")?.externalId;
-        if (!key || !active.has(key)) continue;
-        if (byKey.has(key)) throw new Error("存在重复的 DailyFlow 微软待办，请检查列表。");
-        byKey.set(key, row);
+      let { byKey, byId } = await this.index(state, scheduled);
+      if ([...scheduled].some(([id, task]) => !task.completed && !byKey.has(id) && !state.links[id])) {
+        claim = await this.claim(state.list);
+        ({ byKey, byId } = await this.index(state, scheduled));
       }
-      for (const [id, task] of active) {
+      for (const [id, task] of scheduled) {
         if (this.calendar.closed || !this.calendar.enabled || this.calendar.pending) return managed;
         const link = state.links[id];
-        let remote = link ? byId.get(link.remote) : byKey.get(id);
+        let remote = byKey.get(id);
         try {
+          if (task.completed) {
+            if (remote && remote.status !== "completed") {
+              await this.request("PATCH", itemPath(state.list, remote.id), { status: "completed", isReminderOn: false }, remote);
+            }
+            if (link) {
+              delete state.links[id];
+              this.save(state);
+            }
+            continue;
+          }
           if (remote?.status === "completed") {
             if (plugin.changedPaths?.size || globalThis.document?.activeElement?.closest(".daily-flow-root :is(input, textarea, [contenteditable=true])")) continue;
             const current = plugin.data.tasks.find(t => t.id === task.id);
             if (current?.schedule?.key !== task.schedule.key || current.updatedAt !== task.updatedAt || current.completed) continue;
-            await plugin.setDesktopTaskData(core.completeTask(plugin.data, task.id, true));
+            const next = core.completeTask(plugin.data, task.id, true);
+            const completed = graphTime(remote.completedDateTime);
+            if (Number.isFinite(completed) && completed > Date.parse(current.updatedAt) && completed <= Date.now()) {
+              next.tasks.find(t => t.id === task.id).updatedAt = new Date(completed).toISOString();
+            }
+            await plugin.setDesktopTaskData(next);
             delete state.links[id];
             this.save(state);
             continue;
           }
           const body = fields(task.title, { dateTime: task.dueDate + "T" + task.schedule.start + ":00", timeZone: task.schedule.zone });
-          // Do not re-arm a notification that the phone has already delivered.
-          if (remote && link?.verified && link.updated === task.updatedAt &&
-              timestamp(body.reminderDateTime) * 1000 <= Date.now()) {
+          const signature = await this.calendar.hash(JSON.stringify(body));
+          // A remote change must not be reverted by a device with a stale vault.
+          if (remote && link?.verified && (link.signature === signature ||
+              (!link.signature && link.updated === task.updatedAt))) {
             managed.add(id);
             continue;
           }
-          managed.delete(id);
+
           if (!remote) {
             if (link) throw new Error("微软待办缺失，请检查是否移出 DailyFlow 列表。");
+            if (!claim || !(await claim.valid())) throw new Error("等待其他设备同步，稍后自动重试。");
+            // Keep the lease until expiry when a POST may have succeeded without a reply.
+            awaitingCreate = true;
             remote = await this.request("POST", path, { ...body, linkedResources: [{
               applicationName: "DailyFlow", displayName: "DailyFlow", externalId: id, webUrl: "https://github.com/Franklittleboy/daily-flow"
             }] });
+            if (remote?.id) awaitingCreate = false;
           } else if (remote.title !== task.title || !verified(remote, body)) {
+            if ((remote.lastModifiedDateTime !== link?.modified && Date.parse(remote.lastModifiedDateTime) > Date.parse(task.updatedAt)) ||
+                (!link && graphTime(body.reminderDateTime) <= Date.now() && !remote.isReminderOn)) {
+              throw new Error("微软待办已有更新，请等待笔记库同步。");
+            }
             remote = await this.request("PATCH", itemPath(state.list, remote.id), body, remote);
           }
           if (!remote?.id) throw new Error("微软未返回待办标识。");
           const ok = verified(remote, body);
-          if (!link || link.updated !== task.updatedAt || link.verified !== ok) {
-            state.links[id] = { remote: remote.id, taskId: task.id, updated: task.updatedAt, verified: ok };
+          if (!link || link.signature !== signature || link.verified !== ok) {
+            state.links[id] = { remote: remote.id, taskId: task.id, updated: task.updatedAt,
+              signature, verified: ok, modified: remote.lastModifiedDateTime };
             this.save(state);
           }
           if (!ok) throw new Error("未能确认提前 5 分钟提醒，保留日历日程。");
@@ -210,10 +343,13 @@ class OutlookReminders {
             this.calendar.write(this.calendar.ledgerKey, this.calendar.ledger);
           }
           managed.add(id);
-        } catch (error) { errors.push(error.message); }
+        } catch (error) {
+          errors.push(error.message);
+          if (awaitingCreate) break;
+        }
       }
       for (const [id, link] of Object.entries(state.links)) {
-        if (active.has(id) || this.calendar.pending) continue;
+        if (scheduled.has(id) || this.calendar.pending) continue;
         const task = tasks.get(link.taskId);
         if (!task && !plugin.store?.hasTaskRecord(link.taskId)) continue;
         const remote = byId.get(link.remote);
@@ -226,6 +362,12 @@ class OutlookReminders {
         this.save(state);
       }
     } catch (error) { errors.push(error.message); }
+    finally {
+      if (claim && !awaitingCreate) {
+        try { await claim.release(); }
+        catch (error) { errors.push(error.message); }
+      }
+    }
     return managed;
   }
 }

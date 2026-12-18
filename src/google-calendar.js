@@ -142,6 +142,9 @@ class CalendarSync {
         const id = await this.hash(task.id + "/" + task.schedule.key);
         if (managed?.has(id)) continue;
         desired.add(id);
+        // In task mode keep an existing alarm until its replacement is verified.
+        // A retry must never publish a second alarm as a calendar event.
+        if (managed) continue;
         const event = eventFor(task);
         const signature = await this.hash(JSON.stringify(event));
         if (this.ledger[id]?.signature === signature) continue;
@@ -219,8 +222,8 @@ class OutlookCalendar extends CalendarSync {
     return super.connect();
   }
 
-  async testReminders(checkOnly = false) {
-    if (this.login || this.running) throw new Error("请等待当前同步结束后再开启。");
+  async testReminders(checkOnly = false, join = false) {
+    if (this.login || this.running || this.upgrading) throw new Error("请等待当前同步结束后再开启。");
     if (!this.enabled || !this.read("connected")) throw new Error("请先连接并启用 Outlook 主日历。");
     this.login = new AbortController();
     this.upgrading = true;
@@ -230,7 +233,10 @@ class OutlookCalendar extends CalendarSync {
         return await this.reminders.checkTrial();
       }
       if (this.reminders.state?.active) throw new Error("可勾选待办已启用。");
-      if (this.reminders.state?.trial) return await this.reminders.createTrial();
+      if (this.reminders.state?.trial && !join) return await this.reminders.createTrial();
+      if (join && !(await this.reminders.accountMode()).listKey) {
+        throw new Error("请先在已通过提醒测试的设备上确认切换为待办。");
+      }
       const { client } = await this.secrets();
       const endpoint = "https://graph.microsoft.com/v1.0/me/calendar";
       const original = await this.call("GET", "?$select=id", null, {}, endpoint);
@@ -250,7 +256,8 @@ class OutlookCalendar extends CalendarSync {
       if (this.closed || !this.enabled || this.login.signal.aborted) return;
       await this.saveSecrets({ client, refresh_token: tokens.refresh_token });
       this.cacheToken(tokens);
-      await this.reminders.createTrial();
+      if (join) await this.reminders.join();
+      else await this.reminders.createTrial();
     } finally {
       this.login = null;
       this.upgrading = false;
@@ -286,6 +293,9 @@ class OutlookCalendar extends CalendarSync {
     const body = { subject: event.summary, start: event.start, end: event.end,
       isReminderOn: true, reminderMinutesBeforeStart: 5 };
     if (!remote) {
+      if ((await this.reminders.accountMode()).listKey) {
+        throw new Error("此账号已切换为可勾选待办。请在本机点「加入已有同步」。");
+      }
       body.transactionId = id;
       body.singleValueExtendedProperties = [{ id: OUTLOOK_KEY, value: id }];
     }
