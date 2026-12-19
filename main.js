@@ -35716,7 +35716,8 @@ var DailyFlowView = class extends ItemView {
       const upcoming = core.getNextDaysTasks(this.plugin.data.tasks, 7, now);
       for (let offset = Platform.isMobile ? 1 : 0; offset <= 7; offset++) {
         const date = core.formatLocalDate(core.addDays(now, offset));
-        const title = offset === 0 ? "\u4ECA\u5929" : offset === 1 ? "\u660E\u5929" : date.slice(5);
+        const dayLabel = date.startsWith(now.getFullYear() + "-") ? date.slice(5) : date;
+        const title = offset === 0 ? "\u4ECA\u5929" : offset === 1 ? "\u660E\u5929" : dayLabel;
         this.renderTaskGroup(
           listScroll,
           date,
@@ -36403,6 +36404,7 @@ var DailyFlowView = class extends ItemView {
         ...due.getFullYear() !== (/* @__PURE__ */ new Date()).getFullYear() ? { year: "numeric" } : {}
       });
     }
+    if (task.dueDate.slice(0, 4) !== String((/* @__PURE__ */ new Date()).getFullYear())) return task.dueDate;
     const overdueDays = this.taskOverdueDays(task);
     if (overdueDays) {
       return `\u8FC7\u671F ${overdueDays} \u5929`;
@@ -38074,7 +38076,7 @@ var DailyFlowView = class extends ItemView {
     if (due && task.dueDate < todayDate && !task.completed) {
       const todayStart = core.parseLocalDate(todayDate);
       const overdueDays = todayStart ? Math.max(1, Math.round((todayStart.getTime() - due.getTime()) / 864e5)) : 1;
-      return `${due.getMonth() + 1}\u6708${due.getDate()}\u65E5, \u5EF6\u671F${overdueDays}\u5929`;
+      return `${chineseMonthDay(due, today)}, \u5EF6\u671F${overdueDays}\u5929`;
     }
     return formatChineseDate(task.dueDate);
   }
@@ -39471,12 +39473,16 @@ function formatDateTime(value) {
   }
   return `${core.formatLocalDate(date)} ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
+function chineseMonthDay(date, now) {
+  const year = date.getFullYear() === now.getFullYear() ? "" : date.getFullYear() + "\u5E74";
+  return `${year}${date.getMonth() + 1}\u6708${date.getDate()}\u65E5`;
+}
 function formatChineseDate(value, now = /* @__PURE__ */ new Date()) {
   const date = core.parseLocalDate(value);
   if (!date) {
     return "\u65E0\u65E5\u671F";
   }
-  const monthDay = `${date.getMonth() + 1}\u6708${date.getDate()}\u65E5`;
+  const monthDay = chineseMonthDay(date, now);
   const today = core.parseLocalDate(core.formatLocalDate(now));
   const diff = today ? Math.round((date.getTime() - today.getTime()) / 864e5) : null;
   if (diff === 0) {

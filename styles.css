@@ -1624,6 +1624,10 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
 
 .daily-flow-root .daily-flow-detail-date {
   display: inline-flex;
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+  text-align: left;
   align-items: center;
   gap: 6px;
   justify-self: start;
