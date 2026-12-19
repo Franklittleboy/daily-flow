@@ -285,3 +285,73 @@ test("cross-year list and detail dates include the year without changing the tim
   assert.equal(view.taskDateLabel({ dueDate: "2026-12-18", completed: true }), "12-18");
   assert.equal(view.taskDateLabel({ ...task, dueDate: "2026-12-31" }), "15:30");
 });
+
+test("quick add keeps a date and time per draft and resets to today only after saving", async () => {
+  const core = require("./core");
+  const pluginModule = { exports: {} };
+  const document = { createElement: () => ({
+    children: [], addClass() {}, setAttribute() {}, classList: { toggle() {} },
+    append(...nodes) { this.children.push(...nodes); },
+    addEventListener(name, handler) { this["on" + name] = handler; },
+    focus() { this.focused = true; this.onfocus?.(); }
+  }) };
+  require("node:vm").runInNewContext(source + "\nmodule.exports.View = DailyFlowView;", {
+    module: pluginModule, document,
+    require: name => name === "obsidian" ? {
+      Platform: {}, ItemView: class {}, Modal: class {}, Plugin: class {}, PluginSettingTab: class {}, Notice: class {}
+    } : require(name)
+  });
+  const view = Object.create(pluginModule.exports.View.prototype);
+  const today = core.formatLocalDate(new Date());
+  const tomorrow = core.formatLocalDate(core.addDays(new Date(), 1));
+  const tasks = () => view.plugin.data.tasks;
+  view.plugin = { data: core.createEmptyData(), async setDailyData(data) { this.data = data; } };
+  view.quickTaskDrafts = new Map();
+  let select;
+  view.renderDetailDatePicker = (anchor, date, callback) => { select = callback; };
+  const open = filter => {
+    view.taskFilter = filter;
+    const form = view.renderQuickAdd(filter);
+    const [, input, button] = form.children;
+    return { input, button, label: button.children[1].textContent, submit: () => form.onsubmit({ preventDefault() {} }) };
+  };
+  const first = open("inbox");
+  assert.equal(first.label, "今天");
+  assert.equal(first.button.type, "button");
+  first.button.onclick();
+  select(tomorrow, { start: "15:30", end: "16:30" }, true);
+  assert.ok(!first.input.focused);
+  first.input.value = "约会";
+  first.input.oninput();
+  assert.equal(open("today").label, "今天");
+  const draft = open("inbox");
+  assert.equal(draft.input.value, "约会");
+  assert.equal(draft.label, "明天 15:30–16:30");
+  assert.equal(tasks().length, 0);
+  await draft.submit();
+  assert.equal(tasks()[0].dueDate, tomorrow);
+  assert.equal(tasks()[0].schedule.start, "15:30");
+  assert.equal(tasks()[0].schedule.end, "16:30");
+  const next = open("inbox");
+  assert.equal(next.label, "今天");
+  assert.equal(next.input.value, "");
+  next.input.value = "默认日期";
+  await next.submit();
+  assert.equal(tasks()[1].dueDate, today);
+  assert.equal(tasks()[1].schedule, undefined);
+  const cleared = open("inbox");
+  cleared.input.value = "随时";
+  cleared.input.oninput();
+  cleared.button.onclick();
+  select(null, null, false);
+  assert.equal(cleared.input.focused, true);
+  const save = view.plugin.setDailyData;
+  view.plugin.setDailyData = async () => { throw new Error("offline"); };
+  await cleared.submit();
+  assert.equal(open("inbox").label, "无日期");
+  assert.equal(cleared.button.disabled, false);
+  view.plugin.setDailyData = save;
+  await cleared.submit();
+  assert.equal(tasks()[2].dueDate, null);
+  assert.equal(open("inbox").label, "今天");
+});

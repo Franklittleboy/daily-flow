@@ -588,6 +588,84 @@ class DailyFlowView extends ItemView {
     return middle;
   }
 
+  renderQuickAdd(label) {
+    const quick = createEl("form", "daily-flow-quick-add");
+    const input = createEl("input");
+    const filter = this.taskFilter;
+    const draft = this.quickTaskDrafts.get(filter) || { title: "" };
+    const dueDate = () => draft.dueDate === undefined ? core.formatLocalDate(new Date()) : draft.dueDate;
+    input.value = draft.title;
+    input.addEventListener("input", () => {
+      draft.title = input.value;
+      this.quickTaskDrafts.set(filter, draft);
+    });
+    input.placeholder = "添加任务";
+    input.setAttribute("aria-label", `添加任务至“${label}”，回车即可创建`);
+
+    const dateButton = createEl("button", "daily-flow-quick-date");
+    dateButton.type = "button";
+    const day = createEl("span", "daily-flow-quick-day");
+    const dateLabel = createEl("span", "daily-flow-quick-date-label");
+    dateButton.append(day, dateLabel, createTickTickIcon("chevron-down"));
+    const updateDate = () => {
+      const value = dueDate();
+      const date = core.parseLocalDate(value);
+      const now = new Date();
+      const diff = date ? core.daysBetween(now, date) : null;
+      let text = "无日期";
+      if (date) {
+        const compact = date.getFullYear() === now.getFullYear() ? value.slice(5) : value;
+        text = ["今天", "明天", "后天"][diff] || (draft.schedule ? compact : chineseMonthDay(date, now));
+      }
+      day.textContent = date ? String(date.getDate()) : "";
+      dateLabel.textContent = text + scheduleLabel(draft.schedule);
+      dateButton.classList.toggle("is-undated", !date);
+      dateButton.title = "设置日期和时间 · " + (value || "无日期") + scheduleLabel(draft.schedule);
+      dateButton.setAttribute("aria-label", dateButton.title);
+    };
+    updateDate();
+    input.addEventListener("focus", updateDate);
+    dateButton.addEventListener("click", () => {
+      this.renderDetailDatePicker(dateButton, dueDate(), (value, schedule, keepOpen) => {
+        draft.dueDate = value;
+        draft.schedule = schedule;
+        this.quickTaskDrafts.set(filter, draft);
+        updateDate();
+        if (!keepOpen) input.focus();
+      }, draft.schedule);
+    });
+    quick.append(createEl("span", "", "＋"), input, dateButton);
+    input.addEventListener("keydown", event => {
+      if (event.key !== "Enter") return;
+      if (event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      event.stopPropagation();
+      quick.requestSubmit();
+    });
+    quick.addEventListener("submit", async event => {
+      event.preventDefault();
+      const title = input.value.trim();
+      if (!title || input.readOnly) return;
+      input.readOnly = true;
+      dateButton.disabled = true;
+      try {
+        await this.plugin.setDailyData(core.createTask(this.plugin.data, {
+          title, dueDate: dueDate(), schedule: draft.schedule
+        }));
+        this.quickTaskDrafts.delete(filter);
+        if (this.section === "tasks" && this.taskFilter === filter) {
+          this.render();
+          this.containerEl.querySelector(".daily-flow-quick-add input")?.focus();
+        }
+      } catch (error) {
+        input.readOnly = false;
+        dateButton.disabled = false;
+        new Notice("任务未保存，请重试。");
+      }
+    });
+    return quick;
+  }
+
   renderTasks(main) {
     const label = this.taskFilter === "today"
       ? "今天"
@@ -615,41 +693,7 @@ class DailyFlowView extends ItemView {
 
     const list = createEl("div", "daily-flow-task-list-pane");
     list.appendChild(this.renderHeader(label, () => this.openTaskModal({ dueDate: this.defaultDueDateForFilter() })));
-    const quick = createEl("form", "daily-flow-quick-add");
-    const input = createEl("input");
-    const filter = this.taskFilter;
-    input.value = this.quickTaskDrafts.get(filter) || "";
-    input.addEventListener("input", () => this.quickTaskDrafts.set(filter, input.value));
-    input.placeholder = `添加任务至“${label}”，回车即可创建`;
-    input.setAttribute("aria-label", input.placeholder);
-    quick.append(createEl("span", "", "＋"), input);
-    input.addEventListener("keydown", event => {
-      if (event.key !== "Enter") return;
-      if (event.isComposing || event.keyCode === 229) return;
-      event.preventDefault();
-      event.stopPropagation();
-      quick.requestSubmit();
-    });
-    quick.addEventListener("submit", async event => {
-      event.preventDefault();
-      const title = input.value.trim();
-      if (!title || input.readOnly) return;
-      input.readOnly = true;
-      try {
-        await this.plugin.setDailyData(core.createTask(this.plugin.data, {
-          title, dueDate: this.defaultDueDateForFilter()
-        }));
-        this.quickTaskDrafts.delete(filter);
-        if (this.section === "tasks" && this.taskFilter === filter) {
-          this.render();
-          this.containerEl.querySelector(".daily-flow-quick-add input")?.focus();
-        }
-      } catch (error) {
-        input.readOnly = false;
-        new Notice("任务未保存，请重试。");
-      }
-    });
-    list.appendChild(quick);
+    list.appendChild(this.renderQuickAdd(label));
     const listScroll = createEl("div", "daily-flow-task-list-scroll");
     listScroll.dataset.filter = this.taskFilter;
     const listScrollTop = this.taskListScrollPositions.get(this.taskFilter) || 0;
@@ -3137,7 +3181,7 @@ class DailyFlowView extends ItemView {
       picker.append(shortcuts, header, grid, times, actions);
     };
     draw();
-    this.showFloatingPopup(picker, anchor, false, () => {
+    this.showFloatingPopup(picker, anchor, anchor.classList?.contains("daily-flow-quick-date"), () => {
       if (!refreshCalendar) return;
       const main = this.containerEl.querySelector(".daily-flow-main.is-calendar");
       saving.then(() => {

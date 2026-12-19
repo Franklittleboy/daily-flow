@@ -2974,6 +2974,68 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   box-shadow: none;
   background: transparent;
 }
+.daily-flow-root .daily-flow-quick-add input:focus {
+  outline: none;
+  box-shadow: none;
+}
+.daily-flow-quick-add:focus-within {
+  background: var(--background-primary);
+}
+.daily-flow-quick-add > span:first-child {
+  font-size: 17px;
+  line-height: 1;
+}
+.daily-flow-quick-add > span:first-child,
+.daily-flow-quick-add input::placeholder {
+  color: var(--text-faint);
+}
+.daily-flow-root .daily-flow-quick-date {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  max-width: calc(100% - 110px);
+  min-width: 0;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--daily-flow-accent);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.daily-flow-root .daily-flow-quick-date.is-undated,
+.daily-flow-quick-date .daily-flow-ticktick-icon {
+  color: var(--text-muted);
+}
+.daily-flow-quick-date .daily-flow-ticktick-icon {
+  width: 18px;
+  margin-left: 4px;
+}
+.daily-flow-quick-date-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.daily-flow-quick-day {
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  width: 15px;
+  height: 13px;
+  border: 1.5px solid currentColor;
+  border-radius: 3px;
+  padding-top: 3px;
+  font: 600 8px/8px var(--font-interface);
+  text-align: center;
+}
+.daily-flow-quick-day::before {
+  content: "";
+  position: absolute;
+  inset: 2px 0 auto;
+  border-top: 1px solid currentColor;
+}
 .daily-flow-quick-add:focus-within, .daily-flow-focus-task-binding:focus-within {
   outline: 1px solid var(--daily-flow-accent);
 }
