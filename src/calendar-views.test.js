@@ -241,7 +241,7 @@ test("scrolling across both calendar buffers keeps contiguous dates and a stable
   assert.equal(view.anchorDate.getTime(), initial.getTime());
 });
 
-test("only visible desktop DailyFlow views poll for Outlook completions, mobile keeps its normal sync", async () => {
+test("visible desktop views and reminder windows poll for Outlook completions, mobile keeps its normal sync", async () => {
   const { runInNewContext } = require("node:vm");
   for (const platform of ["isMobile", "isMacOS", "isWin"]) {
     const mobile = platform === "isMobile";
@@ -273,6 +273,8 @@ test("only visible desktop DailyFlow views poll for Outlook completions, mobile 
     plugin.register = plugin.registerInterval = plugin.addSettingTab = plugin.addCommand = () => {};
     plugin.registerDomEvent = (_, name, handler) => { events[name] = handler; };
     await plugin.initialize();
+    document.activeElement = { closest: () => true };
+    assert.equal(plugin.deferTaskRefresh, mobile);
     assert.equal(syncs, 1);
     timers.get(60000)();
     assert.equal(syncs, 2);
@@ -293,6 +295,26 @@ test("only visible desktop DailyFlow views poll for Outlook completions, mobile 
     visible = false;
     timers.get(10000)();
     assert.equal(polls, 2);
+    plugin.desktopReminders.visible = [{ task: { id: "reminder" } }];
+    timers.get(10000)();
+    assert.equal(polls, 3);
     assert.equal(syncs, 2);
   }
+});
+
+test("a focused desktop title accepts a checkmark but protects a concurrent title edit", () => {
+  const mod = { exports: {} };
+  const active = { closest: () => true, matches: () => true };
+  require("node:vm").runInNewContext(source, { module: mod, document: { activeElement: active },
+    require: name => name === "obsidian" ? {
+      Platform: { isDesktopApp: true }, Plugin: class {}, PluginSettingTab: class {}, Modal: class {}, ItemView: class {}
+    } : require(name)
+  });
+  const plugin = new mod.exports();
+  const view = { activeTaskDetailId: "a", containerEl: { contains: node => node === active } };
+  plugin.app = { workspace: { getLeavesOfType: () => [{ view }] } };
+  const task = { id: "a", title: "原始标题" };
+  plugin.data = { tasks: [task] };
+  assert.equal(plugin.editingChangedContent({ tasks: [{ ...task, completed: true }] }), false);
+  assert.equal(plugin.editingChangedContent({ tasks: [{ ...task, title: "其他设备修改" }] }), true);
 });

@@ -192,8 +192,8 @@ class DailyFlowPlugin extends Plugin {
     if (outlook) {
       let lastCheck = 0;
       const checkCompletions = () => {
-        if (document.hidden || !this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)
-          .some(leaf => leaf.view.containerEl.getClientRects().length)) return;
+        if (!this.desktopReminders?.visible?.length && (document.hidden ||
+            !this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW).some(leaf => leaf.view.containerEl.getClientRects().length))) return;
         lastCheck = Date.now();
         return outlook.reminders.pollCompletions();
       };
@@ -290,11 +290,33 @@ class DailyFlowPlugin extends Plugin {
     });
   }
 
+  get deferTaskRefresh() {
+    return !Platform.isDesktopApp && document.activeElement?.closest(".daily-flow-root :is(input, textarea, [contenteditable=true])");
+  }
+
+  editingChangedContent(data) {
+    // Accept completion-only changes without replacing a field being edited
+    // with a different version of that same field from another device.
+    const active = document.activeElement;
+    if (!Platform.isDesktopApp || !active?.closest(".daily-flow-root :is(input, textarea, [contenteditable=true])")) return false;
+    const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW).find(item => item.view.containerEl.contains(active));
+    const id = leaf?.view.activeTaskDetailId;
+    if (!id) return false;
+    const before = this.data.tasks.find(task => task.id === id);
+    const after = data.tasks.find(task => task.id === id);
+    if (!before || !after) return false;
+    if (active.matches(".daily-flow-task-title-input, .daily-flow-detail-title")) return before.title !== after.title;
+    if (active.closest(".daily-flow-task-content-editor")) {
+      return before.note !== after.note || JSON.stringify(before.subtasks) !== JSON.stringify(after.subtasks);
+    }
+    return false;
+  }
+
   scheduleReload() {
     clearTimeout(this.reloadTimer);
     if (this.stopped) return;
     this.reloadTimer = setTimeout(async () => {
-      if (document.activeElement?.closest(".daily-flow-root :is(input, textarea, [contenteditable=true])")) {
+      if (this.deferTaskRefresh) {
         this.scheduleReload();
         return;
       }
@@ -304,7 +326,7 @@ class DailyFlowPlugin extends Plugin {
         const fresh = new VaultStore(this, { parseYaml, stringifyYaml });
         fresh.records = this.store.records;
         const data = await fresh.read(this.saved, changed.size ? changed : null);
-        if (this.stopped || this.pendingSave !== reload) {
+        if (this.stopped || this.pendingSave !== reload || this.editingChangedContent(data)) {
           for (const path of changed) this.changedPaths.add(path);
           this.scheduleReload();
           return;
@@ -312,8 +334,8 @@ class DailyFlowPlugin extends Plugin {
         this.store = fresh;
         if (JSON.stringify(data) === JSON.stringify(this.data) && ![...changed].some(p => p.startsWith(ATTACHMENTS))) return;
         this.data = this.saved = data;
-        this.refreshDataViews();
         this.desktopReminders?.check(data.tasks);
+        this.refreshDataViews();
         this.syncCalendars();
       });
       this.pendingSave = reload;
@@ -329,7 +351,7 @@ class DailyFlowPlugin extends Plugin {
 
   refreshDataViews() {
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)) {
-      if (leaf.view instanceof DailyFlowView) leaf.view.render();
+      if (leaf.view instanceof DailyFlowView) leaf.view.renderAfterSync();
     }
     this.desktopFocus?.update(this.focusTimer.snapshot());
   }
@@ -337,7 +359,7 @@ class DailyFlowPlugin extends Plugin {
   async setDesktopTaskData(data) {
     await this.setDailyData(data);
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)) {
-      if (leaf.view instanceof DailyFlowView && leaf.view.section !== "focus") leaf.view.render();
+      if (leaf.view instanceof DailyFlowView && leaf.view.section !== "focus") leaf.view.renderAfterSync();
     }
   }
 
@@ -476,7 +498,43 @@ class DailyFlowView extends ItemView {
     this.destroyActiveMarkdownEditor();
   }
 
+  renderAfterSync() {
+    const active = this.containerEl.ownerDocument?.activeElement;
+    if (!Platform.isDesktopApp || !active || !this.containerEl.contains(active) ||
+        !active.matches("input:not([type=checkbox]), textarea, [contenteditable=true]")) {
+      this.render();
+      return;
+    }
+
+    // A title or the Markdown editor may stay focused indefinitely. Leave its
+    // draft and selection intact, then regroup the list after editing ends.
+    const tasks = new Map(this.plugin.data.tasks.map(task => [task.id, task]));
+    for (const row of this.containerEl.querySelectorAll(".daily-flow-task-row[data-task-id]")) {
+      const task = tasks.get(row.dataset.taskId);
+      const check = row.querySelector(".daily-flow-check");
+      if (task && check && Boolean(check.checked) !== task.completed) check.replaceWith(this.renderTaskRowCheck(task));
+    }
+    const detail = this.containerEl.querySelector(".daily-flow-detail-check");
+    const selected = tasks.get(this.activeTaskDetailId);
+    if (detail && selected) detail.checked = selected.completed;
+    for (const bar of this.containerEl.querySelectorAll("[data-pomodoro-task]")) {
+      const task = tasks.get(bar.dataset.pomodoroTask);
+      if (!task) continue;
+      bar.classList.toggle("is-completed", task.completed);
+      bar.classList.toggle("is-todo", !task.completed);
+    }
+    if (this.syncEditor === active) return;
+    this.syncEditor = active;
+    active.addEventListener("blur", () => {
+      this.syncEditor = null;
+      window.setTimeout(() => {
+        if (!this.closed && active.isConnected) this.renderAfterSync();
+      }, 0);
+    }, { once: true });
+  }
+
   render() {
+    this.syncEditor = null;
     const weekScroll = this.containerEl.querySelector(".daily-flow-week-time-scroll");
     if (weekScroll) this.weekScrollTop = weekScroll.scrollTop;
     this.weekResizeObserver?.disconnect();
@@ -4518,15 +4576,21 @@ class DailyFlowSettingTab extends PluginSettingTab {
         .addButton(button => button.setButtonText("订阅").onClick(() => run(button, () => subscriptions.refresh(HOLIDAYS))));
     }
     for (const feed of subscriptions.feeds) {
-      const status = [
+      const status = feed.updated ? [
         new URL(feed.url).hostname, feed.events.length + " 条",
         "更新于 " + new Date(feed.updated).toLocaleString(),
         feed.skipped ? "已跳过 " + feed.skipped + " 条不支持的日程" : "",
         subscriptions.failed.has(feed.url) ? "更新失败，正在使用缓存" : ""
-      ].filter(Boolean).join(" · ");
-      new Setting(container).setName(feed.name).setDesc(status)
+      ].filter(Boolean).join(" · ") : subscriptions.failed.has(feed.url) ? "首次更新失败，稍后自动重试" : "正在获取中国节假日安排…";
+      const setting = new Setting(container).setName(feed.name).setDesc(status)
         .addButton(button => button.setButtonText("刷新").onClick(() => run(button, () => subscriptions.refresh(feed.url))))
         .addButton(button => button.setButtonText("退订").onClick(() => run(button, () => subscriptions.remove(feed.url))));
+      if (!feed.updated) {
+        const refreshStatus = () => {
+          if (setting.settingEl.isConnected && !this.plugin.stopped) this.display();
+        };
+        subscriptions.pending.get(feed.url)?.then(refreshStatus, refreshStatus);
+      }
     }
     new Setting(container).setName("添加公开日历")
       .setDesc("仅本机只读，每 6 小时更新。支持全天和定时日程，暂不展开重复规则。")

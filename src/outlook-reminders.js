@@ -37,9 +37,8 @@ function verified(item, expected) {
   return local.year + "-" + local.month + "-" + local.day === date;
 }
 
-function editingTasks(plugin) {
-  return plugin.changedPaths?.size ||
-    globalThis.document?.activeElement?.closest(".daily-flow-root :is(input, textarea, [contenteditable=true])");
+function deferCompletion(plugin) {
+  return plugin.changedPaths?.size || plugin.deferTaskRefresh;
 }
 
 class OutlookReminders {
@@ -85,7 +84,7 @@ class OutlookReminders {
     if (this.polling || Date.now() < this.retryAfter || cal.closed || cal.running || cal.login ||
         cal.upgrading || !cal.enabled || !cal.read("connected") || !cal.token || Date.now() >= cal.expires) return;
     const state = this.state;
-    if (!state?.active || !state.list || !state.links || editingTasks(cal.plugin)) return;
+    if (!state?.active || !state.list || !state.links || deferCompletion(cal.plugin)) return;
     const linked = new Set(Object.values(state.links).map(link => link.remote));
     if (!linked.size) return;
     const endpoint = LISTS + taskPath(state.list) + "/delta";
@@ -121,7 +120,7 @@ class OutlookReminders {
         if (!next) break;
       }
       if (changed) {
-        if (editingTasks(cal.plugin)) return;
+        if (deferCompletion(cal.plugin)) return;
         await cal.sync();
       }
       this.cursor = { list: state.list, url };
@@ -352,7 +351,7 @@ class OutlookReminders {
             continue;
           }
           if (remote?.status === "completed") {
-            if (editingTasks(plugin)) continue;
+            if (deferCompletion(plugin)) continue;
             const current = plugin.data.tasks.find(t => t.id === task.id);
             if (current?.schedule?.key !== task.schedule.key || current.updatedAt !== task.updatedAt || current.completed) continue;
             const next = core.completeTask(plugin.data, task.id, true);

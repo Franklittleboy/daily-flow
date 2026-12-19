@@ -88,6 +88,7 @@ test("refresh is throttled, failures preserve the cache, unsubscribe wins over a
 
 test("refresh replaces one feed without duplicating it, and a duration can cross midnight", async () => {
   const { client } = fixture();
+  client.remove(HOLIDAYS);
   const url = "https://example.org/calendar";
   let calls = 0;
   client.request = async () => {
@@ -121,4 +122,42 @@ test("independent refresh intervals for public ICS and holidays do not poll on e
   client.updateDue();
   await Promise.all(client.pending.values());
   assert.deepEqual(requests, [other, HOLIDAYS]);
+});
+
+test("holidays start enabled only on first use and explicit removal survives restarts", async () => {
+  const { client, newClient } = fixture();
+  assert.deepEqual(client.feeds.map(feed => feed.url), [HOLIDAYS]);
+  client.updateDue();
+  client.updateDue();
+  assert.equal(client.pending.size, 1);
+  await Promise.all(client.pending.values());
+  assert.equal(newClient().holidays.size, 5);
+  client.remove(HOLIDAYS);
+  const optedOut = newClient();
+  optedOut.updateDue();
+  assert.equal(optedOut.feeds.length, 0);
+  assert.equal(optedOut.pending.size, 0);
+  const url = "https://example.org/other.ics";
+  await optedOut.refresh(url);
+  const existing = newClient();
+  existing.updateDue();
+  assert.deepEqual(existing.feeds.map(feed => feed.url), [url]);
+  await existing.refresh(HOLIDAYS);
+  assert.equal(newClient().holidays.size, 5);
+});
+
+test("first holiday download can fail offline or be cancelled without resubscribing", async () => {
+  const { client, newClient } = fixture();
+  client.request = async () => { throw new Error("offline"); };
+  client.updateDue();
+  await Promise.allSettled(client.pending.values());
+  assert.ok(client.failed.has(HOLIDAYS));
+  client.updateDue();
+  assert.equal(client.pending.size, 0);
+  const retry = newClient();
+  retry.updateDue();
+  const pending = [...retry.pending.values()];
+  retry.remove(HOLIDAYS);
+  await Promise.all(pending);
+  assert.equal(newClient().feeds.length, 0);
 });

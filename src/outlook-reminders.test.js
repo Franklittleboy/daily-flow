@@ -660,3 +660,24 @@ test("invalid or throttled completion feeds back off without disabling normal sy
     assert.equal(rows.size, 2);
   }
 });
+
+test("desktop accepts a phone completion when the view can refresh in place", async () => {
+  const graph = server();
+  await graph.start();
+  const { calendar, rows } = graph;
+  const plugin = calendar.plugin;
+  const active = [...rows.values()].at(-1);
+  active.status = "completed";
+  const original = calendar.request;
+  calendar.request = async req => {
+    if (!req.url.includes("/tasks/delta?")) return original(req);
+    return { status: 200, json: { value: [active], "@odata.deltaLink": req.url.split("?")[0] + "?$deltatoken=done" } };
+  };
+  plugin.deferTaskRefresh = true;
+  await calendar.sync();
+  assert.ok(!plugin.data.tasks[0].completed);
+  plugin.deferTaskRefresh = false;
+  await calendar.reminders.pollCompletions();
+  assert.equal(plugin.data.tasks[0].completed, true);
+  assert.equal(rows.size, 2);
+});

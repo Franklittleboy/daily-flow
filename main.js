@@ -31508,6 +31508,7 @@ var require_ical_subscriptions = __commonJS({
             return false;
           }
         }) : [];
+        if (cached == null) this.feeds.push({ url: HOLIDAYS2, name: "\u4E2D\u56FD\u8282\u5047\u65E5\u5B89\u6392", events: [], updated: 0 });
         this.index();
       }
       index() {
@@ -31683,8 +31684,8 @@ var require_outlook_reminders = __commonJS({
       const local = Object.fromEntries(parts.map((part) => [part.type, part.value]));
       return local.year + "-" + local.month + "-" + local.day === date;
     }
-    function editingTasks(plugin) {
-      return plugin.changedPaths?.size || globalThis.document?.activeElement?.closest(".daily-flow-root :is(input, textarea, [contenteditable=true])");
+    function deferCompletion(plugin) {
+      return plugin.changedPaths?.size || plugin.deferTaskRefresh;
     }
     var OutlookReminders = class {
       constructor(calendar) {
@@ -31729,7 +31730,7 @@ var require_outlook_reminders = __commonJS({
         const cal = this.calendar;
         if (this.polling || Date.now() < this.retryAfter || cal.closed || cal.running || cal.login || cal.upgrading || !cal.enabled || !cal.read("connected") || !cal.token || Date.now() >= cal.expires) return;
         const state = this.state;
-        if (!state?.active || !state.list || !state.links || editingTasks(cal.plugin)) return;
+        if (!state?.active || !state.list || !state.links || deferCompletion(cal.plugin)) return;
         const linked = new Set(Object.values(state.links).map((link) => link.remote));
         if (!linked.size) return;
         const endpoint = LISTS + taskPath(state.list) + "/delta";
@@ -31766,7 +31767,7 @@ var require_outlook_reminders = __commonJS({
             if (!next) break;
           }
           if (changed) {
-            if (editingTasks(cal.plugin)) return;
+            if (deferCompletion(cal.plugin)) return;
             await cal.sync();
           }
           this.cursor = { list: state.list, url };
@@ -31991,7 +31992,7 @@ var require_outlook_reminders = __commonJS({
                 continue;
               }
               if (remote?.status === "completed") {
-                if (editingTasks(plugin)) continue;
+                if (deferCompletion(plugin)) continue;
                 const current = plugin.data.tasks.find((t) => t.id === task.id);
                 if (current?.schedule?.key !== task.schedule.key || current.updatedAt !== task.updatedAt || current.completed) continue;
                 const next = core2.completeTask(plugin.data, task.id, true);
@@ -35273,7 +35274,7 @@ var DailyFlowPlugin = class extends Plugin {
     if (outlook) {
       let lastCheck = 0;
       const checkCompletions = () => {
-        if (document.hidden || !this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW).some((leaf) => leaf.view.containerEl.getClientRects().length)) return;
+        if (!this.desktopReminders?.visible?.length && (document.hidden || !this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW).some((leaf) => leaf.view.containerEl.getClientRects().length))) return;
         lastCheck = Date.now();
         return outlook.reminders.pollCompletions();
       };
@@ -35363,11 +35364,29 @@ var DailyFlowPlugin = class extends Plugin {
       this.showDataFolder(true);
     });
   }
+  get deferTaskRefresh() {
+    return !Platform.isDesktopApp && document.activeElement?.closest(".daily-flow-root :is(input, textarea, [contenteditable=true])");
+  }
+  editingChangedContent(data) {
+    const active = document.activeElement;
+    if (!Platform.isDesktopApp || !active?.closest(".daily-flow-root :is(input, textarea, [contenteditable=true])")) return false;
+    const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW).find((item) => item.view.containerEl.contains(active));
+    const id = leaf?.view.activeTaskDetailId;
+    if (!id) return false;
+    const before = this.data.tasks.find((task) => task.id === id);
+    const after = data.tasks.find((task) => task.id === id);
+    if (!before || !after) return false;
+    if (active.matches(".daily-flow-task-title-input, .daily-flow-detail-title")) return before.title !== after.title;
+    if (active.closest(".daily-flow-task-content-editor")) {
+      return before.note !== after.note || JSON.stringify(before.subtasks) !== JSON.stringify(after.subtasks);
+    }
+    return false;
+  }
   scheduleReload() {
     clearTimeout(this.reloadTimer);
     if (this.stopped) return;
     this.reloadTimer = setTimeout(async () => {
-      if (document.activeElement?.closest(".daily-flow-root :is(input, textarea, [contenteditable=true])")) {
+      if (this.deferTaskRefresh) {
         this.scheduleReload();
         return;
       }
@@ -35377,7 +35396,7 @@ var DailyFlowPlugin = class extends Plugin {
         const fresh = new VaultStore(this, { parseYaml, stringifyYaml });
         fresh.records = this.store.records;
         const data = await fresh.read(this.saved, changed.size ? changed : null);
-        if (this.stopped || this.pendingSave !== reload) {
+        if (this.stopped || this.pendingSave !== reload || this.editingChangedContent(data)) {
           for (const path of changed) this.changedPaths.add(path);
           this.scheduleReload();
           return;
@@ -35385,8 +35404,8 @@ var DailyFlowPlugin = class extends Plugin {
         this.store = fresh;
         if (JSON.stringify(data) === JSON.stringify(this.data) && ![...changed].some((p) => p.startsWith(ATTACHMENTS))) return;
         this.data = this.saved = data;
-        this.refreshDataViews();
         this.desktopReminders?.check(data.tasks);
+        this.refreshDataViews();
         this.syncCalendars();
       });
       this.pendingSave = reload;
@@ -35401,14 +35420,14 @@ var DailyFlowPlugin = class extends Plugin {
   }
   refreshDataViews() {
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)) {
-      if (leaf.view instanceof DailyFlowView) leaf.view.render();
+      if (leaf.view instanceof DailyFlowView) leaf.view.renderAfterSync();
     }
     this.desktopFocus?.update(this.focusTimer.snapshot());
   }
   async setDesktopTaskData(data) {
     await this.setDailyData(data);
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)) {
-      if (leaf.view instanceof DailyFlowView && leaf.view.section !== "focus") leaf.view.render();
+      if (leaf.view instanceof DailyFlowView && leaf.view.section !== "focus") leaf.view.renderAfterSync();
     }
   }
   async persist(next, images) {
@@ -35533,7 +35552,38 @@ var DailyFlowView = class extends ItemView {
     this.closeFloatingPopup?.();
     this.destroyActiveMarkdownEditor();
   }
+  renderAfterSync() {
+    const active = this.containerEl.ownerDocument?.activeElement;
+    if (!Platform.isDesktopApp || !active || !this.containerEl.contains(active) || !active.matches("input:not([type=checkbox]), textarea, [contenteditable=true]")) {
+      this.render();
+      return;
+    }
+    const tasks = new Map(this.plugin.data.tasks.map((task) => [task.id, task]));
+    for (const row of this.containerEl.querySelectorAll(".daily-flow-task-row[data-task-id]")) {
+      const task = tasks.get(row.dataset.taskId);
+      const check = row.querySelector(".daily-flow-check");
+      if (task && check && Boolean(check.checked) !== task.completed) check.replaceWith(this.renderTaskRowCheck(task));
+    }
+    const detail = this.containerEl.querySelector(".daily-flow-detail-check");
+    const selected = tasks.get(this.activeTaskDetailId);
+    if (detail && selected) detail.checked = selected.completed;
+    for (const bar of this.containerEl.querySelectorAll("[data-pomodoro-task]")) {
+      const task = tasks.get(bar.dataset.pomodoroTask);
+      if (!task) continue;
+      bar.classList.toggle("is-completed", task.completed);
+      bar.classList.toggle("is-todo", !task.completed);
+    }
+    if (this.syncEditor === active) return;
+    this.syncEditor = active;
+    active.addEventListener("blur", () => {
+      this.syncEditor = null;
+      window.setTimeout(() => {
+        if (!this.closed && active.isConnected) this.renderAfterSync();
+      }, 0);
+    }, { once: true });
+  }
   render() {
+    this.syncEditor = null;
     const weekScroll = this.containerEl.querySelector(".daily-flow-week-time-scroll");
     if (weekScroll) this.weekScrollTop = weekScroll.scrollTop;
     this.weekResizeObserver?.disconnect();
@@ -39347,14 +39397,20 @@ var DailyFlowSettingTab = class extends PluginSettingTab {
       new Setting(container).setName("\u4E2D\u56FD\u8282\u5047\u65E5\u4E0E\u8C03\u4F11").setDesc("\u4ECE ical.muhan.org \u8BA2\u9605\uFF0C\u6BCF\u5468\u81EA\u52A8\u66F4\u65B0\u3002\u4EC5\u672C\u673A\u663E\u793A\u4F11\u3001\u73ED\u3001\u8282\u65E5\u548C\u8282\u6C14\u3002").addButton((button) => button.setButtonText("\u8BA2\u9605").onClick(() => run(button, () => subscriptions.refresh(HOLIDAYS))));
     }
     for (const feed of subscriptions.feeds) {
-      const status = [
+      const status = feed.updated ? [
         new URL(feed.url).hostname,
         feed.events.length + " \u6761",
         "\u66F4\u65B0\u4E8E " + new Date(feed.updated).toLocaleString(),
         feed.skipped ? "\u5DF2\u8DF3\u8FC7 " + feed.skipped + " \u6761\u4E0D\u652F\u6301\u7684\u65E5\u7A0B" : "",
         subscriptions.failed.has(feed.url) ? "\u66F4\u65B0\u5931\u8D25\uFF0C\u6B63\u5728\u4F7F\u7528\u7F13\u5B58" : ""
-      ].filter(Boolean).join(" \xB7 ");
-      new Setting(container).setName(feed.name).setDesc(status).addButton((button) => button.setButtonText("\u5237\u65B0").onClick(() => run(button, () => subscriptions.refresh(feed.url)))).addButton((button) => button.setButtonText("\u9000\u8BA2").onClick(() => run(button, () => subscriptions.remove(feed.url))));
+      ].filter(Boolean).join(" \xB7 ") : subscriptions.failed.has(feed.url) ? "\u9996\u6B21\u66F4\u65B0\u5931\u8D25\uFF0C\u7A0D\u540E\u81EA\u52A8\u91CD\u8BD5" : "\u6B63\u5728\u83B7\u53D6\u4E2D\u56FD\u8282\u5047\u65E5\u5B89\u6392\u2026";
+      const setting = new Setting(container).setName(feed.name).setDesc(status).addButton((button) => button.setButtonText("\u5237\u65B0").onClick(() => run(button, () => subscriptions.refresh(feed.url)))).addButton((button) => button.setButtonText("\u9000\u8BA2").onClick(() => run(button, () => subscriptions.remove(feed.url))));
+      if (!feed.updated) {
+        const refreshStatus = () => {
+          if (setting.settingEl.isConnected && !this.plugin.stopped) this.display();
+        };
+        subscriptions.pending.get(feed.url)?.then(refreshStatus, refreshStatus);
+      }
     }
     new Setting(container).setName("\u6DFB\u52A0\u516C\u5F00\u65E5\u5386").setDesc("\u4EC5\u672C\u673A\u53EA\u8BFB\uFF0C\u6BCF 6 \u5C0F\u65F6\u66F4\u65B0\u3002\u652F\u6301\u5168\u5929\u548C\u5B9A\u65F6\u65E5\u7A0B\uFF0C\u6682\u4E0D\u5C55\u5F00\u91CD\u590D\u89C4\u5219\u3002").addButton((button) => button.setButtonText("\u6DFB\u52A0\u8BA2\u9605").onClick(() => {
       const modal = new Modal(this.app);
