@@ -185,7 +185,7 @@ test("phone task rows omit the repeated inbox label and narrow calendar cells fi
   assert.match(styles, /\.daily-flow-week-lane \[data-pomodoro-task\] \.daily-flow-pomodoro-count { grid-area: 1 \/ 2/);
 });
 
-test("mobile Outlook combined login requires both grants", async () => {
+test("mobile Outlook requests tasks only on opt-in and requires both grants", async () => {
   const { authorizeDevice } = require("./feishu-mobile");
   const { OUTLOOK } = require("./google-calendar-auth");
   const provider = { ...OUTLOOK, scope: OUTLOOK.scope + " https://graph.microsoft.com/Tasks.ReadWrite" };
