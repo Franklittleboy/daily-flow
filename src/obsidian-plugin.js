@@ -192,8 +192,8 @@ class DailyFlowPlugin extends Plugin {
     if (outlook) {
       let lastCheck = 0;
       const checkCompletions = () => {
-        if (document.hidden || !this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)
-          .some(leaf => leaf.view.containerEl.getClientRects().length)) return;
+        if (!this.desktopReminders?.visible?.length && (document.hidden ||
+            !this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW).some(leaf => leaf.view.containerEl.getClientRects().length))) return;
         lastCheck = Date.now();
         return outlook.reminders.pollCompletions();
       };
@@ -290,11 +290,33 @@ class DailyFlowPlugin extends Plugin {
     });
   }
 
+  get deferTaskRefresh() {
+    return !Platform.isDesktopApp && document.activeElement?.closest(".daily-flow-root :is(input, textarea, [contenteditable=true])");
+  }
+
+  editingChangedContent(data) {
+    // Accept completion-only changes without replacing a field being edited
+    // with a different version of that same field from another device.
+    const active = document.activeElement;
+    if (!Platform.isDesktopApp || !active?.closest(".daily-flow-root :is(input, textarea, [contenteditable=true])")) return false;
+    const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW).find(item => item.view.containerEl.contains(active));
+    const id = leaf?.view.activeTaskDetailId;
+    if (!id) return false;
+    const before = this.data.tasks.find(task => task.id === id);
+    const after = data.tasks.find(task => task.id === id);
+    if (!before || !after) return false;
+    if (active.matches(".daily-flow-task-title-input, .daily-flow-detail-title")) return before.title !== after.title;
+    if (active.closest(".daily-flow-task-content-editor")) {
+      return before.note !== after.note || JSON.stringify(before.subtasks) !== JSON.stringify(after.subtasks);
+    }
+    return false;
+  }
+
   scheduleReload() {
     clearTimeout(this.reloadTimer);
     if (this.stopped) return;
     this.reloadTimer = setTimeout(async () => {
-      if (document.activeElement?.closest(".daily-flow-root :is(input, textarea, [contenteditable=true])")) {
+      if (this.deferTaskRefresh) {
         this.scheduleReload();
         return;
       }
@@ -304,7 +326,7 @@ class DailyFlowPlugin extends Plugin {
         const fresh = new VaultStore(this, { parseYaml, stringifyYaml });
         fresh.records = this.store.records;
         const data = await fresh.read(this.saved, changed.size ? changed : null);
-        if (this.stopped || this.pendingSave !== reload) {
+        if (this.stopped || this.pendingSave !== reload || this.editingChangedContent(data)) {
           for (const path of changed) this.changedPaths.add(path);
           this.scheduleReload();
           return;
@@ -312,8 +334,8 @@ class DailyFlowPlugin extends Plugin {
         this.store = fresh;
         if (JSON.stringify(data) === JSON.stringify(this.data) && ![...changed].some(p => p.startsWith(ATTACHMENTS))) return;
         this.data = this.saved = data;
-        this.refreshDataViews();
         this.desktopReminders?.check(data.tasks);
+        this.refreshDataViews();
         this.syncCalendars();
       });
       this.pendingSave = reload;
@@ -329,7 +351,7 @@ class DailyFlowPlugin extends Plugin {
 
   refreshDataViews() {
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)) {
-      if (leaf.view instanceof DailyFlowView) leaf.view.render();
+      if (leaf.view instanceof DailyFlowView) leaf.view.renderAfterSync();
     }
     this.desktopFocus?.update(this.focusTimer.snapshot());
   }
@@ -337,7 +359,7 @@ class DailyFlowPlugin extends Plugin {
   async setDesktopTaskData(data) {
     await this.setDailyData(data);
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)) {
-      if (leaf.view instanceof DailyFlowView && leaf.view.section !== "focus") leaf.view.render();
+      if (leaf.view instanceof DailyFlowView && leaf.view.section !== "focus") leaf.view.renderAfterSync();
     }
   }
 
@@ -476,7 +498,43 @@ class DailyFlowView extends ItemView {
     this.destroyActiveMarkdownEditor();
   }
 
+  renderAfterSync() {
+    const active = this.containerEl.ownerDocument?.activeElement;
+    if (!Platform.isDesktopApp || !active || !this.containerEl.contains(active) ||
+        !active.matches("input:not([type=checkbox]), textarea, [contenteditable=true]")) {
+      this.render();
+      return;
+    }
+
+    // A title or the Markdown editor may stay focused indefinitely. Leave its
+    // draft and selection intact, then regroup the list after editing ends.
+    const tasks = new Map(this.plugin.data.tasks.map(task => [task.id, task]));
+    for (const row of this.containerEl.querySelectorAll(".daily-flow-task-row[data-task-id]")) {
+      const task = tasks.get(row.dataset.taskId);
+      const check = row.querySelector(".daily-flow-check");
+      if (task && check && Boolean(check.checked) !== task.completed) check.replaceWith(this.renderTaskRowCheck(task));
+    }
+    const detail = this.containerEl.querySelector(".daily-flow-detail-check");
+    const selected = tasks.get(this.activeTaskDetailId);
+    if (detail && selected) detail.checked = selected.completed;
+    for (const bar of this.containerEl.querySelectorAll("[data-pomodoro-task]")) {
+      const task = tasks.get(bar.dataset.pomodoroTask);
+      if (!task) continue;
+      bar.classList.toggle("is-completed", task.completed);
+      bar.classList.toggle("is-todo", !task.completed);
+    }
+    if (this.syncEditor === active) return;
+    this.syncEditor = active;
+    active.addEventListener("blur", () => {
+      this.syncEditor = null;
+      window.setTimeout(() => {
+        if (!this.closed && active.isConnected) this.renderAfterSync();
+      }, 0);
+    }, { once: true });
+  }
+
   render() {
+    this.syncEditor = null;
     const weekScroll = this.containerEl.querySelector(".daily-flow-week-time-scroll");
     if (weekScroll) this.weekScrollTop = weekScroll.scrollTop;
     this.weekResizeObserver?.disconnect();
@@ -4390,11 +4448,14 @@ class DailyFlowSettingTab extends PluginSettingTab {
   showCalendar(container, calendar) {
     const name = calendar.provider.name;
     const connected = calendar.read("connected");
-    const setting = new Setting(container).setName(name + " 主日历");
+    const outlook = name === "Outlook";
+    const setting = new Setting(container).setName(outlook ? "Outlook 提醒事项" : name + " 主日历");
     if (Platform.isMobile) setting.settingEl.addClass("daily-flow-mobile-feishu");
-    const status = () => setting.setDesc(calendar.status || (connected ? "已连接" :
-      "连接后，带时间的待办会在开始前 5 分钟提醒。"));
-    status();
+    const login = outlook ? "登录微软账号" : "连接 " + name + " 日历";
+    const description = outlook
+      ? "登录后自动同步定时待办和完成状态，提前 5 分钟提醒。请在 iPhone 为同一账号开启提醒事项。"
+      : "连接后，带时间的待办会在开始前 5 分钟提醒。";
+    setting.setDesc(calendar.status || (connected ? "已连接" : description));
     const run = async action => {
       setting.setDesc("正在处理…");
       try { await action(); }
@@ -4424,23 +4485,24 @@ class DailyFlowSettingTab extends PluginSettingTab {
           calendar.importClient(json);
         });
         setting.addButton(b => b.setButtonText("导入客户端").onClick(() => input.click()));
-      } else {
-        setting.setDesc("登录后同步带时间的待办，开始前 5 分钟提醒。");
       }
-      setting.addButton(b => b.setButtonText("连接 " + name + " 日历").setCta().onClick(() => run(() => calendar.connect())));
+      setting.addButton(b => b.setButtonText(login).setCta().onClick(() => run(() => calendar.connect())));
       if (name === "Google" && !configured) {
         setting.setDesc(calendar.defaultClient ? "客户端已配置。点击「连接 Google 日历」，在浏览器中登录 Google 账号。"
           : "首次导入已启用 Calendar API 的桌面 OAuth 客户端 JSON。");
       }
     } else {
       if (!calendar.enabled) setting.setDesc("已暂停。已有日程仍按原设置提醒，恢复后更新。");
-      setting.addToggle(toggle => toggle.setValue(calendar.enabled).setTooltip("启用 " + name + " 日历同步")
+      setting.addToggle(toggle => toggle.setValue(calendar.enabled).setTooltip(outlook ? "启用 Outlook 提醒事项同步" : "启用 " + name + " 日历同步")
         .onChange(enabled => run(() => calendar.setEnabled(enabled))));
-      setting.addButton(b => b.setDisabled(!calendar.enabled).setButtonText("立即同步").onClick(() => run(() => calendar.sync())));
-      setting.addButton(b => b.setButtonText("断开连接").onClick(() => run(() => calendar.disconnect())));
-      if (calendar instanceof OutlookCalendar && calendar.enabled) {
-        this.showOutlookReminders(container, calendar, run);
+      if (outlook && calendar.enabled && !calendar.reminders.state?.active) {
+        setting.setDesc("请用同一微软账号登录，授权后自动同步待办，替换 DailyFlow 对应的旧日程。");
+        setting.addButton(b => b.setButtonText(login).setCta().onClick(() => run(() => calendar.connect())));
+      } else {
+        if (outlook && calendar.enabled) setting.setDesc((calendar.status || "已连接") + " · 提前 5 分钟提醒");
+        setting.addButton(b => b.setDisabled(!calendar.enabled).setButtonText("立即同步").onClick(() => run(() => calendar.sync())));
       }
+      setting.addButton(b => b.setButtonText("断开连接").onClick(() => run(() => calendar.disconnect())));
       if (calendar instanceof FeishuCalendar && !Platform.isMobile) {
         new Setting(container).setName("Apple 日历同步")
           .setDesc("首次生成需在飞书开通并发布 calendar:settings.caldav:create 用户权限，再用同一团队账号授权。")
@@ -4460,48 +4522,6 @@ class DailyFlowSettingTab extends PluginSettingTab {
     }
   }
 
-  showOutlookReminders(container, calendar, run) {
-    const reminders = calendar.reminders;
-    const state = reminders.state;
-    const setting = new Setting(container).setName("iPhone 日历可勾选待办");
-    if (Platform.isMobile) setting.settingEl.addClass("daily-flow-mobile-feishu");
-    if (state?.active) {
-      setting.setDesc("本机已加入。仅同步定时待办，提前 5 分钟提醒。其他设备连接同一 Outlook 账号后，点「加入已有同步」。");
-      return;
-    }
-    if (!state?.checked) {
-      setting.addButton(b => b.setButtonText("加入已有同步").onClick(() => run(() => calendar.testReminders(false, true))));
-    }
-    if (!state?.trial) {
-      setting.setDesc("其他设备已切换？请用同一账号加入，无需重复测试。已收到测试提醒？点「找回测试项」继续。首次使用请在 iPhone 开启此账户的提醒事项，在苹果日历勾选「计划的提醒事项」。授权后会创建一条约 10 分钟后开始的测试待办，保留原日程。");
-      setting.addButton(b => b.setButtonText("找回测试项").onClick(() => run(() => calendar.testReminders(true))));
-    } else {
-      const clock = ms => new Date(ms).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
-      const times = new Date(state.start).toLocaleDateString() + " " + clock(state.start) + " 开始，预计 " + clock(state.start - 300000) + " 提醒。";
-      if (state.checked) {
-        setting.setDesc(times + "勾选已回传。请确认苹果日历显示正确，并且确实提前 5 分钟收到提醒，再切换。");
-        setting.addButton(b => b.setButtonText("切换为待办…").onClick(() => {
-          const modal = new Modal(this.app);
-          modal.titleEl.setText("确认已收到提前 5 分钟提醒？");
-          modal.contentEl.createEl("p", { text: "请先将其他设备更新到支持多设备同步的版本。切换后，DailyFlow 会在此账号记录同步模式，把定时待办写入微软 DailyFlow 列表，确认提醒后移除对应的旧日程。其他设备可加入并同步完成状态。" });
-          new Setting(modal.contentEl)
-            .addButton(cancel => cancel.setButtonText("保留原日程").onClick(() => modal.close()))
-            .addButton(confirm => confirm.setButtonText("已收到，确认切换").setCta().onClick(() => {
-              modal.close();
-              return run(() => reminders.activate());
-            }));
-          modal.open();
-        }));
-      } else {
-        setting.setDesc(times + "请等到提醒响起，在苹果日历勾选「DailyFlow 提醒测试」，再检查回传。测试期间原日程保持不变。");
-        setting.addButton(b => b.setButtonText("检查回传").onClick(() => run(() => calendar.testReminders(true))));
-      }
-    }
-    if (!state?.trial || Date.now() >= state.start) {
-      setting.addButton(b => b.setButtonText(state?.trial ? "重新测试" : "授权并测试").onClick(() => run(() => calendar.testReminders())));
-    }
-  }
-
   showSubscriptions(container) {
     const subscriptions = this.plugin.subscriptions;
     const run = async (button, action) => {
@@ -4518,15 +4538,21 @@ class DailyFlowSettingTab extends PluginSettingTab {
         .addButton(button => button.setButtonText("订阅").onClick(() => run(button, () => subscriptions.refresh(HOLIDAYS))));
     }
     for (const feed of subscriptions.feeds) {
-      const status = [
+      const status = feed.updated ? [
         new URL(feed.url).hostname, feed.events.length + " 条",
         "更新于 " + new Date(feed.updated).toLocaleString(),
         feed.skipped ? "已跳过 " + feed.skipped + " 条不支持的日程" : "",
         subscriptions.failed.has(feed.url) ? "更新失败，正在使用缓存" : ""
-      ].filter(Boolean).join(" · ");
-      new Setting(container).setName(feed.name).setDesc(status)
+      ].filter(Boolean).join(" · ") : subscriptions.failed.has(feed.url) ? "首次更新失败，稍后自动重试" : "正在获取中国节假日安排…";
+      const setting = new Setting(container).setName(feed.name).setDesc(status)
         .addButton(button => button.setButtonText("刷新").onClick(() => run(button, () => subscriptions.refresh(feed.url))))
         .addButton(button => button.setButtonText("退订").onClick(() => run(button, () => subscriptions.remove(feed.url))));
+      if (!feed.updated) {
+        const refreshStatus = () => {
+          if (setting.settingEl.isConnected && !this.plugin.stopped) this.display();
+        };
+        subscriptions.pending.get(feed.url)?.then(refreshStatus, refreshStatus);
+      }
     }
     new Setting(container).setName("添加公开日历")
       .setDesc("仅本机只读，每 6 小时更新。支持全天和定时日程，暂不展开重复规则。")

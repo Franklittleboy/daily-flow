@@ -133,6 +133,8 @@ class Subscriptions {
       try { return Array.isArray(feed.events) && publicUrl(feed.url) === feed.url; }
       catch { return false; }
     }) : [];
+    // A stored empty list is an explicit opt-out. Only a missing cache is new.
+    if (cached == null) this.feeds.push({ url: HOLIDAYS, name: "中国节假日安排", events: [], updated: 0 });
     this.index();
   }
 

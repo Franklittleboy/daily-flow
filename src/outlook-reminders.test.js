@@ -18,7 +18,7 @@ function fixture(request, tasks = []) {
   return calendar;
 }
 
-test("Outlook task access is opt-in and a failed upgrade keeps the original calendar", async () => {
+test("failed Microsoft login on an existing device keeps its original calendar and authorization", async () => {
   for (const failure of ["denied", "offline", "wrong-account", "missing-scope"]) {
     const calendar = fixture(async ({ url, headers }) => {
       assert.equal(url, "https://graph.microsoft.com/v1.0/me/calendar?$select=id");
@@ -35,7 +35,7 @@ test("Outlook task access is opt-in and a failed upgrade keeps the original cale
       return { scope: failure === "missing-scope" ? OUTLOOK.grant : provider.scope,
         refresh_token: "new-refresh", access_token: "new", expires_in: 3600 };
     };
-    await assert.rejects(calendar.testReminders(), /denied|offline|同一个账号|Tasks.ReadWrite/);
+    await assert.rejects(calendar.connect(), /denied|offline|同一个账号|Tasks.ReadWrite/);
     assert.equal(saved, undefined);
     assert.equal(calendar.token, "original");
     assert.equal(calendar.read("connected"), true);
@@ -72,7 +72,15 @@ function server() {
       return { status: 204 };
     }
     if (graph.offline) throw new Error("offline");
-    if (path === "todo/lists") return ok({ value: [{ id: "list", displayName: "DailyFlow" }] });
+    if (path === "todo/lists") {
+      const list = { id: "list", displayName: "DailyFlow" };
+      if (req.method === "POST") {
+        assert.equal(body.displayName, list.displayName);
+        graph.empty = false;
+        return ok(list);
+      }
+      return ok({ value: graph.empty ? [] : [list] });
+    }
     if (path === "todo/lists/list") return ok({ id: "list", isShared: !!graph.shared });
     if (path.startsWith("todo/lists/list/extensions")) {
       if (req.method === "POST") {
@@ -114,36 +122,16 @@ function server() {
   };
   return Object.assign(graph, { calendar, task, async start() {
     await calendar.sync();
-    await calendar.testReminders();
-    const state = calendar.reminders.state;
-    rows.get(state.trial).status = "completed";
-    calendar.reminders.save({ ...state, start: Date.now() });
-    await calendar.testReminders(true);
-    await calendar.reminders.activate();
+    await calendar.connect();
   } });
 }
 
-test("the trial keeps real events until completion is returned and the user confirms the alert", async () => {
+test("an existing event remains until the new reminder is verified without a trial", async () => {
   const { calendar, events, rows, calls } = server();
   await calendar.sync();
   assert.equal(events.size, 1);
-  await calendar.testReminders();
-  const state = calendar.reminders.state;
-  const trial = rows.get(state.trial);
-  assert.match(trial.title, /提醒测试/);
-  assert.equal(Date.parse(trial.reminderDateTime.dateTime + "Z"), state.start - 300000);
-  await assert.rejects(calendar.reminders.activate(), /先完成/);
-  await assert.rejects(calendar.testReminders(true), /还没收到/);
-  trial.status = "completed";
-  await assert.rejects(calendar.testReminders(true), /尚未到/);
-  calendar.reminders.save({ ...state, start: Date.now() });
-  await calendar.testReminders(true);
-  assert.equal(rows.size, 1);
-  assert.equal(events.size, 1);
-  assert.equal(calendar.plugin.data.tasks[0].completed, undefined);
-  await calendar.reminders.activate();
+  await calendar.connect();
   assert.equal(events.size, 0);
-  assert.equal(rows.size, 2);
   assert.ok(calls.lastIndexOf("POST todo/lists/list/tasks") < calls.indexOf("event off"));
   const real = [...rows.values()].at(-1);
   assert.equal(real.title, "开会");
@@ -151,7 +139,7 @@ test("the trial keeps real events until completion is returned and the user conf
   assert.deepEqual(real.reminderDateTime, { dateTime: "2027-01-03T06:55:00", timeZone: "UTC" });
   assert.ok(real.isReminderOn);
   await calendar.sync();
-  assert.equal(rows.size, 2);
+  assert.equal(rows.size, 1);
   assert.equal(calls.filter(call => call === "event off").length, 1);
 });
 
@@ -173,7 +161,7 @@ test("only linked iPhone checkmarks complete tasks and reopening gets a fresh ke
   assert.equal(calendar.plugin.data.tasks[1].completed, false);
   calendar.plugin.data = completeTask(calendar.plugin.data, "work", false);
   await calendar.sync();
-  assert.equal(rows.size, 4);
+  assert.equal(rows.size, 3);
   assert.equal(calendar.plugin.data.tasks[0].completed, false);
   calendar.plugin.data = completeTask(calendar.plugin.data, "work", true);
   await calendar.sync();
@@ -184,11 +172,8 @@ test("invalid task alarms, untrusted paging, offline sync and shared lists canno
   const graph = server();
   const { calendar, events, rows } = graph;
   await calendar.sync();
-  await calendar.testReminders();
-  const state = calendar.reminders.state;
-  calendar.reminders.save({ ...state, start: Date.now(), checked: true });
   graph.next = "https://example.org/?skip=2";
-  await calendar.reminders.activate();
+  await calendar.connect();
   assert.match(calendar.status, /分页/);
   assert.equal(events.size, 1);
   graph.next = undefined;
@@ -208,7 +193,7 @@ test("invalid task alarms, untrusted paging, offline sync and shared lists canno
   graph.badTime = false;
   await calendar.sync();
   assert.equal(events.size, 0);
-  assert.equal(rows.size, 2);
+  assert.equal(rows.size, 1);
   graph.offline = true;
   await calendar.sync();
   assert.equal(events.size, 0);
@@ -224,11 +209,10 @@ test("rescheduling around midnight updates a single task and clearing time retir
   await calendar.sync();
   assert.equal(item.title, "改期");
   assert.equal(item.reminderDateTime.dateTime, "2027-01-02T15:58:00");
-  assert.equal(rows.size, 2);
+  assert.equal(rows.size, 1);
   delete task.schedule;
   await calendar.sync();
-  assert.equal(rows.size, 1);
-  assert.ok(rows.has(calendar.reminders.state.trial));
+  assert.equal(rows.size, 0);
 });
 
 test("a dismissed past alarm is not armed again and a failed local completion can retry", async () => {
@@ -251,105 +235,55 @@ test("a dismissed past alarm is not armed again and a failed local completion ca
   assert.equal(calendar.plugin.data.tasks[0].completed, true);
 });
 
-test("desktop and phone settings require a separate confirmation, cancellation keeps calendar events", async () => {
-  const { readFileSync } = require("node:fs");
-  const { runInNewContext } = require("node:vm");
-  const source = readFileSync(require.resolve("./obsidian-plugin"), "utf8");
+test("desktop and phone use one login button and keep active devices signed in", async () => {
+  const source = require("node:fs").readFileSync(require.resolve("./obsidian-plugin"), "utf8");
   const buttons = new Map();
   class Setting {
     settingEl = { addClass() {} };
     setName() { return this; }
     setDesc() { return this; }
     addButton(build) { build(new Setting()); return this; }
+    addToggle() { return this; }
     setButtonText(name) { this.name = name; return this; }
     setCta() { return this; }
+    setDisabled() { return this; }
     onClick(click) { buttons.set(this.name, click); return this; }
-  }
-  class Modal {
-    titleEl = { setText() {} };
-    contentEl = { createEl() {} };
-    close() {}
-    open() {}
   }
   const Platform = {};
   const pluginModule = { exports: {} };
-  runInNewContext(source + "\nmodule.exports.Tab = DailyFlowSettingTab;", {
+  require("node:vm").runInNewContext(source + "\nmodule.exports.Tab = DailyFlowSettingTab;", {
     module: pluginModule, require: name => name === "obsidian" ? {
-      Platform, Modal, Setting, PluginSettingTab: class {}, ItemView: class {}, Plugin: class {}
+      Platform, Modal: class {}, Setting, PluginSettingTab: class {}, ItemView: class {}, Plugin: class {}
     } : require(name)
   });
   for (const isMobile of [true, false]) {
     Platform.isMobile = isMobile;
-    const { calendar, rows, events } = server();
+    const { calendar, rows } = server();
+    calendar.write("connected", false);
     const tab = new pluginModule.exports.Tab();
-    const render = () => {
+    tab.display = () => {
       buttons.clear();
-      tab.showOutlookReminders({}, calendar, action => action());
+      tab.showCalendar({}, calendar);
     };
-    render();
-    assert.ok(buttons.has("找回测试项"));
-    await buttons.get("授权并测试")();
-    calendar.reminders.save(null);
-    await buttons.get("找回测试项")();
-    assert.equal(rows.size, 1);
-    render();
-    assert.ok(!buttons.has("切换为待办…"));
-    const state = calendar.reminders.state;
-    rows.get(state.trial).status = "completed";
-    calendar.reminders.save({ ...state, start: Date.now() });
-    await buttons.get("检查回传")();
-    render();
-    buttons.get("切换为待办…")();
-    buttons.get("保留原日程")();
-    assert.equal(events.size, 1);
-    assert.ok(!calendar.reminders.state.active);
-    buttons.get("切换为待办…")();
-    await buttons.get("已收到，确认切换")();
-    assert.equal(events.size, 0);
+    tab.display();
+    assert.deepEqual([...buttons.keys()], ["登录微软账号"]);
+    await buttons.get("登录微软账号")();
     assert.equal(calendar.reminders.state.active, true);
+    assert.deepEqual([...buttons.keys()], ["立即同步", "断开连接"]);
+    calendar.authorizeClient = () => assert.fail("unexpected login");
+    await buttons.get("立即同步")();
+    assert.equal(rows.size, 1);
   }
 });
 
-test("an accepted trial keeps its id even if the creation response omits times", async () => {
+test("a previous trial is left alone when enabling real reminders", async () => {
   const { calendar, rows } = server();
-  const request = calendar.request;
-  calendar.request = async req => {
-    const result = await request(req);
-    if (req.method === "POST" && req.url.endsWith("/tasks")) return { status: 201, json: { id: result.json.id } };
-    return result;
-  };
-  await calendar.testReminders();
-  const saved = calendar.reminders.state;
-  assert.equal(saved.trial, [...rows.keys()][0]);
-  assert.ok(!saved.checked && !saved.active);
-  await assert.rejects(calendar.testReminders(true), /还没收到/);
-  assert.equal(rows.size, 1);
-});
-
-test("recover the latest existing trial across midnight without another login or remote change", async () => {
-  const { calendar, rows, calls } = server();
-  const start = new Date(2026, 0, 4, 0, 3).getTime();
-  const item = (id, when) => ({ id, title: "DailyFlow 提醒测试 · 00:03", status: "completed",
-    createdDateTime: new Date(when - 610000).toISOString() });
-  rows.set("latest", item("latest", start));
-  rows.set("prior", item("prior", start - 86400000));
-  rows.set("different", { ...item("different", start + 86400000), title: "开会 · 00:03" });
-  calendar.authorizeClient = () => assert.fail("unexpected login");
-  await calendar.testReminders(true);
-  assert.deepEqual(calendar.reminders.state, { list: "list", trial: "latest", start });
-  await assert.rejects(calendar.reminders.activate(), /先完成/);
-  await calendar.testReminders(true);
-  assert.equal(calendar.reminders.state.checked, true);
-  assert.ok(!calendar.reminders.state.active);
-  assert.ok(calls.every(call => call.startsWith("GET todo/lists")));
-});
-
-test("recovery never creates a test or a list if no matching trial exists", async () => {
-  const { calendar, calls, rows } = server();
-  rows.set("other", { id: "other", title: "DailyFlow 提醒测试 · 18:15 个人", createdDateTime: new Date().toISOString() });
-  await assert.rejects(calendar.testReminders(true), /未找到/);
-  assert.ok(!calendar.reminders.state);
-  assert.ok(calls.every(call => call.startsWith("GET todo/lists")));
+  const old = { id: "trial", title: "DailyFlow 提醒测试 · 00:03", status: "completed" };
+  rows.set(old.id, old);
+  calendar.reminders.save({ list: "list", trial: old.id, checked: true });
+  await calendar.connect();
+  assert.equal(rows.get(old.id), old);
+  assert.equal([...rows.values()].at(-1).title, "开会");
 });
 
 test("equivalent UTC midnight and China Standard Time alarms pass, a wrong alarm keeps the event", async () => {
@@ -372,7 +306,7 @@ test("equivalent UTC midnight and China Standard Time alarms pass, a wrong alarm
   minute = "55";
   await calendar.sync();
   assert.equal(events.size, 0);
-  assert.equal(rows.size, 2);
+  assert.equal(rows.size, 1);
 });
 
 function device(graph, tasks = [structuredClone(graph.task)]) {
@@ -463,34 +397,33 @@ test("an offline stale device cannot overwrite a newer schedule or re-arm a dism
 test("a second device joins the verified account without sending another test, or a legacy event", async () => {
   const graph = server();
   await graph.start();
-  assert.equal(graph.rows.size, 2);
+  assert.equal(graph.rows.size, 1);
   const win = fixture(graph.calendar.request, [structuredClone(graph.task)]);
   win.authorizeClient = graph.calendar.authorizeClient;
   win.saveSecrets = () => {};
   await win.sync();
-  assert.match(win.status, /加入已有同步/);
+  assert.match(win.status, /登录微软账号/);
   assert.ok(!graph.calls.includes("POST calendar/events"));
-  await win.testReminders(false, true);
+  await win.connect();
   assert.equal(win.reminders.state.active, true);
   assert.equal(win.reminders.state.list, "list");
-  assert.equal(graph.rows.size, 2);
+  assert.equal(graph.rows.size, 1);
   assert.equal(Object.values(win.reminders.state.links)[0].remote, [...graph.rows.keys()].at(-1));
-  assert.equal(graph.calls.filter(c => c === "POST todo/lists/list/tasks").length, 2);
+  assert.equal(graph.calls.filter(c => c === "POST todo/lists/list/tasks").length, 1);
   assert.equal(graph.calls.filter(c => c === "PATCH calendars/mine").length, 1);
   assert.ok(!graph.calls.includes("POST calendar/events"));
 });
 
-test("a device cannot join a different or unverified list and never sends a trial", async () => {
+test("a device cannot join a different list or send a trial", async () => {
   const graph = server();
   const win = fixture(graph.calendar.request);
   win.authorizeClient = graph.calendar.authorizeClient;
   win.saveSecrets = () => {};
-  await assert.rejects(win.testReminders(false, true), /先在已通过/);
   await graph.start();
   graph.mode[0].value = "another-list";
-  await assert.rejects(win.testReminders(false, true), /核对微软账号/);
+  await assert.rejects(win.connect(), /核对微软账号/);
   assert.ok(!win.reminders.state);
-  assert.equal(graph.rows.size, 2);
+  assert.equal(graph.rows.size, 1);
 });
 
 test("an interrupted writer expires and the next sync recovers without extra alerts", async () => {
@@ -527,12 +460,10 @@ test("a failed coordination check keeps calendar mode and the original event", a
   const graph = server();
   const cal = graph.calendar;
   await cal.sync();
-  await cal.testReminders();
-  cal.reminders.save({ ...cal.reminders.state, checked: true });
   const request = cal.request;
   cal.request = req => req.url.includes("/extensions") ? { status: 403 } : request(req);
-  await assert.rejects(cal.reminders.activate(), /403/);
-  assert.ok(!cal.reminders.state.active);
+  await assert.rejects(cal.connect(), /403/);
+  assert.ok(!cal.reminders.state?.active);
   assert.equal(graph.events.size, 1);
   assert.equal(graph.mode, undefined);
 });
@@ -553,7 +484,7 @@ test("the same completed item survives a lost local mapping and a missing linked
   };
   await late.sync();
   assert.equal(late.plugin.data.tasks[0].completed, true);
-  assert.equal(graph.rows.size, 2);
+  assert.equal(graph.rows.size, 1);
   assert.equal(graph.events.size, 0);
 });
 
@@ -590,7 +521,7 @@ test("a foreground check uses incremental reads and only a linked completion tri
   await reminders.pollCompletions();
   assert.equal(reads[2].url, delta);
   assert.equal(calendar.plugin.data.tasks[0].completed, true);
-  assert.equal(rows.size, 2);
+  assert.equal(rows.size, 1);
   assert.equal(graph.events.size, 0);
   assert.ok(calls.every(call => call.startsWith("GET ")));
   await reminders.pollCompletions();
@@ -657,6 +588,115 @@ test("invalid or throttled completion feeds back off without disabling normal sy
     [...rows.values()].at(-1).status = "completed";
     await calendar.sync();
     assert.equal(calendar.plugin.data.tasks[0].completed, true);
-    assert.equal(rows.size, 2);
+    assert.equal(rows.size, 1);
   }
+});
+
+test("desktop accepts a phone completion when the view can refresh in place", async () => {
+  const graph = server();
+  await graph.start();
+  const { calendar, rows } = graph;
+  const plugin = calendar.plugin;
+  const active = [...rows.values()].at(-1);
+  active.status = "completed";
+  const original = calendar.request;
+  calendar.request = async req => {
+    if (!req.url.includes("/tasks/delta?")) return original(req);
+    return { status: 200, json: { value: [active], "@odata.deltaLink": req.url.split("?")[0] + "?$deltatoken=done" } };
+  };
+  plugin.deferTaskRefresh = true;
+  await calendar.sync();
+  assert.ok(!plugin.data.tasks[0].completed);
+  plugin.deferTaskRefresh = false;
+  await calendar.reminders.pollCompletions();
+  assert.equal(plugin.data.tasks[0].completed, true);
+  assert.equal(rows.size, 1);
+});
+
+test("one Microsoft login on a new device joins or initializes To Do before the first sync", async () => {
+  const graph = server();
+  graph.empty = true;
+  for (let index = 0; index < 2; index++) {
+    const calendar = fixture(graph.calendar.request, [structuredClone(graph.task)]);
+    calendar.write("connected", false);
+    let logins = 0;
+    calendar.authorizeClient = async (client, provider) => {
+      logins++;
+      assert.match(provider.scope, /Tasks.ReadWrite/);
+      assert.match(provider.scope, /Calendars.ReadWrite/);
+      return graph.calendar.authorizeClient(client, provider);
+    };
+    calendar.saveSecrets = () => {};
+    await calendar.connect();
+    assert.equal(logins, 1);
+    assert.ok(calendar.reminders.state?.active);
+    assert.equal(graph.rows.size, 1);
+    assert.equal([...graph.rows.values()][0].title, graph.task.title);
+    assert.equal(graph.calls.includes("POST calendar/events"), false);
+    assert.equal(graph.calls.filter(call => call === "POST todo/lists").length, 1);
+    assert.equal(graph.calls.filter(call => call === "PATCH calendars/mine").length, 1);
+  }
+});
+
+test("denied combined permission cannot start a calendar-only sync or create a test", async () => {
+  const graph = server();
+  const cal = graph.calendar;
+  cal.write("connected", false);
+  cal.authorizeClient = async () => ({ scope: OUTLOOK.grant, access_token: "new" });
+  await assert.rejects(cal.connect(), /Tasks.ReadWrite/);
+  assert.ok(!cal.read("connected"));
+  assert.equal(graph.calls.length, 0);
+  assert.equal(graph.rows.size, 0);
+});
+
+test("a missing list on an activated account cannot silently create a different list", async () => {
+  const graph = server();
+  await graph.start();
+  graph.empty = true;
+  graph.calls.length = 0;
+  const cal = fixture(graph.calendar.request, [graph.task]);
+  cal.write("connected", false);
+  cal.authorizeClient = graph.calendar.authorizeClient;
+  cal.write("paused", true);
+  cal.saveSecrets = () => cal.write("auth", "encrypted-new");
+  await assert.rejects(cal.connect(), /核对微软账号/);
+  assert.equal(cal.read("auth"), null);
+  assert.equal(cal.read("paused"), true);
+  assert.ok(!cal.token);
+  assert.ok(!cal.read("connected"));
+  assert.ok(!cal.reminders.state);
+  assert.ok(graph.calls.every(call => call.startsWith("GET ")));
+});
+
+test("mobile device authorization joins a desktop list in one flow and restores completed tasks", async () => {
+  const { MobileOutlookCalendar } = require("./feishu-mobile");
+  const graph = server();
+  await graph.start();
+  const item = [...graph.rows.values()][0];
+  item.status = "completed";
+  const local = new Map();
+  const plugin = { data: { tasks: [structuredClone(graph.task)] },
+    app: { loadLocalStorage: k => local.get(k), saveLocalStorage: (k, v) => local.set(k, v) },
+    async setDesktopTaskData(data) { this.data = data; } };
+  let prompts = 0;
+  const phone = new MobileOutlookCalendar(plugin, async req => {
+    if (req.url.endsWith("/devicecode")) {
+      const scope = new URLSearchParams(req.body).get("scope");
+      assert.match(scope, /Tasks.ReadWrite/);
+      assert.match(scope, /Calendars.ReadWrite/);
+      return { status: 200, json: { user_code: "code", device_code: "device", expires_in: 60,
+        interval: 1, verification_uri: "https://microsoft.com/devicelogin" } };
+    }
+    if (req.url === OUTLOOK.token) return { status: 200, json: {
+      scope: "Tasks.ReadWrite Calendars.ReadWrite", access_token: "demo", refresh_token: "mobile-refresh", expires_in: 3600
+    } };
+    return graph.calendar.request(req);
+  }, () => { prompts++; return () => {}; });
+  phone.localKey = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  await phone.connect();
+  assert.equal(prompts, 1);
+  assert.equal(phone.reminders.state.active, true);
+  assert.equal(plugin.data.tasks[0].completed, true);
+  assert.equal(graph.rows.size, 1);
+  assert.doesNotMatch(JSON.stringify([...local]), /mobile-refresh/);
 });

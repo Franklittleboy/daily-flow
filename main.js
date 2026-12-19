@@ -31508,6 +31508,7 @@ var require_ical_subscriptions = __commonJS({
             return false;
           }
         }) : [];
+        if (cached == null) this.feeds.push({ url: HOLIDAYS2, name: "\u4E2D\u56FD\u8282\u5047\u65E5\u5B89\u6392", events: [], updated: 0 });
         this.index();
       }
       index() {
@@ -31683,8 +31684,8 @@ var require_outlook_reminders = __commonJS({
       const local = Object.fromEntries(parts.map((part) => [part.type, part.value]));
       return local.year + "-" + local.month + "-" + local.day === date;
     }
-    function editingTasks(plugin) {
-      return plugin.changedPaths?.size || globalThis.document?.activeElement?.closest(".daily-flow-root :is(input, textarea, [contenteditable=true])");
+    function deferCompletion(plugin) {
+      return plugin.changedPaths?.size || plugin.deferTaskRefresh;
     }
     var OutlookReminders = class {
       constructor(calendar) {
@@ -31729,7 +31730,7 @@ var require_outlook_reminders = __commonJS({
         const cal = this.calendar;
         if (this.polling || Date.now() < this.retryAfter || cal.closed || cal.running || cal.login || cal.upgrading || !cal.enabled || !cal.read("connected") || !cal.token || Date.now() >= cal.expires) return;
         const state = this.state;
-        if (!state?.active || !state.list || !state.links || editingTasks(cal.plugin)) return;
+        if (!state?.active || !state.list || !state.links || deferCompletion(cal.plugin)) return;
         const linked = new Set(Object.values(state.links).map((link) => link.remote));
         if (!linked.size) return;
         const endpoint = LISTS + taskPath(state.list) + "/delta";
@@ -31766,7 +31767,7 @@ var require_outlook_reminders = __commonJS({
             if (!next) break;
           }
           if (changed) {
-            if (editingTasks(cal.plugin)) return;
+            if (deferCompletion(cal.plugin)) return;
             await cal.sync();
           }
           this.cursor = { list: state.list, url };
@@ -31782,56 +31783,6 @@ var require_outlook_reminders = __commonJS({
         if (lists.length > 1 || lists[0]?.isShared) throw new Error("\u8BF7\u786E\u4FDD\u53EA\u6709\u4E00\u4E2A\u540D\u4E3A DailyFlow \u7684\u975E\u5171\u4EAB\u5FAE\u8F6F\u5F85\u529E\u5217\u8868\u3002");
         return lists[0];
       }
-      async recoverTrial() {
-        const list = await this.findList();
-        const rows = list?.id ? await this.collection(taskPath(list.id) + "?$top=100") : [];
-        let latest;
-        for (const row of rows) {
-          const match = /^DailyFlow 提醒测试 · ((?:[01]\d|2[0-3]):[0-5]\d)$/.exec(row.title);
-          if (!row.id || !match) continue;
-          let start = graphTime(row.reminderDateTime) + 5 * MINUTE;
-          if (!Number.isFinite(start) || new Date(start).toTimeString().slice(0, 5) !== match[1]) {
-            const created = Date.parse(row.createdDateTime);
-            if (!Number.isFinite(created)) continue;
-            const nearby = created + 10 * MINUTE;
-            start = (/* @__PURE__ */ new Date(core2.formatLocalDate(new Date(nearby)) + "T" + match[1] + ":00")).getTime();
-            const day = 24 * 60 * MINUTE;
-            start += Math.round((nearby - start) / day) * day;
-            if (!Number.isFinite(start) || Math.abs(start - nearby) > 5 * MINUTE) continue;
-          }
-          if (!latest || start > latest.start) latest = { list: list.id, trial: row.id, start };
-        }
-        if (!latest) throw new Error("\u672A\u627E\u5230\u5339\u914D\u7684\u6D4B\u8BD5\u9879\u3002\u8BF7\u786E\u8BA4 Outlook \u8D26\u53F7\u548C DailyFlow \u5217\u8868\uFF0C\u7A0D\u540E\u518D\u8BD5\u3002");
-        this.save(latest);
-      }
-      async createTrial() {
-        if ((await this.accountMode()).listKey) throw new Error("\u6B64\u8D26\u53F7\u5DF2\u542F\u7528\u53EF\u52FE\u9009\u5F85\u529E\uFF0C\u8BF7\u70B9\u300C\u52A0\u5165\u5DF2\u6709\u540C\u6B65\u300D\u3002");
-        const list = await this.findList() || await this.request("POST", "", { displayName: "DailyFlow" });
-        if (!list?.id) throw new Error("\u672A\u80FD\u521B\u5EFA DailyFlow \u5F85\u529E\u5217\u8868\u3002");
-        const start = new Date((Math.ceil(Date.now() / MINUTE) + 10) * MINUTE);
-        const clock2 = start.toTimeString().slice(0, 5);
-        const body = fields("DailyFlow \u63D0\u9192\u6D4B\u8BD5 \xB7 " + clock2, {
-          dateTime: core2.formatLocalDate(start) + "T" + clock2 + ":00",
-          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
-        });
-        const trial = await this.request("POST", taskPath(list.id), body);
-        if (!trial?.id) throw new Error("\u672A\u6536\u5230\u6D4B\u8BD5\u9879\u7F16\u53F7\u3002\u82E5\u624B\u673A\u5DF2\u6536\u5230\u63D0\u9192\uFF0C\u8BF7\u70B9\u300C\u627E\u56DE\u6D4B\u8BD5\u9879\u300D\u3002");
-        this.save({ list: list.id, trial: trial.id, start: start.getTime() });
-      }
-      async checkTrial() {
-        const state = this.state;
-        if (!state?.trial || state.active) return;
-        const item = await this.request("GET", itemPath(state.list, state.trial));
-        if (item?.id !== state.trial || item.status !== "completed") {
-          throw new Error("\u8FD8\u6CA1\u6536\u5230\u6D4B\u8BD5\u52FE\u9009\u3002\u8BF7\u5728\u82F9\u679C\u65E5\u5386\u52FE\u9009\u540E\u7A0D\u7B49\uFF0C\u518D\u68C0\u67E5\u56DE\u4F20\u3002");
-        }
-        const completed = item.completedDateTime;
-        const checkedAt = completed?.dateTime && completed.timeZone === "UTC" ? Date.parse(completed.dateTime.slice(0, 19) + "Z") : Date.now();
-        if (Math.min(checkedAt, Date.now()) < state.start - 5 * MINUTE) throw new Error("\u5C1A\u672A\u5230\u9884\u8BA1\u63D0\u9192\u65F6\u95F4\uFF0C\u8BF7\u91CD\u65B0\u6D4B\u8BD5\u5E76\u7B49\u5230\u63D0\u9192\u54CD\u8D77\u518D\u52FE\u9009\u3002");
-        this.save({ ...state, checked: true });
-      }
-      // This flag is readable with calendar-only consent, before a second device
-      // has requested Tasks.ReadWrite. It contains no task content or credentials.
       async accountMode() {
         const query = new URLSearchParams({
           "$select": "id",
@@ -31845,7 +31796,7 @@ var require_outlook_reminders = __commonJS({
       }
       async publishMode(list) {
         const target = await this.findList();
-        if (target?.id !== list) throw new Error("\u8BF7\u68C0\u67E5\u5DF2\u901A\u8FC7\u6D4B\u8BD5\u7684 DailyFlow \u5217\u8868\u662F\u5426\u4ECD\u5728\u6B64\u8D26\u53F7\u4E2D\u3002");
+        if (target?.id !== list) throw new Error("\u65E0\u6CD5\u786E\u8BA4\u5F53\u524D\u8D26\u53F7\u7684 DailyFlow \u5F85\u529E\u5217\u8868\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002");
         const listKey = await this.calendar.hash(list);
         const mode = await this.accountMode();
         if (!mode.listKey) {
@@ -31863,27 +31814,19 @@ var require_outlook_reminders = __commonJS({
         } else if (mode.listKey === listKey) return;
         throw new Error("\u65E0\u6CD5\u786E\u8BA4\u8D26\u53F7\u7684 DailyFlow \u5217\u8868\uFF0C\u4FDD\u7559\u539F\u65E5\u7A0B\u3002");
       }
-      async join() {
+      async enable() {
         const mode = await this.accountMode();
-        const list = await this.findList();
-        if (!list?.id || await this.calendar.hash(list.id) !== mode.listKey) {
-          throw new Error("\u672A\u627E\u5230\u5DF2\u542F\u7528\u7684 DailyFlow \u5217\u8868\uFF0C\u8BF7\u6838\u5BF9\u5FAE\u8F6F\u8D26\u53F7\u3002");
+        let list = await this.findList();
+        if (mode.listKey) {
+          if (!list?.id || await this.calendar.hash(list.id) !== mode.listKey) {
+            throw new Error("\u672A\u627E\u5230\u5DF2\u542F\u7528\u7684 DailyFlow \u5217\u8868\uFF0C\u8BF7\u6838\u5BF9\u5FAE\u8F6F\u8D26\u53F7\u3002");
+          }
+        } else {
+          if (!list) list = await this.request("POST", "", { displayName: "DailyFlow" });
+          if (!list?.id) throw new Error("\u672A\u80FD\u521B\u5EFA DailyFlow \u5F85\u529E\u5217\u8868\u3002");
+          await this.publishMode(list.id);
         }
-        this.save({ ...this.state, active: true, list: list.id, links: {}, multi: true });
-      }
-      async activate() {
-        const state = this.state;
-        if (!state?.checked || state.active || !this.calendar.enabled || !this.calendar.read("connected") || this.calendar.login || this.calendar.running || this.calendar.upgrading) {
-          throw new Error("\u8BF7\u5148\u5B8C\u6210\u63D0\u9192\u6D4B\u8BD5\uFF0C\u7B49\u5F85\u540C\u6B65\u7ED3\u675F\u540E\u518D\u5207\u6362\u3002");
-        }
-        this.calendar.upgrading = true;
-        try {
-          await this.publishMode(state.list);
-          this.save({ ...state, active: true, links: {}, multi: true });
-        } finally {
-          this.calendar.upgrading = false;
-          await this.calendar.sync();
-        }
+        this.save({ active: true, list: list.id, links: {}, multi: true });
       }
       // To Do doesn't take an event transactionId. Compete for one named extension
       // on the private list, then re-read the task index before creating anything.
@@ -31991,7 +31934,7 @@ var require_outlook_reminders = __commonJS({
                 continue;
               }
               if (remote?.status === "completed") {
-                if (editingTasks(plugin)) continue;
+                if (deferCompletion(plugin)) continue;
                 const current = plugin.data.tasks.find((t) => t.id === task.id);
                 if (current?.schedule?.key !== task.schedule.key || current.updatedAt !== task.updatedAt || current.completed) continue;
                 const next = core2.completeTask(plugin.data, task.id, true);
@@ -32451,53 +32394,62 @@ var require_google_calendar = __commonJS({
         this.defaultClient = { client_id: "3b60e53f-f8a1-46ae-9bb2-e6eb9a10fddb" };
       }
       async connect() {
-        if (!this.read("connected")) this.write("reminders", null);
-        return super.connect();
-      }
-      async testReminders(checkOnly = false, join = false) {
         if (this.login || this.running || this.upgrading) throw new Error("\u8BF7\u7B49\u5F85\u5F53\u524D\u540C\u6B65\u7ED3\u675F\u540E\u518D\u5F00\u542F\u3002");
-        if (!this.enabled || !this.read("connected")) throw new Error("\u8BF7\u5148\u8FDE\u63A5\u5E76\u542F\u7528 Outlook \u4E3B\u65E5\u5386\u3002");
+        const connected = this.read("connected");
+        if (connected && this.reminders.state?.active) return;
+        if (connected && !this.enabled) throw new Error("\u8BF7\u5148\u6062\u590D Outlook \u540C\u6B65\u3002");
         this.login = new AbortController();
         this.upgrading = true;
         try {
-          if (checkOnly) {
-            if (!this.reminders.state?.trial) return await this.reminders.recoverTrial();
-            return await this.reminders.checkTrial();
-          }
-          if (this.reminders.state?.active) throw new Error("\u53EF\u52FE\u9009\u5F85\u529E\u5DF2\u542F\u7528\u3002");
-          if (this.reminders.state?.trial && !join) return await this.reminders.createTrial();
-          if (join && !(await this.reminders.accountMode()).listKey) {
-            throw new Error("\u8BF7\u5148\u5728\u5DF2\u901A\u8FC7\u63D0\u9192\u6D4B\u8BD5\u7684\u8BBE\u5907\u4E0A\u786E\u8BA4\u5207\u6362\u4E3A\u5F85\u529E\u3002");
-          }
-          const { client } = await this.secrets();
+          const { client = this.defaultClient } = await this.secrets();
           const endpoint = "https://graph.microsoft.com/v1.0/me/calendar";
-          const original = await this.call("GET", "?$select=id", null, {}, endpoint);
-          this.check(original);
+          let original;
+          if (connected) {
+            original = await this.call("GET", "?$select=id", null, {}, endpoint);
+            this.check(original);
+          }
           const provider = { ...OUTLOOK, scope: OUTLOOK.scope + " https://graph.microsoft.com/Tasks.ReadWrite" };
           const tokens = await this.authorizeClient(client, provider);
           const grants = tokens.scope?.split(" ").map((value) => value.replace("https://graph.microsoft.com/", "")) || [];
           if (!grants.includes("Tasks.ReadWrite") || !grants.includes(OUTLOOK.grant)) {
             throw new Error("\u8BF7\u4E3A\u540C\u4E00\u5FAE\u8F6F\u8D26\u53F7\u6388\u4E88 Tasks.ReadWrite \u548C Calendars.ReadWrite \u6743\u9650\u3002");
           }
-          const selected = await this.request({
-            url: endpoint + "?$select=id",
-            method: "GET",
-            throw: false,
-            headers: { Authorization: "Bearer " + tokens.access_token }
-          });
-          this.check(selected);
-          if (!original.json?.id || selected.json?.id !== original.json.id) {
-            throw new Error("\u8BF7\u9009\u62E9\u5F53\u524D Outlook \u4E3B\u65E5\u5386\u4F7F\u7528\u7684\u540C\u4E00\u4E2A\u8D26\u53F7\u3002\u539F\u6388\u6743\u672A\u66F4\u6539\u3002");
+          if (connected) {
+            const selected = await this.request({
+              url: endpoint + "?$select=id",
+              method: "GET",
+              throw: false,
+              headers: { Authorization: "Bearer " + tokens.access_token }
+            });
+            this.check(selected);
+            if (!original.json?.id || selected.json?.id !== original.json.id) {
+              throw new Error("\u8BF7\u9009\u62E9\u5F53\u524D Outlook \u4E3B\u65E5\u5386\u4F7F\u7528\u7684\u540C\u4E00\u4E2A\u8D26\u53F7\u3002\u539F\u6388\u6743\u672A\u66F4\u6539\u3002");
+            }
           }
-          if (this.closed || !this.enabled || this.login.signal.aborted) return;
+          if (this.closed || this.login.signal.aborted || connected && !this.enabled) return;
+          const previousAuth = this.read("auth");
+          const paused = this.read("paused");
           await this.saveSecrets({ client, refresh_token: tokens.refresh_token });
           this.cacheToken(tokens);
-          if (join) await this.reminders.join();
-          else await this.reminders.createTrial();
+          try {
+            if (paused) this.write("paused", false);
+            await this.reminders.enable();
+          } catch (error) {
+            this.token = "";
+            this.write("auth", previousAuth ?? null);
+            if (paused) this.write("paused", true);
+            throw error;
+          }
+          if (!connected) {
+            this.reminders.resourceKeys.clear();
+            this.reminders.cursor = null;
+          }
+          this.write("connected", true);
+          this.pending = true;
         } finally {
           this.login = null;
           this.upgrading = false;
-          if (!checkOnly || this.pending) await this.sync();
+          if (this.pending) await this.sync();
         }
       }
       sync() {
@@ -32533,7 +32485,7 @@ var require_google_calendar = __commonJS({
         };
         if (!remote) {
           if ((await this.reminders.accountMode()).listKey) {
-            throw new Error("\u6B64\u8D26\u53F7\u5DF2\u5207\u6362\u4E3A\u53EF\u52FE\u9009\u5F85\u529E\u3002\u8BF7\u5728\u672C\u673A\u70B9\u300C\u52A0\u5165\u5DF2\u6709\u540C\u6B65\u300D\u3002");
+            throw new Error("\u6B64\u8D26\u53F7\u5DF2\u4F7F\u7528\u5FAE\u8F6F\u5F85\u529E\u3002\u8BF7\u5728\u672C\u673A\u70B9\u300C\u767B\u5F55\u5FAE\u8F6F\u8D26\u53F7\u300D\u3002");
           }
           body.transactionId = id;
           body.singleValueExtendedProperties = [{ id: OUTLOOK_KEY, value: id }];
@@ -35273,7 +35225,7 @@ var DailyFlowPlugin = class extends Plugin {
     if (outlook) {
       let lastCheck = 0;
       const checkCompletions = () => {
-        if (document.hidden || !this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW).some((leaf) => leaf.view.containerEl.getClientRects().length)) return;
+        if (!this.desktopReminders?.visible?.length && (document.hidden || !this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW).some((leaf) => leaf.view.containerEl.getClientRects().length))) return;
         lastCheck = Date.now();
         return outlook.reminders.pollCompletions();
       };
@@ -35363,11 +35315,29 @@ var DailyFlowPlugin = class extends Plugin {
       this.showDataFolder(true);
     });
   }
+  get deferTaskRefresh() {
+    return !Platform.isDesktopApp && document.activeElement?.closest(".daily-flow-root :is(input, textarea, [contenteditable=true])");
+  }
+  editingChangedContent(data) {
+    const active = document.activeElement;
+    if (!Platform.isDesktopApp || !active?.closest(".daily-flow-root :is(input, textarea, [contenteditable=true])")) return false;
+    const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW).find((item) => item.view.containerEl.contains(active));
+    const id = leaf?.view.activeTaskDetailId;
+    if (!id) return false;
+    const before = this.data.tasks.find((task) => task.id === id);
+    const after = data.tasks.find((task) => task.id === id);
+    if (!before || !after) return false;
+    if (active.matches(".daily-flow-task-title-input, .daily-flow-detail-title")) return before.title !== after.title;
+    if (active.closest(".daily-flow-task-content-editor")) {
+      return before.note !== after.note || JSON.stringify(before.subtasks) !== JSON.stringify(after.subtasks);
+    }
+    return false;
+  }
   scheduleReload() {
     clearTimeout(this.reloadTimer);
     if (this.stopped) return;
     this.reloadTimer = setTimeout(async () => {
-      if (document.activeElement?.closest(".daily-flow-root :is(input, textarea, [contenteditable=true])")) {
+      if (this.deferTaskRefresh) {
         this.scheduleReload();
         return;
       }
@@ -35377,7 +35347,7 @@ var DailyFlowPlugin = class extends Plugin {
         const fresh = new VaultStore(this, { parseYaml, stringifyYaml });
         fresh.records = this.store.records;
         const data = await fresh.read(this.saved, changed.size ? changed : null);
-        if (this.stopped || this.pendingSave !== reload) {
+        if (this.stopped || this.pendingSave !== reload || this.editingChangedContent(data)) {
           for (const path of changed) this.changedPaths.add(path);
           this.scheduleReload();
           return;
@@ -35385,8 +35355,8 @@ var DailyFlowPlugin = class extends Plugin {
         this.store = fresh;
         if (JSON.stringify(data) === JSON.stringify(this.data) && ![...changed].some((p) => p.startsWith(ATTACHMENTS))) return;
         this.data = this.saved = data;
-        this.refreshDataViews();
         this.desktopReminders?.check(data.tasks);
+        this.refreshDataViews();
         this.syncCalendars();
       });
       this.pendingSave = reload;
@@ -35401,14 +35371,14 @@ var DailyFlowPlugin = class extends Plugin {
   }
   refreshDataViews() {
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)) {
-      if (leaf.view instanceof DailyFlowView) leaf.view.render();
+      if (leaf.view instanceof DailyFlowView) leaf.view.renderAfterSync();
     }
     this.desktopFocus?.update(this.focusTimer.snapshot());
   }
   async setDesktopTaskData(data) {
     await this.setDailyData(data);
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)) {
-      if (leaf.view instanceof DailyFlowView && leaf.view.section !== "focus") leaf.view.render();
+      if (leaf.view instanceof DailyFlowView && leaf.view.section !== "focus") leaf.view.renderAfterSync();
     }
   }
   async persist(next, images) {
@@ -35533,7 +35503,38 @@ var DailyFlowView = class extends ItemView {
     this.closeFloatingPopup?.();
     this.destroyActiveMarkdownEditor();
   }
+  renderAfterSync() {
+    const active = this.containerEl.ownerDocument?.activeElement;
+    if (!Platform.isDesktopApp || !active || !this.containerEl.contains(active) || !active.matches("input:not([type=checkbox]), textarea, [contenteditable=true]")) {
+      this.render();
+      return;
+    }
+    const tasks = new Map(this.plugin.data.tasks.map((task) => [task.id, task]));
+    for (const row of this.containerEl.querySelectorAll(".daily-flow-task-row[data-task-id]")) {
+      const task = tasks.get(row.dataset.taskId);
+      const check = row.querySelector(".daily-flow-check");
+      if (task && check && Boolean(check.checked) !== task.completed) check.replaceWith(this.renderTaskRowCheck(task));
+    }
+    const detail = this.containerEl.querySelector(".daily-flow-detail-check");
+    const selected = tasks.get(this.activeTaskDetailId);
+    if (detail && selected) detail.checked = selected.completed;
+    for (const bar of this.containerEl.querySelectorAll("[data-pomodoro-task]")) {
+      const task = tasks.get(bar.dataset.pomodoroTask);
+      if (!task) continue;
+      bar.classList.toggle("is-completed", task.completed);
+      bar.classList.toggle("is-todo", !task.completed);
+    }
+    if (this.syncEditor === active) return;
+    this.syncEditor = active;
+    active.addEventListener("blur", () => {
+      this.syncEditor = null;
+      window.setTimeout(() => {
+        if (!this.closed && active.isConnected) this.renderAfterSync();
+      }, 0);
+    }, { once: true });
+  }
   render() {
+    this.syncEditor = null;
     const weekScroll = this.containerEl.querySelector(".daily-flow-week-time-scroll");
     if (weekScroll) this.weekScrollTop = weekScroll.scrollTop;
     this.weekResizeObserver?.disconnect();
@@ -39221,10 +39222,12 @@ var DailyFlowSettingTab = class extends PluginSettingTab {
   showCalendar(container, calendar) {
     const name = calendar.provider.name;
     const connected = calendar.read("connected");
-    const setting = new Setting(container).setName(name + " \u4E3B\u65E5\u5386");
+    const outlook = name === "Outlook";
+    const setting = new Setting(container).setName(outlook ? "Outlook \u63D0\u9192\u4E8B\u9879" : name + " \u4E3B\u65E5\u5386");
     if (Platform.isMobile) setting.settingEl.addClass("daily-flow-mobile-feishu");
-    const status = () => setting.setDesc(calendar.status || (connected ? "\u5DF2\u8FDE\u63A5" : "\u8FDE\u63A5\u540E\uFF0C\u5E26\u65F6\u95F4\u7684\u5F85\u529E\u4F1A\u5728\u5F00\u59CB\u524D 5 \u5206\u949F\u63D0\u9192\u3002"));
-    status();
+    const login = outlook ? "\u767B\u5F55\u5FAE\u8F6F\u8D26\u53F7" : "\u8FDE\u63A5 " + name + " \u65E5\u5386";
+    const description = outlook ? "\u767B\u5F55\u540E\u81EA\u52A8\u540C\u6B65\u5B9A\u65F6\u5F85\u529E\u548C\u5B8C\u6210\u72B6\u6001\uFF0C\u63D0\u524D 5 \u5206\u949F\u63D0\u9192\u3002\u8BF7\u5728 iPhone \u4E3A\u540C\u4E00\u8D26\u53F7\u5F00\u542F\u63D0\u9192\u4E8B\u9879\u3002" : "\u8FDE\u63A5\u540E\uFF0C\u5E26\u65F6\u95F4\u7684\u5F85\u529E\u4F1A\u5728\u5F00\u59CB\u524D 5 \u5206\u949F\u63D0\u9192\u3002";
+    setting.setDesc(calendar.status || (connected ? "\u5DF2\u8FDE\u63A5" : description));
     const run = async (action) => {
       setting.setDesc("\u6B63\u5728\u5904\u7406\u2026");
       try {
@@ -39260,21 +39263,22 @@ var DailyFlowSettingTab = class extends PluginSettingTab {
           calendar.importClient(json);
         });
         setting.addButton((b) => b.setButtonText("\u5BFC\u5165\u5BA2\u6237\u7AEF").onClick(() => input.click()));
-      } else {
-        setting.setDesc("\u767B\u5F55\u540E\u540C\u6B65\u5E26\u65F6\u95F4\u7684\u5F85\u529E\uFF0C\u5F00\u59CB\u524D 5 \u5206\u949F\u63D0\u9192\u3002");
       }
-      setting.addButton((b) => b.setButtonText("\u8FDE\u63A5 " + name + " \u65E5\u5386").setCta().onClick(() => run(() => calendar.connect())));
+      setting.addButton((b) => b.setButtonText(login).setCta().onClick(() => run(() => calendar.connect())));
       if (name === "Google" && !configured) {
         setting.setDesc(calendar.defaultClient ? "\u5BA2\u6237\u7AEF\u5DF2\u914D\u7F6E\u3002\u70B9\u51FB\u300C\u8FDE\u63A5 Google \u65E5\u5386\u300D\uFF0C\u5728\u6D4F\u89C8\u5668\u4E2D\u767B\u5F55 Google \u8D26\u53F7\u3002" : "\u9996\u6B21\u5BFC\u5165\u5DF2\u542F\u7528 Calendar API \u7684\u684C\u9762 OAuth \u5BA2\u6237\u7AEF JSON\u3002");
       }
     } else {
       if (!calendar.enabled) setting.setDesc("\u5DF2\u6682\u505C\u3002\u5DF2\u6709\u65E5\u7A0B\u4ECD\u6309\u539F\u8BBE\u7F6E\u63D0\u9192\uFF0C\u6062\u590D\u540E\u66F4\u65B0\u3002");
-      setting.addToggle((toggle) => toggle.setValue(calendar.enabled).setTooltip("\u542F\u7528 " + name + " \u65E5\u5386\u540C\u6B65").onChange((enabled) => run(() => calendar.setEnabled(enabled))));
-      setting.addButton((b) => b.setDisabled(!calendar.enabled).setButtonText("\u7ACB\u5373\u540C\u6B65").onClick(() => run(() => calendar.sync())));
-      setting.addButton((b) => b.setButtonText("\u65AD\u5F00\u8FDE\u63A5").onClick(() => run(() => calendar.disconnect())));
-      if (calendar instanceof OutlookCalendar && calendar.enabled) {
-        this.showOutlookReminders(container, calendar, run);
+      setting.addToggle((toggle) => toggle.setValue(calendar.enabled).setTooltip(outlook ? "\u542F\u7528 Outlook \u63D0\u9192\u4E8B\u9879\u540C\u6B65" : "\u542F\u7528 " + name + " \u65E5\u5386\u540C\u6B65").onChange((enabled) => run(() => calendar.setEnabled(enabled))));
+      if (outlook && calendar.enabled && !calendar.reminders.state?.active) {
+        setting.setDesc("\u8BF7\u7528\u540C\u4E00\u5FAE\u8F6F\u8D26\u53F7\u767B\u5F55\uFF0C\u6388\u6743\u540E\u81EA\u52A8\u540C\u6B65\u5F85\u529E\uFF0C\u66FF\u6362 DailyFlow \u5BF9\u5E94\u7684\u65E7\u65E5\u7A0B\u3002");
+        setting.addButton((b) => b.setButtonText(login).setCta().onClick(() => run(() => calendar.connect())));
+      } else {
+        if (outlook && calendar.enabled) setting.setDesc((calendar.status || "\u5DF2\u8FDE\u63A5") + " \xB7 \u63D0\u524D 5 \u5206\u949F\u63D0\u9192");
+        setting.addButton((b) => b.setDisabled(!calendar.enabled).setButtonText("\u7ACB\u5373\u540C\u6B65").onClick(() => run(() => calendar.sync())));
       }
+      setting.addButton((b) => b.setButtonText("\u65AD\u5F00\u8FDE\u63A5").onClick(() => run(() => calendar.disconnect())));
       if (calendar instanceof FeishuCalendar && !Platform.isMobile) {
         new Setting(container).setName("Apple \u65E5\u5386\u540C\u6B65").setDesc("\u9996\u6B21\u751F\u6210\u9700\u5728\u98DE\u4E66\u5F00\u901A\u5E76\u53D1\u5E03 calendar:settings.caldav:create \u7528\u6237\u6743\u9650\uFF0C\u518D\u7528\u540C\u4E00\u56E2\u961F\u8D26\u53F7\u6388\u6743\u3002").addButton((button) => button.setButtonText("\u751F\u6210 CalDAV \u914D\u7F6E").setDisabled(!calendar.enabled || calendar.generatingCalDav === true).onClick(async () => {
           button.setDisabled(true).setButtonText("\u6B63\u5728\u751F\u6210\u2026");
@@ -39288,45 +39292,6 @@ var DailyFlowSettingTab = class extends PluginSettingTab {
           }
         }));
       }
-    }
-  }
-  showOutlookReminders(container, calendar, run) {
-    const reminders = calendar.reminders;
-    const state = reminders.state;
-    const setting = new Setting(container).setName("iPhone \u65E5\u5386\u53EF\u52FE\u9009\u5F85\u529E");
-    if (Platform.isMobile) setting.settingEl.addClass("daily-flow-mobile-feishu");
-    if (state?.active) {
-      setting.setDesc("\u672C\u673A\u5DF2\u52A0\u5165\u3002\u4EC5\u540C\u6B65\u5B9A\u65F6\u5F85\u529E\uFF0C\u63D0\u524D 5 \u5206\u949F\u63D0\u9192\u3002\u5176\u4ED6\u8BBE\u5907\u8FDE\u63A5\u540C\u4E00 Outlook \u8D26\u53F7\u540E\uFF0C\u70B9\u300C\u52A0\u5165\u5DF2\u6709\u540C\u6B65\u300D\u3002");
-      return;
-    }
-    if (!state?.checked) {
-      setting.addButton((b) => b.setButtonText("\u52A0\u5165\u5DF2\u6709\u540C\u6B65").onClick(() => run(() => calendar.testReminders(false, true))));
-    }
-    if (!state?.trial) {
-      setting.setDesc("\u5176\u4ED6\u8BBE\u5907\u5DF2\u5207\u6362\uFF1F\u8BF7\u7528\u540C\u4E00\u8D26\u53F7\u52A0\u5165\uFF0C\u65E0\u9700\u91CD\u590D\u6D4B\u8BD5\u3002\u5DF2\u6536\u5230\u6D4B\u8BD5\u63D0\u9192\uFF1F\u70B9\u300C\u627E\u56DE\u6D4B\u8BD5\u9879\u300D\u7EE7\u7EED\u3002\u9996\u6B21\u4F7F\u7528\u8BF7\u5728 iPhone \u5F00\u542F\u6B64\u8D26\u6237\u7684\u63D0\u9192\u4E8B\u9879\uFF0C\u5728\u82F9\u679C\u65E5\u5386\u52FE\u9009\u300C\u8BA1\u5212\u7684\u63D0\u9192\u4E8B\u9879\u300D\u3002\u6388\u6743\u540E\u4F1A\u521B\u5EFA\u4E00\u6761\u7EA6 10 \u5206\u949F\u540E\u5F00\u59CB\u7684\u6D4B\u8BD5\u5F85\u529E\uFF0C\u4FDD\u7559\u539F\u65E5\u7A0B\u3002");
-      setting.addButton((b) => b.setButtonText("\u627E\u56DE\u6D4B\u8BD5\u9879").onClick(() => run(() => calendar.testReminders(true))));
-    } else {
-      const clock2 = (ms) => new Date(ms).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
-      const times = new Date(state.start).toLocaleDateString() + " " + clock2(state.start) + " \u5F00\u59CB\uFF0C\u9884\u8BA1 " + clock2(state.start - 3e5) + " \u63D0\u9192\u3002";
-      if (state.checked) {
-        setting.setDesc(times + "\u52FE\u9009\u5DF2\u56DE\u4F20\u3002\u8BF7\u786E\u8BA4\u82F9\u679C\u65E5\u5386\u663E\u793A\u6B63\u786E\uFF0C\u5E76\u4E14\u786E\u5B9E\u63D0\u524D 5 \u5206\u949F\u6536\u5230\u63D0\u9192\uFF0C\u518D\u5207\u6362\u3002");
-        setting.addButton((b) => b.setButtonText("\u5207\u6362\u4E3A\u5F85\u529E\u2026").onClick(() => {
-          const modal = new Modal(this.app);
-          modal.titleEl.setText("\u786E\u8BA4\u5DF2\u6536\u5230\u63D0\u524D 5 \u5206\u949F\u63D0\u9192\uFF1F");
-          modal.contentEl.createEl("p", { text: "\u8BF7\u5148\u5C06\u5176\u4ED6\u8BBE\u5907\u66F4\u65B0\u5230\u652F\u6301\u591A\u8BBE\u5907\u540C\u6B65\u7684\u7248\u672C\u3002\u5207\u6362\u540E\uFF0CDailyFlow \u4F1A\u5728\u6B64\u8D26\u53F7\u8BB0\u5F55\u540C\u6B65\u6A21\u5F0F\uFF0C\u628A\u5B9A\u65F6\u5F85\u529E\u5199\u5165\u5FAE\u8F6F DailyFlow \u5217\u8868\uFF0C\u786E\u8BA4\u63D0\u9192\u540E\u79FB\u9664\u5BF9\u5E94\u7684\u65E7\u65E5\u7A0B\u3002\u5176\u4ED6\u8BBE\u5907\u53EF\u52A0\u5165\u5E76\u540C\u6B65\u5B8C\u6210\u72B6\u6001\u3002" });
-          new Setting(modal.contentEl).addButton((cancel) => cancel.setButtonText("\u4FDD\u7559\u539F\u65E5\u7A0B").onClick(() => modal.close())).addButton((confirm) => confirm.setButtonText("\u5DF2\u6536\u5230\uFF0C\u786E\u8BA4\u5207\u6362").setCta().onClick(() => {
-            modal.close();
-            return run(() => reminders.activate());
-          }));
-          modal.open();
-        }));
-      } else {
-        setting.setDesc(times + "\u8BF7\u7B49\u5230\u63D0\u9192\u54CD\u8D77\uFF0C\u5728\u82F9\u679C\u65E5\u5386\u52FE\u9009\u300CDailyFlow \u63D0\u9192\u6D4B\u8BD5\u300D\uFF0C\u518D\u68C0\u67E5\u56DE\u4F20\u3002\u6D4B\u8BD5\u671F\u95F4\u539F\u65E5\u7A0B\u4FDD\u6301\u4E0D\u53D8\u3002");
-        setting.addButton((b) => b.setButtonText("\u68C0\u67E5\u56DE\u4F20").onClick(() => run(() => calendar.testReminders(true))));
-      }
-    }
-    if (!state?.trial || Date.now() >= state.start) {
-      setting.addButton((b) => b.setButtonText(state?.trial ? "\u91CD\u65B0\u6D4B\u8BD5" : "\u6388\u6743\u5E76\u6D4B\u8BD5").onClick(() => run(() => calendar.testReminders())));
     }
   }
   showSubscriptions(container) {
@@ -39347,14 +39312,20 @@ var DailyFlowSettingTab = class extends PluginSettingTab {
       new Setting(container).setName("\u4E2D\u56FD\u8282\u5047\u65E5\u4E0E\u8C03\u4F11").setDesc("\u4ECE ical.muhan.org \u8BA2\u9605\uFF0C\u6BCF\u5468\u81EA\u52A8\u66F4\u65B0\u3002\u4EC5\u672C\u673A\u663E\u793A\u4F11\u3001\u73ED\u3001\u8282\u65E5\u548C\u8282\u6C14\u3002").addButton((button) => button.setButtonText("\u8BA2\u9605").onClick(() => run(button, () => subscriptions.refresh(HOLIDAYS))));
     }
     for (const feed of subscriptions.feeds) {
-      const status = [
+      const status = feed.updated ? [
         new URL(feed.url).hostname,
         feed.events.length + " \u6761",
         "\u66F4\u65B0\u4E8E " + new Date(feed.updated).toLocaleString(),
         feed.skipped ? "\u5DF2\u8DF3\u8FC7 " + feed.skipped + " \u6761\u4E0D\u652F\u6301\u7684\u65E5\u7A0B" : "",
         subscriptions.failed.has(feed.url) ? "\u66F4\u65B0\u5931\u8D25\uFF0C\u6B63\u5728\u4F7F\u7528\u7F13\u5B58" : ""
-      ].filter(Boolean).join(" \xB7 ");
-      new Setting(container).setName(feed.name).setDesc(status).addButton((button) => button.setButtonText("\u5237\u65B0").onClick(() => run(button, () => subscriptions.refresh(feed.url)))).addButton((button) => button.setButtonText("\u9000\u8BA2").onClick(() => run(button, () => subscriptions.remove(feed.url))));
+      ].filter(Boolean).join(" \xB7 ") : subscriptions.failed.has(feed.url) ? "\u9996\u6B21\u66F4\u65B0\u5931\u8D25\uFF0C\u7A0D\u540E\u81EA\u52A8\u91CD\u8BD5" : "\u6B63\u5728\u83B7\u53D6\u4E2D\u56FD\u8282\u5047\u65E5\u5B89\u6392\u2026";
+      const setting = new Setting(container).setName(feed.name).setDesc(status).addButton((button) => button.setButtonText("\u5237\u65B0").onClick(() => run(button, () => subscriptions.refresh(feed.url)))).addButton((button) => button.setButtonText("\u9000\u8BA2").onClick(() => run(button, () => subscriptions.remove(feed.url))));
+      if (!feed.updated) {
+        const refreshStatus = () => {
+          if (setting.settingEl.isConnected && !this.plugin.stopped) this.display();
+        };
+        subscriptions.pending.get(feed.url)?.then(refreshStatus, refreshStatus);
+      }
     }
     new Setting(container).setName("\u6DFB\u52A0\u516C\u5F00\u65E5\u5386").setDesc("\u4EC5\u672C\u673A\u53EA\u8BFB\uFF0C\u6BCF 6 \u5C0F\u65F6\u66F4\u65B0\u3002\u652F\u6301\u5168\u5929\u548C\u5B9A\u65F6\u65E5\u7A0B\uFF0C\u6682\u4E0D\u5C55\u5F00\u91CD\u590D\u89C4\u5219\u3002").addButton((button) => button.setButtonText("\u6DFB\u52A0\u8BA2\u9605").onClick(() => {
       const modal = new Modal(this.app);

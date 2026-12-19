@@ -169,7 +169,7 @@ test("desktop and mobile Outlook offer only direct connection", () => {
     for (const configured of [false, true]) {
       buttons.length = 0;
       tab.showCalendar({}, { provider: { name: "Outlook" }, read: key => key === "configured" && configured });
-      assert.deepEqual(buttons, ["连接 Outlook 日历"]);
+      assert.deepEqual(buttons, ["登录微软账号"]);
     }
   }
 });

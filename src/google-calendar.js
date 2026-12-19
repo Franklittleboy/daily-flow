@@ -218,50 +218,59 @@ class OutlookCalendar extends CalendarSync {
     this.defaultClient = { client_id: "3b60e53f-f8a1-46ae-9bb2-e6eb9a10fddb" };
   }
   async connect() {
-    if (!this.read("connected")) this.write("reminders", null);
-    return super.connect();
-  }
-
-  async testReminders(checkOnly = false, join = false) {
     if (this.login || this.running || this.upgrading) throw new Error("请等待当前同步结束后再开启。");
-    if (!this.enabled || !this.read("connected")) throw new Error("请先连接并启用 Outlook 主日历。");
+    const connected = this.read("connected");
+    if (connected && this.reminders.state?.active) return;
+    if (connected && !this.enabled) throw new Error("请先恢复 Outlook 同步。");
     this.login = new AbortController();
     this.upgrading = true;
     try {
-      if (checkOnly) {
-        if (!this.reminders.state?.trial) return await this.reminders.recoverTrial();
-        return await this.reminders.checkTrial();
-      }
-      if (this.reminders.state?.active) throw new Error("可勾选待办已启用。");
-      if (this.reminders.state?.trial && !join) return await this.reminders.createTrial();
-      if (join && !(await this.reminders.accountMode()).listKey) {
-        throw new Error("请先在已通过提醒测试的设备上确认切换为待办。");
-      }
-      const { client } = await this.secrets();
+      const { client = this.defaultClient } = await this.secrets();
       const endpoint = "https://graph.microsoft.com/v1.0/me/calendar";
-      const original = await this.call("GET", "?$select=id", null, {}, endpoint);
-      this.check(original);
+      let original;
+      if (connected) {
+        original = await this.call("GET", "?$select=id", null, {}, endpoint);
+        this.check(original);
+      }
       const provider = { ...OUTLOOK, scope: OUTLOOK.scope + " https://graph.microsoft.com/Tasks.ReadWrite" };
       const tokens = await this.authorizeClient(client, provider);
       const grants = tokens.scope?.split(" ").map(value => value.replace("https://graph.microsoft.com/", "")) || [];
       if (!grants.includes("Tasks.ReadWrite") || !grants.includes(OUTLOOK.grant)) {
         throw new Error("请为同一微软账号授予 Tasks.ReadWrite 和 Calendars.ReadWrite 权限。");
       }
-      const selected = await this.request({ url: endpoint + "?$select=id", method: "GET", throw: false,
-        headers: { Authorization: "Bearer " + tokens.access_token } });
-      this.check(selected);
-      if (!original.json?.id || selected.json?.id !== original.json.id) {
-        throw new Error("请选择当前 Outlook 主日历使用的同一个账号。原授权未更改。");
+      if (connected) {
+        const selected = await this.request({ url: endpoint + "?$select=id", method: "GET", throw: false,
+          headers: { Authorization: "Bearer " + tokens.access_token } });
+        this.check(selected);
+        if (!original.json?.id || selected.json?.id !== original.json.id) {
+          throw new Error("请选择当前 Outlook 主日历使用的同一个账号。原授权未更改。");
+        }
       }
-      if (this.closed || !this.enabled || this.login.signal.aborted) return;
+      if (this.closed || this.login.signal.aborted || (connected && !this.enabled)) return;
+      const previousAuth = this.read("auth");
+      const paused = this.read("paused");
       await this.saveSecrets({ client, refresh_token: tokens.refresh_token });
       this.cacheToken(tokens);
-      if (join) await this.reminders.join();
-      else await this.reminders.createTrial();
+      try {
+        if (paused) this.write("paused", false);
+        // Resolve the list before the first sync can create calendar events.
+        await this.reminders.enable();
+      } catch (error) {
+        this.token = "";
+        this.write("auth", previousAuth ?? null);
+        if (paused) this.write("paused", true);
+        throw error;
+      }
+      if (!connected) {
+        this.reminders.resourceKeys.clear();
+        this.reminders.cursor = null;
+      }
+      this.write("connected", true);
+      this.pending = true;
     } finally {
       this.login = null;
       this.upgrading = false;
-      if (!checkOnly || this.pending) await this.sync();
+      if (this.pending) await this.sync();
     }
   }
 
@@ -294,7 +303,7 @@ class OutlookCalendar extends CalendarSync {
       isReminderOn: true, reminderMinutesBeforeStart: 5 };
     if (!remote) {
       if ((await this.reminders.accountMode()).listKey) {
-        throw new Error("此账号已切换为可勾选待办。请在本机点「加入已有同步」。");
+        throw new Error("此账号已使用微软待办。请在本机点「登录微软账号」。");
       }
       body.transactionId = id;
       body.singleValueExtendedProperties = [{ id: OUTLOOK_KEY, value: id }];
