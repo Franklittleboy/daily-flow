@@ -35635,6 +35635,84 @@ var DailyFlowView = class extends ItemView {
     }
     return middle;
   }
+  renderQuickAdd(label) {
+    const quick = createEl("form", "daily-flow-quick-add");
+    const input = createEl("input");
+    const filter = this.taskFilter;
+    const draft = this.quickTaskDrafts.get(filter) || { title: "" };
+    const dueDate = () => draft.dueDate === void 0 ? core.formatLocalDate(/* @__PURE__ */ new Date()) : draft.dueDate;
+    input.value = draft.title;
+    input.addEventListener("input", () => {
+      draft.title = input.value;
+      this.quickTaskDrafts.set(filter, draft);
+    });
+    input.placeholder = "\u6DFB\u52A0\u4EFB\u52A1";
+    input.setAttribute("aria-label", `\u6DFB\u52A0\u4EFB\u52A1\u81F3\u201C${label}\u201D\uFF0C\u56DE\u8F66\u5373\u53EF\u521B\u5EFA`);
+    const dateButton = createEl("button", "daily-flow-quick-date");
+    dateButton.type = "button";
+    const day = createEl("span", "daily-flow-quick-day");
+    const dateLabel = createEl("span", "daily-flow-quick-date-label");
+    dateButton.append(day, dateLabel, createTickTickIcon("chevron-down"));
+    const updateDate = () => {
+      const value = dueDate();
+      const date = core.parseLocalDate(value);
+      const now = /* @__PURE__ */ new Date();
+      const diff = date ? core.daysBetween(now, date) : null;
+      let text = "\u65E0\u65E5\u671F";
+      if (date) {
+        const compact = date.getFullYear() === now.getFullYear() ? value.slice(5) : value;
+        text = ["\u4ECA\u5929", "\u660E\u5929", "\u540E\u5929"][diff] || (draft.schedule ? compact : chineseMonthDay(date, now));
+      }
+      day.textContent = date ? String(date.getDate()) : "";
+      dateLabel.textContent = text + scheduleLabel(draft.schedule);
+      dateButton.classList.toggle("is-undated", !date);
+      dateButton.title = "\u8BBE\u7F6E\u65E5\u671F\u548C\u65F6\u95F4 \xB7 " + (value || "\u65E0\u65E5\u671F") + scheduleLabel(draft.schedule);
+      dateButton.setAttribute("aria-label", dateButton.title);
+    };
+    updateDate();
+    input.addEventListener("focus", updateDate);
+    dateButton.addEventListener("click", () => {
+      this.renderDetailDatePicker(dateButton, dueDate(), (value, schedule, keepOpen) => {
+        draft.dueDate = value;
+        draft.schedule = schedule;
+        this.quickTaskDrafts.set(filter, draft);
+        updateDate();
+        if (!keepOpen) input.focus();
+      }, draft.schedule);
+    });
+    quick.append(createEl("span", "", "\uFF0B"), input, dateButton);
+    input.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter") return;
+      if (event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      event.stopPropagation();
+      quick.requestSubmit();
+    });
+    quick.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const title = input.value.trim();
+      if (!title || input.readOnly) return;
+      input.readOnly = true;
+      dateButton.disabled = true;
+      try {
+        await this.plugin.setDailyData(core.createTask(this.plugin.data, {
+          title,
+          dueDate: dueDate(),
+          schedule: draft.schedule
+        }));
+        this.quickTaskDrafts.delete(filter);
+        if (this.section === "tasks" && this.taskFilter === filter) {
+          this.render();
+          this.containerEl.querySelector(".daily-flow-quick-add input")?.focus();
+        }
+      } catch (error) {
+        input.readOnly = false;
+        dateButton.disabled = false;
+        new Notice("\u4EFB\u52A1\u672A\u4FDD\u5B58\uFF0C\u8BF7\u91CD\u8BD5\u3002");
+      }
+    });
+    return quick;
+  }
   renderTasks(main) {
     const label = this.taskFilter === "today" ? "\u4ECA\u5929" : this.taskFilter === "next7" ? "\u6700\u8FD17\u5929" : "\u6536\u96C6\u7BB1";
     const board = createEl("div", "daily-flow-task-board");
@@ -35656,42 +35734,7 @@ var DailyFlowView = class extends ItemView {
     board.appendChild(navResizer);
     const list = createEl("div", "daily-flow-task-list-pane");
     list.appendChild(this.renderHeader(label, () => this.openTaskModal({ dueDate: this.defaultDueDateForFilter() })));
-    const quick = createEl("form", "daily-flow-quick-add");
-    const input = createEl("input");
-    const filter = this.taskFilter;
-    input.value = this.quickTaskDrafts.get(filter) || "";
-    input.addEventListener("input", () => this.quickTaskDrafts.set(filter, input.value));
-    input.placeholder = `\u6DFB\u52A0\u4EFB\u52A1\u81F3\u201C${label}\u201D\uFF0C\u56DE\u8F66\u5373\u53EF\u521B\u5EFA`;
-    input.setAttribute("aria-label", input.placeholder);
-    quick.append(createEl("span", "", "\uFF0B"), input);
-    input.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter") return;
-      if (event.isComposing || event.keyCode === 229) return;
-      event.preventDefault();
-      event.stopPropagation();
-      quick.requestSubmit();
-    });
-    quick.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const title = input.value.trim();
-      if (!title || input.readOnly) return;
-      input.readOnly = true;
-      try {
-        await this.plugin.setDailyData(core.createTask(this.plugin.data, {
-          title,
-          dueDate: this.defaultDueDateForFilter()
-        }));
-        this.quickTaskDrafts.delete(filter);
-        if (this.section === "tasks" && this.taskFilter === filter) {
-          this.render();
-          this.containerEl.querySelector(".daily-flow-quick-add input")?.focus();
-        }
-      } catch (error) {
-        input.readOnly = false;
-        new Notice("\u4EFB\u52A1\u672A\u4FDD\u5B58\uFF0C\u8BF7\u91CD\u8BD5\u3002");
-      }
-    });
-    list.appendChild(quick);
+    list.appendChild(this.renderQuickAdd(label));
     const listScroll = createEl("div", "daily-flow-task-list-scroll");
     listScroll.dataset.filter = this.taskFilter;
     const listScrollTop = this.taskListScrollPositions.get(this.taskFilter) || 0;
@@ -35717,7 +35760,8 @@ var DailyFlowView = class extends ItemView {
       const upcoming = core.getNextDaysTasks(this.plugin.data.tasks, 7, now);
       for (let offset = Platform.isMobile ? 1 : 0; offset <= 7; offset++) {
         const date = core.formatLocalDate(core.addDays(now, offset));
-        const title = offset === 0 ? "\u4ECA\u5929" : offset === 1 ? "\u660E\u5929" : date.slice(5);
+        const dayLabel = date.startsWith(now.getFullYear() + "-") ? date.slice(5) : date;
+        const title = offset === 0 ? "\u4ECA\u5929" : offset === 1 ? "\u660E\u5929" : dayLabel;
         this.renderTaskGroup(
           listScroll,
           date,
@@ -36404,6 +36448,7 @@ var DailyFlowView = class extends ItemView {
         ...due.getFullYear() !== (/* @__PURE__ */ new Date()).getFullYear() ? { year: "numeric" } : {}
       });
     }
+    if (task.dueDate.slice(0, 4) !== String((/* @__PURE__ */ new Date()).getFullYear())) return task.dueDate;
     const overdueDays = this.taskOverdueDays(task);
     if (overdueDays) {
       return `\u8FC7\u671F ${overdueDays} \u5929`;
@@ -38057,7 +38102,7 @@ var DailyFlowView = class extends ItemView {
       picker.append(shortcuts, header, grid, times, actions);
     };
     draw();
-    this.showFloatingPopup(picker, anchor, false, () => {
+    this.showFloatingPopup(picker, anchor, anchor.classList?.contains("daily-flow-quick-date"), () => {
       if (!refreshCalendar) return;
       const main = this.containerEl.querySelector(".daily-flow-main.is-calendar");
       saving.then(() => {
@@ -38075,7 +38120,7 @@ var DailyFlowView = class extends ItemView {
     if (due && task.dueDate < todayDate && !task.completed) {
       const todayStart = core.parseLocalDate(todayDate);
       const overdueDays = todayStart ? Math.max(1, Math.round((todayStart.getTime() - due.getTime()) / 864e5)) : 1;
-      return `${due.getMonth() + 1}\u6708${due.getDate()}\u65E5, \u5EF6\u671F${overdueDays}\u5929`;
+      return `${chineseMonthDay(due, today)}, \u5EF6\u671F${overdueDays}\u5929`;
     }
     return formatChineseDate(task.dueDate);
   }
@@ -39442,12 +39487,16 @@ function formatDateTime(value) {
   }
   return `${core.formatLocalDate(date)} ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
+function chineseMonthDay(date, now) {
+  const year = date.getFullYear() === now.getFullYear() ? "" : date.getFullYear() + "\u5E74";
+  return `${year}${date.getMonth() + 1}\u6708${date.getDate()}\u65E5`;
+}
 function formatChineseDate(value, now = /* @__PURE__ */ new Date()) {
   const date = core.parseLocalDate(value);
   if (!date) {
     return "\u65E0\u65E5\u671F";
   }
-  const monthDay = `${date.getMonth() + 1}\u6708${date.getDate()}\u65E5`;
+  const monthDay = chineseMonthDay(date, now);
   const today = core.parseLocalDate(core.formatLocalDate(now));
   const diff = today ? Math.round((date.getTime() - today.getTime()) / 864e5) : null;
   if (diff === 0) {
