@@ -170,3 +170,19 @@ test("if the native window is unavailable, use an Obsidian notice once", () => {
   reminders.check([task], start - 299000);
   assert.deepEqual(notices, ["task"]);
 });
+
+test("remote completion removes only the matching desktop reminder and closes the last window", async () => {
+  const { reminders, windows, completed } = fixture();
+  const other = { ...task, id: "other", title: "保留这一条" };
+  reminders.check([task, other], start - 300000);
+  await flush();
+  reminders.check([{ ...task, completed: true }, other], start - 290000);
+  await flush();
+  assert.equal(windows[0].destroyed, true);
+  assert.deepEqual(reminders.visible.map(item => item.task.id), ["other"]);
+  assert.equal(windows.at(-1).shown, true);
+  reminders.check([{ ...task, completed: true }, { ...other, completed: true }], start - 280000);
+  assert.equal(windows.at(-1).destroyed, true);
+  assert.equal(reminders.win, null);
+  assert.deepEqual(completed, []);
+});
