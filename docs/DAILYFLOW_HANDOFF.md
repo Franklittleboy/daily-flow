@@ -12,10 +12,18 @@ This section overrides any older preview wording later in this file.
 ## Current Baseline
 
 - Project: DailyFlow Obsidian plugin.
-- Stable release: `1.3.0`. Prerelease and feature baseline: `1.4.1-beta.1` (use explicit `--base=1.4.1-beta.1` when syncing feature branches).
+- 最新正式版和功能分支基线为 `1.5.0`。使用 `scripts/sync-feature-base.mjs --all --verify` 同步四个功能分支。
 - Do not push to GitHub or create a GitHub Release until Frank explicitly says the feature batch is finished.
 - Local Obsidian plugin directory:
   `/Users/frank/Library/CloudStorage/OneDrive-个人/5 others/ob/.obsidian/plugins/daily-flow/`
+
+## 1.5.0 正式版 · 2026-12-19
+
+- 在 `1.4.1-beta.1`（`b31da8f`）上合入四分支预览 `7814efa`，与试用版本 `64f3c71` 的文件树一致。包括自正式版 `1.3.0` 以来的微软待办同步、完成回传和桌面增量检查。
+- 日历分支 `3324472`、`4729deb`、`9460c60` 将微软日历与任务授权合并为一次登录。入口为 `OutlookCalendar.connect()`，由 `OutlookReminders.enable()` 核对账号与专用列表，再启动同步。下方测试版的手动测试、找回、切换与加入步骤已取消。已有授权继续保存在本机。
+- 桌面收到勾选时由 `renderAfterSync()` 局部刷新并保留草稿，桌面提醒只移除已完成项。专注分支 `ef50cb9` 补充弹窗回归测试。节假日默认订阅只在本机尚无订阅配置时生效。
+- 任务分支 `27b51be`、`d8f562f` 增加跨年日期、桌面快速新增的日期与时间选择。成功创建后恢复今天，清单间分别保存草稿。
+- 综合预览通过 52 项跨分支检查、198 项自动化测试、语法检查与构建。浏览器模拟覆盖桌面和手机尺寸，微软服务使用模拟响应。真实账号首次登录、三端并发和端到端延迟仍需实机复核。详见[版本说明](../release-notes/1.5.0.md)。
 
 ## 1.4.1-beta.1 测试版 · 2026-12-18
 
