@@ -139,62 +139,6 @@ class OutlookReminders {
     return lists[0];
   }
 
-  async recoverTrial() {
-    const list = await this.findList();
-    const rows = list?.id ? await this.collection(taskPath(list.id) + "?$top=100") : [];
-    let latest;
-    for (const row of rows) {
-      const match = /^DailyFlow 提醒测试 · ((?:[01]\d|2[0-3]):[0-5]\d)$/.exec(row.title);
-      if (!row.id || !match) continue;
-      // Completed items can lose their alarm. The old test started 10–11 minutes after creation.
-      let start = graphTime(row.reminderDateTime) + 5 * MINUTE;
-      if (!Number.isFinite(start) || new Date(start).toTimeString().slice(0, 5) !== match[1]) {
-        const created = Date.parse(row.createdDateTime);
-        if (!Number.isFinite(created)) continue;
-        const nearby = created + 10 * MINUTE;
-        start = new Date(core.formatLocalDate(new Date(nearby)) + "T" + match[1] + ":00").getTime();
-        // Pick the nearest local date for tests straddling midnight.
-        const day = 24 * 60 * MINUTE;
-        start += Math.round((nearby - start) / day) * day;
-        if (!Number.isFinite(start) || Math.abs(start - nearby) > 5 * MINUTE) continue;
-      }
-      if (!latest || start > latest.start) latest = { list: list.id, trial: row.id, start };
-    }
-    if (!latest) throw new Error("未找到匹配的测试项。请确认 Outlook 账号和 DailyFlow 列表，稍后再试。");
-    this.save(latest);
-  }
-
-  async createTrial() {
-    if ((await this.accountMode()).listKey) throw new Error("此账号已启用可勾选待办，请点「加入已有同步」。");
-    const list = await this.findList() || await this.request("POST", "", { displayName: "DailyFlow" });
-    if (!list?.id) throw new Error("未能创建 DailyFlow 待办列表。");
-    const start = new Date((Math.ceil(Date.now() / MINUTE) + 10) * MINUTE);
-    const clock = start.toTimeString().slice(0, 5);
-    const body = fields("DailyFlow 提醒测试 · " + clock, {
-      dateTime: core.formatLocalDate(start) + "T" + clock + ":00", timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
-    });
-    const trial = await this.request("POST", taskPath(list.id), body);
-    // The create response can be partial. Keep the id so the user can check the actual phone result.
-    if (!trial?.id) throw new Error("未收到测试项编号。若手机已收到提醒，请点「找回测试项」。");
-    this.save({ list: list.id, trial: trial.id, start: start.getTime() });
-  }
-
-  async checkTrial() {
-    const state = this.state;
-    if (!state?.trial || state.active) return;
-    const item = await this.request("GET", itemPath(state.list, state.trial));
-    if (item?.id !== state.trial || item.status !== "completed") {
-      throw new Error("还没收到测试勾选。请在苹果日历勾选后稍等，再检查回传。");
-    }
-    const completed = item.completedDateTime;
-    const checkedAt = completed?.dateTime && completed.timeZone === "UTC"
-      ? Date.parse(completed.dateTime.slice(0, 19) + "Z") : Date.now();
-    if (Math.min(checkedAt, Date.now()) < state.start - 5 * MINUTE) throw new Error("尚未到预计提醒时间，请重新测试并等到提醒响起再勾选。");
-    this.save({ ...state, checked: true });
-  }
-
-  // This flag is readable with calendar-only consent, before a second device
-  // has requested Tasks.ReadWrite. It contains no task content or credentials.
   async accountMode() {
     const query = new URLSearchParams({ "$select": "id",
       "$expand": "singleValueExtendedProperties($filter=id eq '" + MODE_KEY + "')" });
@@ -207,7 +151,7 @@ class OutlookReminders {
 
   async publishMode(list) {
     const target = await this.findList();
-    if (target?.id !== list) throw new Error("请检查已通过测试的 DailyFlow 列表是否仍在此账号中。");
+    if (target?.id !== list) throw new Error("无法确认当前账号的 DailyFlow 待办列表，请稍后重试。");
     const listKey = await this.calendar.hash(list);
     const mode = await this.accountMode();
     if (!mode.listKey) {
@@ -222,28 +166,19 @@ class OutlookReminders {
     throw new Error("无法确认账号的 DailyFlow 列表，保留原日程。");
   }
 
-  async join() {
+  async enable() {
     const mode = await this.accountMode();
-    const list = await this.findList();
-    if (!list?.id || await this.calendar.hash(list.id) !== mode.listKey) {
-      throw new Error("未找到已启用的 DailyFlow 列表，请核对微软账号。");
+    let list = await this.findList();
+    if (mode.listKey) {
+      if (!list?.id || await this.calendar.hash(list.id) !== mode.listKey) {
+        throw new Error("未找到已启用的 DailyFlow 列表，请核对微软账号。");
+      }
+    } else {
+      if (!list) list = await this.request("POST", "", { displayName: "DailyFlow" });
+      if (!list?.id) throw new Error("未能创建 DailyFlow 待办列表。");
+      await this.publishMode(list.id);
     }
-    this.save({ ...this.state, active: true, list: list.id, links: {}, multi: true });
-  }
-
-  async activate() {
-    const state = this.state;
-    if (!state?.checked || state.active || !this.calendar.enabled || !this.calendar.read("connected") || this.calendar.login || this.calendar.running || this.calendar.upgrading) {
-      throw new Error("请先完成提醒测试，等待同步结束后再切换。");
-    }
-    this.calendar.upgrading = true;
-    try {
-      await this.publishMode(state.list);
-      this.save({ ...state, active: true, links: {}, multi: true });
-    } finally {
-      this.calendar.upgrading = false;
-      await this.calendar.sync();
-    }
+    this.save({ active: true, list: list.id, links: {}, multi: true });
   }
 
   // To Do doesn't take an event transactionId. Compete for one named extension

@@ -169,7 +169,7 @@ test("desktop and mobile Outlook offer only direct connection", () => {
     for (const configured of [false, true]) {
       buttons.length = 0;
       tab.showCalendar({}, { provider: { name: "Outlook" }, read: key => key === "configured" && configured });
-      assert.deepEqual(buttons, ["连接 Outlook 日历"]);
+      assert.deepEqual(buttons, ["登录微软账号"]);
     }
   }
 });
@@ -185,7 +185,7 @@ test("phone task rows omit the repeated inbox label and narrow calendar cells fi
   assert.match(styles, /\.daily-flow-week-lane \[data-pomodoro-task\] \.daily-flow-pomodoro-count { grid-area: 1 \/ 2/);
 });
 
-test("mobile Outlook requests tasks only on opt-in and requires both grants", async () => {
+test("mobile Outlook combined login requires both grants", async () => {
   const { authorizeDevice } = require("./feishu-mobile");
   const { OUTLOOK } = require("./google-calendar-auth");
   const provider = { ...OUTLOOK, scope: OUTLOOK.scope + " https://graph.microsoft.com/Tasks.ReadWrite" };
