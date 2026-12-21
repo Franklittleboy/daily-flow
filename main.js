@@ -36364,10 +36364,17 @@ var DailyFlowView = class extends ItemView {
       const rect = typeof anchor === "function" ? anchor() : anchor.getBoundingClientRect?.() || anchor;
       if (!rect) return;
       const gap = 6;
-      const x = (alignEnd ? rect.right - panel.offsetWidth : rect.left) - frame.left;
+      let x = (alignEnd ? rect.right - panel.offsetWidth : rect.left) - frame.left;
       const below = rect.bottom - frame.top + gap;
       const above = rect.top - frame.top - gap - panel.offsetHeight;
-      const y = below + panel.offsetHeight <= main.clientHeight - gap ? below : above;
+      let y = below + panel.offsetHeight <= main.clientHeight - gap ? below : above;
+      if (anchor.classList?.contains("daily-flow-calendar-habit")) {
+        const space = panel.offsetWidth + gap * 2;
+        if (frame.right - rect.right >= space || rect.left - frame.left >= space) {
+          x = (frame.right - rect.right >= space ? rect.right + gap : rect.left - gap - panel.offsetWidth) - frame.left;
+          y = rect.top - frame.top;
+        }
+      }
       const clamp = (value, max) => Math.max(gap, Math.min(value, max - gap));
       panel.style.left = `${main.scrollLeft + clamp(x, main.clientWidth - panel.offsetWidth)}px`;
       panel.style.top = `${main.scrollTop + clamp(y, main.clientHeight - panel.offsetHeight)}px`;
@@ -36522,8 +36529,29 @@ var DailyFlowView = class extends ItemView {
     });
     return bar;
   }
+  calendarRows(date) {
+    const tasks = this.tasksForDate(date);
+    const habits = this.calendarHabits?.(date);
+    if (!habits?.length) return tasks;
+    return [...habits.filter((h) => !h.completed), ...tasks, ...habits.filter((h) => h.completed)];
+  }
+  calendarHabitBar(entry, cls) {
+    const bar = createEl("button", cls + " daily-flow-calendar-habit " + (entry.completed ? "is-completed" : "is-todo"));
+    bar.setAttribute("aria-label", entry.habit.name + (entry.completed ? "\uFF0C\u5DF2\u6253\u5361" : "\uFF0C\u5F85\u6253\u5361"));
+    const pin = getIcon("map-pin");
+    const mark = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    mark.setAttribute("d", entry.completed ? "M8 10l3 3 5-5" : "M12 5v5h3");
+    pin.querySelector("circle")?.remove();
+    pin.append(mark);
+    bar.append(pin, createEl("span", "daily-flow-bar-title", entry.habit.name));
+    bar.addEventListener("click", (event) => {
+      event.stopPropagation();
+      entry.open(bar);
+    });
+    return bar;
+  }
   openCalendarContextMenu(event) {
-    if (event.defaultPrevented || event.pointerType === "touch" || event.target.closest(".daily-flow-calendar-focus, .daily-flow-more-button, .daily-flow-subscribed-event")) return;
+    if (event.defaultPrevented || event.pointerType === "touch" || event.target.closest(".daily-flow-calendar-focus, .daily-flow-more-button, .daily-flow-subscribed-event, .daily-flow-calendar-habit")) return;
     const bar = event.target.closest("[data-pomodoro-task]");
     if (bar) {
       const task = this.plugin.data.tasks.find((item) => item.id === bar.dataset.pomodoroTask);
@@ -36633,7 +36661,7 @@ var DailyFlowView = class extends ItemView {
       dayTop.appendChild(dateLine);
       dayTop.appendChild(add);
       day.appendChild(dayTop);
-      const entries = [...this.tasksForDate(cell.date), ...this.calendarFocus.get(cell.date) || [], ...this.subscribedEvents(cell.date)];
+      const entries = [...this.calendarRows(cell.date), ...this.calendarFocus.get(cell.date) || [], ...this.subscribedEvents(cell.date)];
       const taskList = createEl("div", "daily-flow-day-task-list");
       const visibleCount = this.getVisibleMonthTaskCount();
       for (const [index, task] of entries.slice(0, visibleCount).entries()) {
@@ -36643,7 +36671,9 @@ var DailyFlowView = class extends ItemView {
           row = createEl("div", "daily-flow-day-overflow-row");
           taskList.appendChild(row);
         }
-        if (task.calendar) {
+        if (task.habit) {
+          row.appendChild(this.calendarHabitBar(task, "daily-flow-calendar-task"));
+        } else if (task.calendar) {
           row.appendChild(this.subscriptionBar(task, "daily-flow-calendar-task"));
         } else if (task.session) {
           row.appendChild(this.focusBar(task));
@@ -36719,7 +36749,11 @@ var DailyFlowView = class extends ItemView {
     for (const entry of [...this.calendarFocus.get(date) || []].reverse()) {
       list.appendChild(entry.freeSessions ? this.focusBar(entry) : this.renderFocusRecord(entry.session));
     }
-    for (const task of this.tasksForDate(date)) {
+    for (const task of this.calendarRows(date)) {
+      if (task.habit) {
+        list.appendChild(this.calendarHabitBar(task, "daily-flow-month-day-list-item"));
+        continue;
+      }
       const row = createEl("div", "daily-flow-agenda-task");
       const check = this.renderTaskRowCheck(task);
       check.setAttribute("aria-label", `${task.completed ? "\u6807\u4E3A\u672A\u5B8C\u6210" : "\u5B8C\u6210"}\uFF1A${task.title}`);
@@ -36813,7 +36847,11 @@ var DailyFlowView = class extends ItemView {
       label.append(createEl("span", "", this.weekdayLabelForDate(date)), createEl("small", "", String(Number(date.slice(8)))), createEl("small", "daily-flow-week-note", note));
       this.plugin.subscriptions?.decorate(label.children[1], date, label.lastElementChild);
       day.appendChild(label);
-      for (const task of this.tasksForDate(date)) {
+      for (const task of this.calendarRows(date)) {
+        if (task.habit) {
+          day.appendChild(this.calendarHabitBar(task, "daily-flow-week-task"));
+          continue;
+        }
         const bar = createEl("button", "daily-flow-week-task");
         this.styleCalendarTask(bar, task);
         bar.addEventListener("click", (event) => {
@@ -36877,9 +36915,12 @@ var DailyFlowView = class extends ItemView {
           this.openTaskModal({ dueDate: date, anchor: column.getBoundingClientRect() });
         });
         column.appendChild(title);
-        const tasks = this.tasksForDate(date);
-        for (const task of tasks) {
+        for (const task of this.calendarRows(date)) {
           if (task.schedule) continue;
+          if (task.habit) {
+            column.appendChild(this.calendarHabitBar(task, "daily-flow-week-task"));
+            continue;
+          }
           const taskButton = createEl("button", "daily-flow-week-task", task.title);
           this.styleCalendarTask(taskButton, task);
           taskButton.addEventListener("click", (event) => {
@@ -38407,7 +38448,11 @@ var DailyFlowView = class extends ItemView {
     card.addEventListener("click", (event) => event.stopPropagation());
     card.appendChild(createEl("h3", "daily-flow-month-day-list-title", this.formatCalendarLongDate(this.activeMonthDayListDate)));
     const list = createEl("div", "daily-flow-month-day-list");
-    for (const task of this.tasksForDate(this.activeMonthDayListDate)) {
+    for (const task of this.calendarRows(this.activeMonthDayListDate)) {
+      if (task.habit) {
+        list.appendChild(this.calendarHabitBar(task, "daily-flow-month-day-list-item"));
+        continue;
+      }
       const item = createEl("button", "daily-flow-month-day-list-item", task.title);
       this.styleCalendarTask(item, task);
       item.addEventListener("click", () => this.openTaskDetail(task, item.getBoundingClientRect()));

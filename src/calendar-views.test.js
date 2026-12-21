@@ -318,3 +318,25 @@ test("a focused desktop title accepts a checkmark but protects a concurrent titl
   assert.equal(plugin.editingChangedContent({ tasks: [{ ...task, completed: true }] }), false);
   assert.equal(plugin.editingChangedContent({ tasks: [{ ...task, title: "其他设备修改" }] }), true);
 });
+
+test("habit bars surround existing day rows in stable order and stay out of timed lanes", () => {
+  const pluginModule = { exports: {} };
+  require("node:vm").runInNewContext(source + "\nmodule.exports.View = DailyFlowView;", {
+    module: pluginModule,
+    require: name => name === "obsidian" ? {
+      ItemView: class {}, Modal: class {}, Plugin: class {}, PluginSettingTab: class {}
+    } : require(name)
+  });
+  const view = Object.create(pluginModule.exports.View.prototype);
+  const tasks = [{ id: "a" }, { id: "b", completed: true }];
+  view.tasksForDate = () => tasks;
+  const date = "2026-12-21";
+  assert.equal(view.calendarRows(date), tasks);
+  view.calendarHabits = day => day === date ? [
+    { id: "done", completed: true }, { id: "first" }, { id: "second" }
+  ] : [];
+  assert.deepEqual(Array.from(view.calendarRows(date), entry => entry.id), ["first", "second", "a", "b", "done"]);
+  assert.equal(view.calendarRows("2026-12-22"), tasks);
+  assert.equal(tasks.length, 2);
+  assert.match(source, /timedEntries\(this.tasksForDate\(date\)/);
+});
