@@ -4,6 +4,9 @@ const { markdown } = require("@codemirror/lang-markdown");
 const { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } = require("@codemirror/state");
 const { Decoration, EditorView, ViewPlugin, WidgetType, keymap, placeholder } = require("@codemirror/view");
 const core = require("./core");
+const { HabitStore } = require("./habit-store");
+const { renderHabits, renderHabitTasks, calendarHabits } = require("./habit-page");
+const { reminders: habitReminders, today: habitToday } = require("./habits");
 const { bindTaskDrag } = require("./task-drag");
 const tomatoIcon = require("./focus-tomato");
 const { renderFocusTrend } = require("./focus-trend");
@@ -57,6 +60,10 @@ class DailyFlowPlugin extends Plugin {
     const config = await this.loadData();
     if (this.stopped) return;
     this.store = new VaultStore(this, { parseYaml, stringifyYaml });
+    this.habits = new HabitStore(this.app.vault, () => {
+      if (this.stopped) return;
+      for (const { view } of this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)) view.refreshHabits?.();
+    }, error => new Notice("习惯文件读取失败。" + error.message, 10000));
     this.app.workspace.onLayoutReady(() => {
       if (!this.stopped) this.watchDataFolder();
     });
@@ -141,6 +148,23 @@ class DailyFlowPlugin extends Plugin {
       const interval = timers.setInterval(tick, 1000);
       this.register(() => timers.clearInterval(interval));
       tick();
+      if (this.app.vault.getAbstractFileByPath) {
+        const seen = new Map();
+        let day = habitToday();
+        const check = () => {
+          if (this.stopped) return;
+          if (day !== habitToday()) {
+            day = habitToday();
+            seen.clear();
+            this.habits.refresh();
+          }
+          const names = habitReminders(this.habits.items, new Date(), seen, this.data.settings.weekStartsOn);
+          if (names.length) new Notice("习惯打卡 · " + names.join("、"), 30000);
+        };
+        this.habits.open().then(check).catch(this.habits.report);
+        const minute = timers.setInterval(check, 60000);
+        this.register(() => timers.clearInterval(minute));
+      }
     });
     this.desktopFocus?.update(this.focusTimer.snapshot());
 
@@ -225,6 +249,7 @@ class DailyFlowPlugin extends Plugin {
 
   onunload() {
     this.stopped = true;
+    if (this.habits?.timer) clearTimeout(this.habits.timer);
     this.subscriptions?.pending.clear();
     this.calendars?.forEach(calendar => calendar.close());
     this.desktopReminders?.close();
@@ -271,6 +296,7 @@ class DailyFlowPlugin extends Plugin {
     this.showDataFolder(this.app.loadLocalStorage("daily-flow-show-data") === true);
     this.changedPaths = new Set();
     const changed = path => {
+      this.habits.watch(path);
       if (isRecord(path) || path.startsWith(ATTACHMENTS) || path === MARKER) {
         this.changedPaths.add(path);
         if (this.saved) this.scheduleReload();
@@ -498,9 +524,9 @@ class DailyFlowView extends ItemView {
     this.destroyActiveMarkdownEditor();
   }
 
-  renderAfterSync() {
+  renderAfterSync(protectMobileEditor = false) {
     const active = this.containerEl.ownerDocument?.activeElement;
-    if (!Platform.isDesktopApp || !active || !this.containerEl.contains(active) ||
+    if ((!Platform.isDesktopApp && !protectMobileEditor) || !active || !this.containerEl.contains(active) ||
         !active.matches("input:not([type=checkbox]), textarea, [contenteditable=true]")) {
       this.render();
       return;
@@ -533,7 +559,17 @@ class DailyFlowView extends ItemView {
     }, { once: true });
   }
 
+  habitUI() {
+    return {
+      app: this.plugin.app, store: this.plugin.habits, getIcon, Modal, Menu,
+      weekStart: this.plugin.data.settings.weekStartsOn,
+      run: handler => Promise.resolve().then(handler).catch(error => new Notice("习惯操作失败，请检查文件或同步状态。" + error.message, 8000))
+    };
+  }
+
   render() {
+    this.refreshHabits = null;
+    this.calendarHabits = null;
     this.syncEditor = null;
     const weekScroll = this.containerEl.querySelector(".daily-flow-week-time-scroll");
     if (weekScroll) this.weekScrollTop = weekScroll.scrollTop;
@@ -560,9 +596,17 @@ class DailyFlowView extends ItemView {
     shell.appendChild(main);
 
     if (this.section === "calendar") {
+      this.calendarHabits = calendarHabits(this, this.habitUI());
+      this.refreshHabits = () => {
+        if (this.calendarHabits || this.plugin.app.loadLocalStorage("daily-flow-habit-calendar") !== false) {
+          this.renderAfterSync(true);
+        }
+      };
       this.renderCalendar(main);
     } else if (this.section === "focus") {
       this.renderFocus(main);
+    } else if (this.section === "habits") {
+      this.refreshHabits = renderHabits(main, this, this.habitUI());
     } else {
       this.renderTasks(main);
     }
@@ -608,7 +652,8 @@ class DailyFlowView extends ItemView {
     const navItems = [
       ["tasks", "任务", "check-square"],
       ["calendar", "日历", "calendar-days"],
-      ["focus", "专注", "target"]
+      ["focus", "专注", "target"],
+      ["habits", "习惯", "calendar-check"]
     ];
 
     for (const [section, label, icon] of navItems) {
@@ -618,7 +663,7 @@ class DailyFlowView extends ItemView {
       if (this.section === section) {
         item.addClass("is-active");
       }
-      item.appendChild(createTickTickIcon(icon));
+      item.appendChild(section === "habits" ? getIcon(icon) : createTickTickIcon(icon));
       item.appendChild(createEl("span", "daily-flow-nav-label", label));
       item.addEventListener("click", () => {
         if (this.section === "calendar" && section !== "calendar") {
@@ -785,10 +830,11 @@ class DailyFlowView extends ItemView {
       }
     }
 
+    this.refreshHabits = renderHabitTasks(listScroll, this, this.habitUI());
     if (this.plugin.data.settings.showCompletedTasks) {
       this.renderTaskGroup(listScroll, "completed", "已完成", core.sortTasks(this.plugin.data.tasks.filter((task) => task.completed)));
     }
-    if (Platform.isMobile && !listScroll.childElementCount) {
+    if (Platform.isMobile && !listScroll.querySelector(":scope > :not(.dfh-tasks:empty)")) {
       listScroll.appendChild(createEl("p", "daily-flow-empty", "暂无任务"));
     }
     list.appendChild(listScroll);

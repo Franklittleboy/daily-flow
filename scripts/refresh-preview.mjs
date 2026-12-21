@@ -31,12 +31,14 @@ const featureBranches = [
   "feature/calendar-views",
   "feature/task-detail-popover",
   "feature/mobile-layout",
+  "feature/habits",
 ];
 const featureContracts = new Map([
   ["feature/focus-page", "src/focus-page.test.js"],
   ["feature/calendar-views", "src/calendar-views.test.js"],
   ["feature/task-detail-popover", "src/task-detail-popover.test.js"],
   ["feature/mobile-layout", "src/mobile-layout.test.js"],
+  ["feature/habits", "src/habits.test.js"],
 ]);
 
 const rawArgs = process.argv.slice(2);

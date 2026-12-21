@@ -30855,6 +30855,639 @@ var require_core = __commonJS({
   }
 });
 
+// src/habits.js
+var require_habits = __commonJS({
+  "src/habits.js"(exports2, module2) {
+    var { addDays, daysBetween, formatLocalDate: key, parseLocalDate: date, startOfWeek } = require_core();
+    var groups = ["\u4E0A\u5348", "\u4E0B\u5348", "\u665A\u4E0A", "\u5176\u4ED6"];
+    var weekdays = ["\u65E5", "\u4E00", "\u4E8C", "\u4E09", "\u56DB", "\u4E94", "\u516D"];
+    var today = () => key(/* @__PURE__ */ new Date());
+    var shift = (day, delta) => key(addDays(date(day), delta));
+    var rounded = (n) => Number(n.toFixed(6));
+    function newHabit(start = today()) {
+      return {
+        id: crypto.randomUUID(),
+        name: "",
+        icon: "smile",
+        color: "#98e589",
+        group: "\u5176\u4ED6",
+        start,
+        frequency: "days",
+        days: [1, 2, 3, 4, 5, 6, 0],
+        weekly: 2,
+        interval: 2,
+        mode: "once",
+        goal: 1,
+        step: 1,
+        unit: "\u6B21",
+        duration: 0,
+        reminders: [],
+        autoLog: false,
+        style: "check",
+        order: Date.now()
+      };
+    }
+    function validDate(value) {
+      return date(value) && key(date(value)) === value;
+    }
+    function validate(h) {
+      if (!h || !/^[a-zA-Z0-9-]+$/.test(h.id) || typeof h.name !== "string" || !h.name.trim()) throw Error("\u8BF7\u586B\u5199\u4E60\u60EF\u540D\u79F0");
+      if (!validDate(h.start)) throw Error("\u8BF7\u9009\u62E9\u6709\u6548\u7684\u5F00\u59CB\u65E5\u671F");
+      if (!["days", "weekly", "interval"].includes(h.frequency) || !Array.isArray(h.days) || !h.days.length || !h.days.every((n) => Number.isInteger(n) && n >= 0 && n <= 6) || !Number.isInteger(h.weekly) || h.weekly < 1 || h.weekly > 7 || !Number.isInteger(h.interval) || h.interval < 1) throw Error("\u8BF7\u68C0\u67E5\u6253\u5361\u9891\u7387\uFF0C\u81F3\u5C11\u9009\u62E9\u4E00\u5929");
+      if (!Number.isInteger(h.duration) || h.duration < 0) throw Error("\u8BF7\u68C0\u67E5\u575A\u6301\u5929\u6570");
+      if (!["once", "auto", "manual", "all"].includes(h.mode) || ![h.goal, h.step].every((n) => Number.isFinite(n) && n > 0) || typeof h.unit !== "string" || !h.unit.trim()) throw Error("\u8BF7\u8F93\u5165\u5927\u4E8E\u96F6\u7684\u76EE\u6807\u548C\u6BCF\u6B21\u8BB0\u5F55\u91CF\uFF0C\u5E76\u586B\u5199\u5355\u4F4D");
+      if (!Array.isArray(h.reminders) || !h.reminders.every((t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t))) throw Error("\u8BF7\u68C0\u67E5\u63D0\u9192\u65F6\u95F4");
+      if (!groups.includes(h.group) || typeof h.icon !== "string" || !/^#[0-9a-f]{6}$/i.test(h.color)) throw Error("\u8BF7\u68C0\u67E5\u5206\u7EC4\u548C\u56FE\u6807");
+    }
+    function scheduled(h, day) {
+      if (day < h.start || h.archived && day > h.archived) return false;
+      if (h.frequency === "interval") return daysBetween(date(h.start), date(day)) % h.interval === 0;
+      return h.frequency === "weekly" || h.days.includes(date(day).getDay());
+    }
+    function checked(record) {
+      return record?.status === "done";
+    }
+    function progress(h, record, action, amount) {
+      const next = { ...record };
+      if (action === "reset") {
+        delete next.status;
+        delete next.amount;
+      } else if (action === "skip" || action === "miss") {
+        next.status = action;
+        next.amount = 0;
+      } else {
+        const increment = action === "add" && h.mode === "auto" ? h.step : amount;
+        const total = action === "set" ? amount : action === "add" && ["once", "all"].includes(h.mode) ? h.goal : rounded((record?.amount || 0) + increment);
+        if (!Number.isFinite(total) || total <= 0) throw Error("\u8BF7\u8F93\u5165\u5927\u4E8E\u96F6\u7684\u5B8C\u6210\u91CF");
+        next.amount = total;
+        next.status = total >= h.goal ? "done" : "partial";
+      }
+      return next;
+    }
+    function summary(h, records, now = today(), weekStart = "monday") {
+      const days = Object.keys(records).filter((d) => d <= now).sort();
+      const done = days.filter((d) => checked(records[d]));
+      const end = h.duration ? done[h.duration - 1] : void 0;
+      const until = h.archived && h.archived < now ? h.archived : now;
+      const week = (d) => key(startOfWeek(date(d), weekStart));
+      const weekly = /* @__PURE__ */ new Map();
+      if (h.frequency === "weekly") {
+        for (const d of done) weekly.set(week(d), (weekly.get(week(d)) || 0) + 1);
+      }
+      function due(day) {
+        if (records[day]?.status) return true;
+        return scheduled(h, day) && (!end || day <= end) && (h.frequency !== "weekly" || (weekly.get(week(day)) || 0) < h.weekly);
+      }
+      let streak = 0, longest = 0;
+      const last = end || until;
+      if (h.frequency === "weekly") {
+        for (let d = week(h.start); d <= last; d = shift(d, 7)) {
+          const count = weekly.get(d) || 0;
+          if (count >= h.weekly || shift(d, 6) >= last) streak += count;
+          else streak = 0;
+          longest = Math.max(streak, longest);
+        }
+      } else if (done.length) {
+        for (let d = done[0]; d <= last; d = shift(d, 1)) {
+          if (checked(records[d])) streak++;
+          else if (scheduled(h, d) && records[d]?.status !== "skip" && (d < now || records[d]?.status === "miss")) streak = 0;
+          longest = Math.max(streak, longest);
+        }
+      }
+      function monthStats(month) {
+        const first = month + "-01";
+        const through = key(new Date(date(first).getFullYear(), date(first).getMonth() + 1, 0));
+        const inMonth = (d) => d.startsWith(month);
+        const count = done.filter(inMonth).length;
+        let planned = 0;
+        const weeks = /* @__PURE__ */ new Map();
+        for (let d = first; d <= through; d = shift(d, 1)) {
+          if (!scheduled(h, d) || records[d]?.status === "skip") continue;
+          if (h.frequency === "weekly") weeks.set(week(d), (weeks.get(week(d)) || 0) + 1);
+          else planned++;
+        }
+        for (const n of weeks.values()) planned += Math.min(n, h.weekly);
+        if (h.duration) planned = Math.min(planned, Math.max(0, h.duration - done.filter((d) => d < first).length));
+        const sum = (dates) => rounded(dates.reduce((a, d) => a + (records[d].amount || 0), 0));
+        return {
+          count,
+          total: done.length,
+          rate: planned ? Math.min(100, Math.round(count * 100 / planned)) : 0,
+          amount: sum(days.filter(inMonth)),
+          all: sum(days),
+          streak,
+          longest
+        };
+      }
+      return { due, end, total: done.length, streak, longest, monthStats };
+    }
+    function reminders(items, instant, seen, weekStart) {
+      const day = key(instant);
+      const time = instant.toTimeString().slice(0, 5);
+      const names = [];
+      for (const { habit, records } of items) {
+        const id = habit.id + ":" + time;
+        if (habit.archived || !habit.reminders.includes(time) || seen.get(id) === day || ["done", "skip", "miss"].includes(records[day]?.status) || !summary(habit, records, day, weekStart).due(day)) continue;
+        seen.set(id, day);
+        names.push(habit.name);
+      }
+      return names;
+    }
+    module2.exports = { groups, weekdays, newHabit, today, shift, validDate, validate, checked, progress, summary, reminders };
+  }
+});
+
+// src/habit-store.js
+var require_habit_store = __commonJS({
+  "src/habit-store.js"(exports2, module2) {
+    var { validDate, validate, today, summary } = require_habits();
+    var folder = "DailyFlow/Habits";
+    var pattern = /^DailyFlow\/Habits\/([a-zA-Z0-9-]+)(?:\/(\d{4}-\d{2}-\d{2}))?\.json$/;
+    var same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    function parse(path, text) {
+      const [, id, day] = pattern.exec(path);
+      const data = JSON.parse(text);
+      if (day) {
+        if (!validDate(day) || !data || typeof data !== "object" || Array.isArray(data) || data.status && !["done", "partial", "skip", "miss"].includes(data.status) || data.amount !== void 0 && (!Number.isFinite(data.amount) || data.amount < 0) || data.mood !== void 0 && typeof data.mood !== "string" || data.note !== void 0 && typeof data.note !== "string") throw Error("\u6253\u5361\u8BB0\u5F55\u683C\u5F0F\u9519\u8BEF");
+      } else {
+        validate(data);
+        if (data.id !== id) throw Error("\u4E60\u60EF\u7F16\u53F7\u548C\u6587\u4EF6\u540D\u4E0D\u4E00\u81F4");
+      }
+      return data;
+    }
+    var HabitStore2 = class {
+      constructor(vault, refresh, report) {
+        this.vault = vault;
+        this.refresh = refresh;
+        this.report = report;
+        this.files = /* @__PURE__ */ new Map();
+        this.items = [];
+        this.pending = Promise.resolve();
+        this.changed = /* @__PURE__ */ new Set();
+      }
+      enqueue(operation) {
+        const pending = this.pending.then(operation);
+        this.pending = pending.catch(() => {
+        });
+        return pending;
+      }
+      open() {
+        const root = this.vault.getAbstractFileByPath(folder);
+        const paths = [];
+        for (const entry of root?.children || []) {
+          for (const file of entry.children || [entry]) {
+            if (pattern.test(file.path)) paths.push(file.path);
+          }
+        }
+        return this.load(paths);
+      }
+      watch(path) {
+        if (!pattern.test(path)) return;
+        this.changed.add(path);
+        clearTimeout(this.timer);
+        this.timer = setTimeout(() => {
+          const paths = [...this.changed];
+          this.changed.clear();
+          this.load(paths).catch(this.report);
+        }, 300);
+      }
+      load(paths) {
+        return this.enqueue(async () => {
+          let changed = false;
+          for (let i = 0; i < paths.length; i += 12) {
+            await Promise.all(paths.slice(i, i + 12).map(async (path) => {
+              const file = this.vault.getAbstractFileByPath(path);
+              if (!file) {
+                if (this.files.delete(path)) changed = true;
+                return;
+              }
+              try {
+                const data = parse(path, await this.vault.read(file));
+                if (same(this.files.get(path), data)) return;
+                this.files.set(path, data);
+                changed = true;
+              } catch (e) {
+                this.report(Error("\u65E0\u6CD5\u8BFB\u53D6 " + path + "\uFF0C\u8BF7\u68C0\u67E5\u540C\u6B65\u6216\u6587\u4EF6\u5185\u5BB9\u3002" + e.message));
+              }
+            }));
+          }
+          if (changed) this.rebuild();
+        });
+      }
+      rebuild() {
+        const byId = /* @__PURE__ */ new Map();
+        for (const [path, data] of this.files) {
+          const [, id, day] = pattern.exec(path);
+          if (!byId.has(id)) byId.set(id, { records: {} });
+          const item = byId.get(id);
+          if (day) item.records[day] = data;
+          else item.habit = data;
+        }
+        this.items = [...byId.values()].filter((item) => item.habit && !item.habit.deleted).sort((a, b) => a.habit.order - b.habit.order || a.habit.id.localeCompare(b.habit.id));
+        this.refresh();
+      }
+      overview(day = today(), weekStart = "monday") {
+        for (const item of this.items) {
+          if (item.day !== day || item.weekStart !== weekStart) {
+            item.stats = summary(item.habit, item.records, day, weekStart);
+            item.day = day;
+            item.weekStart = weekStart;
+          }
+        }
+        return this.items;
+      }
+      save(habit, previous) {
+        validate(habit);
+        return this.write(folder + "/" + habit.id + ".json", previous, habit);
+      }
+      async record(habit, day, previous, next) {
+        if (!validDate(day) || day > today() || day < habit.start || habit.archived) throw Error("\u8BE5\u65E5\u671F\u65E0\u6CD5\u6253\u5361");
+        return this.write(folder + "/" + habit.id + "/" + day + ".json", previous, next, habit);
+      }
+      write(path, previous, next, owner) {
+        return this.enqueue(async () => {
+          const conflict = () => {
+            this.watch(path);
+            throw Error("\u4E60\u60EF\u5DF2\u53D1\u751F\u53D8\u5316\uFF0C\u8BF7\u5F85\u540C\u6B65\u5237\u65B0\u540E\u91CD\u8BD5\u3002\u672A\u8986\u76D6\u539F\u8BB0\u5F55\u3002");
+          };
+          if (owner && !same(this.files.get(folder + "/" + owner.id + ".json"), owner)) conflict();
+          if (!same(this.files.get(path), previous)) conflict();
+          if (same(previous, next)) return;
+          const text = JSON.stringify(next, null, 2);
+          const data = parse(path, text);
+          const file = this.vault.getAbstractFileByPath(path);
+          if (file) {
+            await this.vault.process(file, (current) => {
+              if (!same(parse(path, current), previous)) conflict();
+              return text;
+            });
+          } else {
+            if (previous) conflict();
+            const dir = path.slice(0, path.lastIndexOf("/"));
+            if (!this.vault.getAbstractFileByPath(dir)) await this.vault.createFolder(dir);
+            await this.vault.create(path, text);
+          }
+          this.files.set(path, data);
+          this.rebuild();
+          return data;
+        });
+      }
+    };
+    module2.exports = { HabitStore: HabitStore2 };
+  }
+});
+
+// src/habit-icons.js
+var require_habit_icons = __commonJS({
+  "src/habit-icons.js"(exports2, module2) {
+    var symbols = {
+      "map-pin-check": ["#5dd9b1", "M6.5 23a13.5 13.5 0 1 1 19 0L18 30.5Q16 32.5 14 30.5Z", "M11 14l3.5 3.5L22 10"],
+      zap: ["#6d8efc", "M9 1h14l-4.5 10H26L11 30l1.5-12L5 17Z"],
+      percent: ["#ffb068", "M31 16a15 15 0 1 1-30 0 15 15 0 1 1 30 0", "M20.5 8.5l-9 15M12 10h.1M20 22h.1"],
+      flame: ["#fe6f6f", "M13 31C-8 22 13 12 13 0Q20 3 20 13Q22 13 22 10C34 24 25 29 18 31C24 24 13 23 15 16Q6 23 13 31"],
+      "chart-column": ["#948de5", "M6 2H26Q30 2 30 6V26Q30 30 26 30H6Q2 30 2 26V6Q2 2 6 2", "M9 21v3M16 12v12M23 17v7"],
+      "chart-no-axes-column": ["#948de5", "M3 17h6v8H3ZM13 11h6v14h-6ZM23 3h6v22h-6ZM3 29h26"]
+    };
+    function statIcon(name, inactive = false) {
+      const [color, shape, mark] = symbols[name];
+      const ns = "http://www.w3.org/2000/svg";
+      const svg = document.createElementNS(ns, "svg");
+      svg.setAttribute("viewBox", "0 0 32 32");
+      svg.setAttribute("aria-hidden", "true");
+      svg.style.color = inactive ? "var(--habit-soft)" : color;
+      function path(d, fill, stroke, width) {
+        const part = document.createElementNS(ns, "path");
+        part.setAttribute("d", d);
+        part.setAttribute("fill", fill);
+        part.setAttribute("stroke", stroke);
+        part.setAttribute("stroke-width", width);
+        part.setAttribute("stroke-linejoin", "round");
+        part.setAttribute("stroke-linecap", "round");
+        svg.append(part);
+      }
+      path(shape, "currentColor", "currentColor", name === "zap" || name === "chart-no-axes-column" ? 2 : 0);
+      if (mark) path(mark, "none", "white", name === "chart-column" ? 4 : 3);
+      return svg;
+    }
+    var moodIcons = { laugh: "", smile: "\u{1F60A}", meh: "\u{1F610}", frown: "\u{1F61E}", angry: "\u{1F620}" };
+    function moodIcon(id) {
+      const icon = document.createElement("span");
+      icon.className = "dfh-mood" + (id === "laugh" ? " is-happy" : "");
+      icon.textContent = Object.hasOwn(moodIcons, id) ? moodIcons[id] : id;
+      return icon;
+    }
+    module2.exports = { statIcon, moodIcon };
+  }
+});
+
+// src/habit-dialogs.js
+var require_habit_dialogs = __commonJS({
+  "src/habit-dialogs.js"(exports2, module2) {
+    var { moodIcon } = require_habit_icons();
+    var { groups, weekdays, newHabit, validate } = require_habits();
+    var icons = [
+      "smile",
+      "sun",
+      "book-open",
+      "coffee",
+      "bike",
+      "glass-water",
+      "moon",
+      "languages",
+      "heart",
+      "music",
+      "apple",
+      "briefcase",
+      "book",
+      "cloud",
+      "calendar-days",
+      "droplets",
+      "footprints",
+      "pencil",
+      "list-checks",
+      "star",
+      "banana",
+      "umbrella",
+      "notebook",
+      "hand-heart",
+      "smartphone",
+      "carrot",
+      "telescope",
+      "banknote",
+      "mountain",
+      "tv",
+      "sunrise",
+      "dumbbell",
+      "bed",
+      "alarm-clock",
+      "dog",
+      "gift",
+      "waves",
+      "flower",
+      "shirt",
+      "trees"
+    ];
+    var colors = ["#98e589", "#ffcf63", "#90bdf5", "#79ded2", "#ffad78", "#87e5cd", "#91a2ff", "#9ac9f3", "#ff878e", "#eda7c6"];
+    var moods = ["laugh", "smile", "meh", "frown", "angry"];
+    var moodNames = ["\u5F00\u5FC3", "\u6109\u5FEB", "\u4E00\u822C", "\u96BE\u8FC7", "\u751F\u6C14"];
+    function element(tag, cls, text) {
+      const el = document.createElement(tag);
+      if (cls) el.className = cls;
+      if (text !== void 0) el.textContent = text;
+      return el;
+    }
+    function button(label, click, cls = "", text = label) {
+      const el = element("button", cls, text);
+      el.type = "button";
+      el.title = label;
+      el.setAttribute("aria-label", label);
+      el.onclick = (event) => {
+        event.stopPropagation();
+        click(event);
+      };
+      return el;
+    }
+    function iconButton(getIcon2, icon, label, click, cls = "") {
+      const el = button(label, click, "dfh-icon " + cls, "");
+      el.append(getIcon2(icon) || getIcon2("circle"));
+      return el;
+    }
+    function badge(getIcon2, habit) {
+      const el = element("span", "dfh-badge");
+      el.style.backgroundColor = habit.color;
+      if (habit.letter) el.textContent = habit.letter;
+      else el.append(getIcon2(habit.icon) || getIcon2("smile"));
+      return el;
+    }
+    function field(type, value, label) {
+      const input = element("input");
+      input.type = type;
+      input.setAttribute("aria-label", label);
+      if (type === "checkbox") input.checked = value;
+      else input.value = value;
+      if (type === "number") {
+        input.min = "0.000001";
+        input.step = "any";
+        input.required = true;
+      }
+      return input;
+    }
+    function select(choices, value, label) {
+      const input = element("select");
+      input.setAttribute("aria-label", label);
+      for (const [key, name] of choices) {
+        const option = element("option", "", name);
+        option.value = key;
+        input.append(option);
+      }
+      input.value = value;
+      return input;
+    }
+    function row(parent, title, ...controls) {
+      const line = element("div", "dfh-field");
+      const content = element("div", "dfh-fields");
+      content.append(...controls);
+      line.append(element("span", "", title), content);
+      parent.append(line);
+      return line;
+    }
+    function dialog(ui, title, save, confirm = "\u786E\u5B9A") {
+      const modal = new ui.Modal(ui.app);
+      modal.modalEl.classList.add("dfh-modal");
+      const form = element("form", "dfh");
+      const body = element("div", "dfh-body");
+      const error = element("div", "dfh-error");
+      error.setAttribute("role", "alert");
+      const actions = element("div", "dfh-actions");
+      const submit = element("button", confirm === "\u5220\u9664" ? "mod-warning" : "mod-cta", confirm);
+      actions.append(button("\u53D6\u6D88", () => modal.close()), submit);
+      form.append(element("div", "dfh-dialog-title", title), body, error, actions);
+      form.onsubmit = async (event) => {
+        event.preventDefault();
+        if (submit.disabled) return;
+        submit.disabled = true;
+        try {
+          await save();
+          modal.close();
+        } catch (e) {
+          error.textContent = e.message;
+          submit.disabled = false;
+        }
+      };
+      modal.contentEl.append(form);
+      modal.open();
+      return body;
+    }
+    function edit(ui, original, onSave) {
+      const h = original ? { ...original, days: [...original.days] } : newHabit();
+      const body = dialog(ui, original ? "\u7F16\u8F91\u4E60\u60EF" : "\u6DFB\u52A0\u4E60\u60EF", async () => {
+        const reminders = [...times.querySelectorAll("input")].map((t) => t.value);
+        const once = mode.value === "once";
+        Object.assign(h, {
+          name: name.value.trim(),
+          start: start.value,
+          frequency: frequency.value,
+          interval: +interval.value,
+          weekly: +weekly.value,
+          mode: mode.value,
+          goal: once ? 1 : +goal.value,
+          step: mode.value === "auto" ? +step.value : 1,
+          unit: once ? "\u6B21" : unit.value.trim(),
+          duration: duration.value === "custom" ? +custom.value : +duration.value,
+          group: group.value,
+          reminders: [...new Set(reminders)].sort(),
+          autoLog: log.checked
+        });
+        validate(h);
+        await onSave(h);
+      });
+      const name = field("text", h.name, "\u4E60\u60EF\u540D\u79F0");
+      name.placeholder = "\u6BCF\u5929\u8FDB\u6B65\u4E00\u70B9\u70B9";
+      name.required = true;
+      const palette = element("div", "dfh-palette");
+      palette.hidden = true;
+      const avatar = button("\u9009\u62E9\u4E60\u60EF\u56FE\u6807", () => {
+        palette.hidden = !palette.hidden;
+      }, "dfh-avatar", "");
+      const update = () => avatar.replaceChildren(badge(ui.getIcon, h));
+      update();
+      const header = row(body, "", name);
+      header.firstChild.append(avatar);
+      const letter = field("text", h.letter || "", "\u6587\u5B57\u56FE\u6807");
+      letter.placeholder = "\u6587";
+      letter.maxLength = 2;
+      letter.oninput = () => {
+        h.letter = Array.from(letter.value.trim())[0];
+        update();
+      };
+      const color = field("color", h.color, "\u80CC\u666F\u8272");
+      color.oninput = () => {
+        h.color = color.value;
+        update();
+      };
+      palette.append(letter, color);
+      icons.forEach((icon, i) => {
+        const choice2 = button(icon, () => {
+          h.icon = icon;
+          h.letter = letter.value = "";
+          color.value = h.color = colors[i % colors.length];
+          update();
+          palette.hidden = true;
+        }, "dfh-avatar", "");
+        choice2.append(badge(ui.getIcon, { icon, color: colors[i % colors.length] }));
+        palette.append(choice2);
+      });
+      body.append(palette);
+      const frequency = select([["days", "\u6309\u5929"], ["weekly", "\u6309\u5468"], ["interval", "\u6309\u65F6\u95F4\u95F4\u9694"]], h.frequency, "\u9891\u7387");
+      const interval = field("number", h.interval, "\u95F4\u9694\u5929\u6570");
+      interval.step = interval.min = "1";
+      const weekly = select(Array.from({ length: 7 }, (_, i) => [i + 1, "\u6BCF\u5468 " + (i + 1) + " \u5929"]), h.weekly, "\u6BCF\u5468\u5929\u6570");
+      const choice = button("\u9009\u62E9\u9891\u7387", () => {
+        frequencyRow.hidden = !frequencyRow.hidden;
+        choice.setAttribute("aria-expanded", !frequencyRow.hidden);
+      }, "dfh-choice");
+      row(body, "\u9891\u7387", choice);
+      const frequencyRow = row(body, "");
+      frequencyRow.hidden = true;
+      function showFrequency() {
+        const days = element("div", "dfh-days");
+        for (const d of [1, 2, 3, 4, 5, 6, 0]) {
+          const b = button(weekdays[d], () => {
+            h.days = h.days.includes(d) ? h.days.filter((n) => n !== d) : [...h.days, d];
+            showFrequency();
+          });
+          b.setAttribute("aria-pressed", h.days.includes(d));
+          days.append(b);
+        }
+        const title = frequency.value === "days" ? h.days.length === 7 ? "\u6BCF\u5929" : "\u6BCF\u5468" + h.days.map((n) => weekdays[n]).join("\u3001") : frequency.value === "weekly" ? "\u6BCF\u5468 " + weekly.value + " \u5929" : "\u6BCF " + interval.value + " \u5929";
+        choice.replaceChildren(title, ui.getIcon("chevron-down"));
+        frequencyRow.lastChild.replaceChildren(frequency, ...frequency.value === "days" ? [days] : frequency.value === "weekly" ? [weekly] : ["\u6BCF", interval, "\u5929"]);
+      }
+      frequency.onchange = weekly.onchange = interval.onchange = showFrequency;
+      showFrequency();
+      const mode = select([
+        ["once", "\u5F53\u5929\u5B8C\u6210\u6253\u5361"],
+        ["auto", "\u5F53\u5929\u5B8C\u6210\u4E00\u5B9A\u91CF \xB7 \u81EA\u52A8\u8BB0\u5F55"],
+        ["manual", "\u5F53\u5929\u5B8C\u6210\u4E00\u5B9A\u91CF \xB7 \u624B\u52A8\u8BB0\u5F55"],
+        ["all", "\u5F53\u5929\u5B8C\u6210\u4E00\u5B9A\u91CF \xB7 \u5B8C\u6210\u5168\u90E8"]
+      ], h.mode, "\u76EE\u6807");
+      const goal = field("number", h.goal, "\u6BCF\u5929\u76EE\u6807");
+      const unit = field("text", h.unit, "\u5355\u4F4D");
+      const step = field("number", h.step, "\u6BCF\u6B21\u8BB0\u5F55");
+      row(body, "\u76EE\u6807", mode);
+      const quantity2 = row(body, "\u6BCF\u5929", goal, unit);
+      const increment = row(body, "\u6BCF\u6B21\u8BB0\u5F55", step);
+      mode.onchange = () => {
+        quantity2.hidden = goal.disabled = mode.value === "once";
+        increment.hidden = step.disabled = mode.value !== "auto";
+      };
+      mode.onchange();
+      const start = field("date", h.start, "\u5F00\u59CB\u65E5\u671F");
+      start.required = true;
+      row(body, "\u5F00\u59CB\u65E5\u671F", start);
+      const presets = [0, 7, 21, 30, 100, 365];
+      const duration = select(
+        [...presets.map((n) => [n, n ? n + " \u5929" : "\u6C38\u8FDC"]), ["custom", "\u81EA\u5B9A\u4E49"]],
+        presets.includes(h.duration) ? h.duration : "custom",
+        "\u575A\u6301\u5929\u6570"
+      );
+      const custom = field("number", h.duration || 21, "\u81EA\u5B9A\u4E49\u575A\u6301\u5929\u6570");
+      custom.min = custom.step = "1";
+      duration.onchange = () => {
+        custom.hidden = custom.disabled = duration.value !== "custom";
+      };
+      duration.onchange();
+      row(body, "\u575A\u6301\u5929\u6570", duration, custom).title = "\u7D2F\u8BA1\u6253\u5361\u8FBE\u5230\u76EE\u6807\u5929\u6570\u540E\u505C\u6B62\u63D0\u9192\uFF0C\u4FDD\u7559\u8BB0\u5F55";
+      const group = select(groups.map((g) => [g, g]), h.group, "\u6240\u5C5E\u5206\u7EC4");
+      row(body, "\u6240\u5C5E\u5206\u7EC4", group);
+      const times = element("div", "dfh-times");
+      const add = iconButton(ui.getIcon, "plus", "\u6DFB\u52A0\u63D0\u9192", () => addTime("09:00"));
+      function addTime(value) {
+        const wrap = element("div", "dfh-time");
+        const input = field("time", value, "\u63D0\u9192\u65F6\u95F4");
+        input.required = true;
+        wrap.append(input, iconButton(ui.getIcon, "x", "\u5220\u9664\u63D0\u9192", () => wrap.remove()));
+        times.insertBefore(wrap, add);
+      }
+      times.append(add);
+      h.reminders.forEach(addTime);
+      row(body, "\u63D0\u9192", times);
+      const log = field("checkbox", h.autoLog, "\u81EA\u52A8\u5F39\u51FA\u6253\u5361\u65E5\u5FD7");
+      log.className = "mod-toggle";
+      const toggle = element("label", "dfh-toggle");
+      toggle.append(log, "\u81EA\u52A8\u5F39\u51FA\u6253\u5361\u65E5\u5FD7");
+      body.append(toggle);
+      name.focus();
+    }
+    function journal(ui, day, record, save) {
+      let mood = record?.mood;
+      const body = dialog(ui, "\u8BB0\u5F55\u65E5\u5FD7 \xB7 " + day, () => save({ ...record, mood, note: note.value.trim() }));
+      const choices = element("div", "dfh-moods");
+      moods.forEach((icon, i) => {
+        const choice = iconButton(moodIcon, icon, moodNames[i], () => {
+          mood = mood === icon ? void 0 : icon;
+          [...choices.children].forEach((b, j) => b.setAttribute("aria-pressed", mood === moods[j]));
+        });
+        choice.setAttribute("aria-pressed", mood === icon);
+        choices.append(choice);
+      });
+      const note = element("textarea");
+      note.placeholder = "\u8BB0\u5F55\u4ECA\u5929\u7684\u611F\u53D7";
+      note.value = record?.note || "";
+      body.append(choices, note);
+      note.focus();
+    }
+    function quantity(ui, h, initial, save) {
+      const amount = field("number", initial, "\u5B8C\u6210\u91CF");
+      const body = dialog(ui, h.name, () => save(+amount.value));
+      row(body, "\u5B8C\u6210\u91CF", amount, h.unit);
+      amount.focus();
+      amount.select();
+    }
+    module2.exports = { element, button, iconButton, badge, field, dialog, edit, journal, quantity };
+  }
+});
+
 // src/task-drag.js
 var require_task_drag = __commonJS({
   "src/task-drag.js"(exports2, module2) {
@@ -30989,6 +31622,601 @@ var require_task_drag = __commonJS({
       handle.addEventListener("touchstart", begin, { passive: true });
     }
     module2.exports = { bindTaskDrag: bindTaskDrag2 };
+  }
+});
+
+// src/habit-page.js
+var require_habit_page = __commonJS({
+  "src/habit-page.js"(exports2, module2) {
+    var { statIcon, moodIcon } = require_habit_icons();
+    var { formatLocalDate: key, parseLocalDate: date, startOfWeek } = require_core();
+    var { groups, weekdays, today, shift, progress, checked } = require_habits();
+    var { element: el, button, iconButton, badge, field, dialog, edit, journal, quantity } = require_habit_dialogs();
+    var { bindTaskDrag: bindTaskDrag2 } = require_task_drag();
+    function menu(ui, event, actions) {
+      event.preventDefault();
+      event.stopPropagation();
+      const popup = new ui.Menu();
+      for (const [title, icon, handler, active] of actions) {
+        popup.addItem((item) => {
+          item.setTitle(title).setIcon(icon).onClick(() => ui.run(handler));
+          if (active !== void 0) item.setChecked(active);
+        });
+      }
+      popup.showAtMouseEvent(event);
+    }
+    function mark(ui, item, day, action, amount) {
+      const { habit, records } = item;
+      const old = records[day];
+      const next = progress(habit, old, action, amount);
+      return ui.store.record(habit, day, old, next).then((saved) => {
+        if (saved && habit.autoLog && checked(saved) && !checked(old)) log(ui, habit, day, saved);
+      });
+    }
+    function log(ui, habit, day, record) {
+      journal(ui, day, record, (next) => {
+        if (!record && !next.note && !next.mood) return;
+        return ui.store.record(habit, day, record, next);
+      });
+    }
+    function dayMenu(ui, item, day, event) {
+      const { habit, records } = item;
+      const record = records[day];
+      const options = [["\u8BB0\u5F55\u65E5\u5FD7", "notebook-pen", () => log(ui, habit, day, record)]];
+      if (habit.mode !== "once") {
+        options.push(["\u4FEE\u6539\u5B8C\u6210\u91CF", "pencil", () => quantity(ui, habit, record?.amount || habit.goal, (value) => mark(ui, item, day, "set", value))]);
+      }
+      if (!checked(record)) {
+        options.push(
+          ["\u8DF3\u8FC7\u6253\u5361", "skip-forward", () => mark(ui, item, day, "skip")],
+          ["\u672A\u5B8C\u6210", "x", () => mark(ui, item, day, "miss")]
+        );
+      }
+      if (record?.status) options.push(["\u91CD\u7F6E", "rotate-cw", () => mark(ui, item, day, "reset")]);
+      menu(ui, event, options);
+    }
+    function checkIn(ui, item, day, event) {
+      const { habit, records } = item;
+      const record = records[day];
+      if (record?.status && record.status !== "partial") return dayMenu(ui, item, day, event);
+      if (habit.mode === "manual") quantity(ui, habit, "", (value) => mark(ui, item, day, "add", value));
+      else ui.run(() => mark(ui, item, day, "add"));
+    }
+    function circle(ui, item, day, calendar = false) {
+      const { habit, records, stats } = item;
+      const record = records[day];
+      const state = record?.status || "empty";
+      const enabled = !habit.archived && day >= habit.start && day <= ui.now && (stats.due(day) || habit.frequency === "weekly" && !stats.end);
+      const label = { done: "\u5DF2\u5B8C\u6210", miss: "\u672A\u5B8C\u6210", skip: "\u5DF2\u8DF3\u8FC7", partial: "\u7EE7\u7EED\u6253\u5361", empty: "\u6253\u5361" }[state];
+      const b = button(
+        day + " " + label + (record?.amount ? " " + record.amount + habit.unit : ""),
+        (event) => checkIn(ui, item, day, event),
+        "dfh-circle is-" + state,
+        ""
+      );
+      b.disabled = !enabled;
+      if (enabled) {
+        let timer;
+        b.oncontextmenu = (event) => {
+          clearTimeout(timer);
+          if (timer === null) return event.preventDefault();
+          dayMenu(ui, item, day, event);
+        };
+        b.ontouchstart = (event) => {
+          const { clientX, clientY } = event.touches[0];
+          timer = setTimeout(() => {
+            if (b.isConnected) dayMenu(ui, item, day, new MouseEvent("contextmenu", { clientX, clientY }));
+            timer = null;
+          }, 500);
+        };
+        b.ontouchend = (event) => {
+          if (timer === null && event.cancelable) event.preventDefault();
+          clearTimeout(timer);
+        };
+        b.ontouchcancel = b.ontouchmove = () => clearTimeout(timer);
+      }
+      if (calendar && checked(record) && habit.style === "icon") b.append(badge(ui.getIcon, habit));
+      else if (state === "partial") b.style.setProperty("--progress", Math.min(100, record.amount / habit.goal * 100) + "%");
+      else if (state !== "empty") b.append(ui.getIcon({ done: "check", skip: "skip-forward", miss: "x" }[state]));
+      return b;
+    }
+    function habitMenu(ui, item, event, detail) {
+      const h = item.habit;
+      const update = (changes) => ui.store.save({ ...h, ...changes }, h);
+      const actions = [];
+      if (!h.archived) actions.push(["\u7F16\u8F91", "pencil", () => edit(ui, h, update)]);
+      if (detail) {
+        const pos = { clientX: event.clientX, clientY: event.clientY };
+        actions.push(["\u6253\u5361\u6837\u5F0F", "check-square", () => menu(ui, new MouseEvent("click", pos), [
+          ["\u5BF9\u52FE", "check", () => update({ style: "check" }), h.style === "check"],
+          ["\u4E60\u60EF\u56FE\u6807", "smile", () => update({ style: "icon" }), h.style === "icon"]
+        ])]);
+      }
+      actions.push(
+        [h.archived ? "\u53D6\u6D88\u5F52\u6863" : "\u5F52\u6863", "archive", () => update({ archived: h.archived ? null : today() })],
+        ["\u5220\u9664", "trash-2", () => {
+          const body = dialog(ui, "\u5220\u9664\u4E60\u60EF", () => update({ deleted: true }), "\u5220\u9664");
+          body.append(el("p", "", "\u786E\u5B9A\u5220\u9664\u300C" + h.name + "\u300D\u53CA\u5176\u6253\u5361\u8BB0\u5F55\uFF1F\u5982\u9700\u4FDD\u7559\u67E5\u770B\uFF0C\u53EF\u9009\u62E9\u5F52\u6863\u3002"));
+        }]
+      );
+      menu(ui, event, actions);
+    }
+    function habitRow(ui, item, day, open, last) {
+      const { habit: h, stats, records } = item;
+      const row = el("div", "dfh-row");
+      const info = button(h.name, open, "dfh-info", "");
+      const title = el("span", "dfh-name", h.name);
+      const meta = el("span", "dfh-meta");
+      meta.append(statIcon("zap", !stats.total), stats.total + "\u5929", statIcon("flame", !stats.streak), stats.streak + "\u5929");
+      if (h.duration) meta.append(stats.end ? "\u5DF2\u8FBE\u6210" : "\u76EE\u6807 " + h.duration + " \u5929");
+      if (day && h.mode !== "once" && !checked(records[day])) {
+        meta.append((records[day]?.amount || 0) + "/" + h.goal + h.unit);
+      }
+      const text = el("span", "dfh-text");
+      text.append(title, meta);
+      info.append(badge(ui.getIcon, h), text);
+      row.append(info);
+      row.dataset.habitId = h.id;
+      if (!day && !h.archived) {
+        const week = el("div", "dfh-week");
+        for (let i = -6; i <= 0; i++) week.append(circle(ui, item, shift(last, i)));
+        row.append(week);
+      } else if (day && !h.archived && stats.due(day)) {
+        const check = circle(ui, item, day);
+        row.append(check);
+        let start;
+        info.addEventListener("touchstart", (event) => {
+          start = event.touches[0];
+        }, { passive: true });
+        info.addEventListener("touchend", (event) => {
+          const end = event.changedTouches[0];
+          if (start && end.clientX - start.clientX > 65 && Math.abs(end.clientY - start.clientY) < 28) {
+            if (event.cancelable) event.preventDefault();
+            check.click();
+          }
+        });
+      }
+      row.oncontextmenu = (event) => {
+        if (event.pointerType === "touch") return event.preventDefault();
+        habitMenu(ui, item, event);
+      };
+      return row;
+    }
+    function reorder(ui, row, item, items) {
+      const h = item.habit;
+      bindTaskDrag2(row.firstChild, h.name, (hit, y) => {
+        const element = hit.closest(".dfh-row");
+        if (!element || element === row || !row.closest(".dfh-list")?.contains(element)) return;
+        const box = element.getBoundingClientRect();
+        return { element, side: y < box.top + box.height / 2 ? "before" : "after" };
+      }, (target) => {
+        const rest = items.map((i) => i.habit).filter((other) => other !== h);
+        const index = rest.findIndex((other) => other.id === target.element.dataset.habitId);
+        if (index < 0) return;
+        const group = rest[index].group;
+        const pos = index + (target.side === "after" ? 1 : 0);
+        const before = rest[pos - 1]?.order;
+        const after = rest[pos]?.order;
+        const order = before === void 0 ? after - 1024 : after === void 0 ? before + 1024 : (before + after) / 2;
+        ui.run(() => ui.store.save({ ...h, order, group }, h));
+      });
+    }
+    function dateStrip(ui, state, items, draw) {
+      const strip = el("div", "dfh-strip");
+      const move = (delta) => {
+        const last = shift(state.last, delta);
+        state.last = last > ui.now ? ui.now : last;
+        if (state.day) state.day = state.last;
+        draw();
+      };
+      const back = iconButton(ui.getIcon, "chevron-left", "\u4E0A\u4E03\u5929", () => move(-7), "dfh-back");
+      const next = iconButton(ui.getIcon, "chevron-right", "\u4E0B\u4E03\u5929", () => move(7), "dfh-next");
+      next.disabled = state.last === ui.now;
+      strip.append(back, next);
+      let start;
+      strip.ontouchstart = (e) => {
+        start = e.touches[0];
+      };
+      strip.ontouchend = (e) => {
+        const end = e.changedTouches[0];
+        if (start && Math.abs(end.clientX - start.clientX) > 45 && Math.abs(end.clientY - start.clientY) < 25) {
+          move(end.clientX > start.clientX ? -7 : 7);
+        }
+      };
+      for (let i = -6; i <= 0; i++) {
+        const day = shift(state.last, i);
+        const due = items.filter((item) => item.stats.due(day) && item.records[day]?.status !== "skip");
+        const count = due.filter((item) => checked(item.records[day])).length;
+        const b = button(day, () => {
+          state.day = state.day === day ? null : day;
+          draw();
+        }, "dfh-day", "");
+        b.classList.toggle("is-today", day === ui.now);
+        b.setAttribute("aria-pressed", day === state.day);
+        const ring = el("span", "dfh-circle");
+        if (count && count === due.length) {
+          ring.classList.add("is-done");
+          ring.append(ui.getIcon("check"));
+        } else if (count) {
+          ring.classList.add("is-partial");
+          ring.style.setProperty("--progress", count * 100 / due.length + "%");
+        }
+        b.append(el("span", "", "\u5468" + weekdays[date(day).getDay()]), el("strong", "", date(day).getDate()), ring);
+        strip.append(b);
+      }
+      return strip;
+    }
+    function settings(ui) {
+      const show = field("checkbox", ui.app.loadLocalStorage("daily-flow-habit-tasks") !== false, "\u663E\u793A\u4E60\u60EF");
+      const calendar = field("checkbox", ui.app.loadLocalStorage("daily-flow-habit-calendar") !== false, "\u65E5\u5386\u663E\u793A\u4E60\u60EF");
+      const body = dialog(ui, "\u6253\u5361\u8BBE\u7F6E", () => {
+        ui.app.saveLocalStorage("daily-flow-habit-tasks", show.checked);
+        ui.app.saveLocalStorage("daily-flow-habit-calendar", calendar.checked);
+        ui.store.refresh();
+      });
+      const label = el("label", "dfh-toggle");
+      label.append(show, "\u5728\u201C\u6536\u96C6\u7BB1\u201D\u3001\u201C\u4ECA\u5929\u201D\u3001\u201C\u6700\u8FD17\u5929\u201D\u4E2D\u663E\u793A");
+      const calendarLabel = el("label", "dfh-toggle");
+      calendarLabel.append(calendar, "\u5728\u65E5\u5386\u201C\u5468\u89C6\u56FE\u201D\u3001\u201C\u6708\u89C6\u56FE\u201D\u4E2D\u663E\u793A");
+      body.append(label, calendarLabel);
+    }
+    function renderList(ui, state, draw) {
+      const left = el("section", "dfh-left");
+      const head = el("div", "dfh-toolbar");
+      const title = button(state.archive ? "\u5DF2\u5F52\u6863" : "\u4E60\u60EF", (event) => menu(
+        ui,
+        event,
+        ["\u575A\u6301\u4E2D", "\u5DF2\u5F52\u6863"].map((label, i) => [label, i ? "archive" : "check-circle", () => {
+          state.archive = Boolean(i);
+          state.selected = null;
+          state.detail = false;
+          state.day = i ? null : ui.now;
+          state.last = ui.now;
+          draw();
+        }, Boolean(i) === state.archive])
+      ), "dfh-title");
+      title.append(ui.getIcon("chevron-down"));
+      head.append(title, iconButton(ui.getIcon, state.grid ? "list" : "layout-grid", state.grid ? "\u5217\u8868\u89C6\u56FE" : "\u5361\u7247\u89C6\u56FE", () => {
+        state.grid = !state.grid;
+        ui.app.saveLocalStorage("daily-flow-habit-grid", state.grid);
+        draw();
+      }));
+      const add = () => edit(ui, null, async (h) => {
+        await ui.store.save(h);
+        state.day = h.start <= ui.now && ui.store.overview(ui.now, ui.weekStart).find((i) => i.habit.id === h.id)?.stats.due(ui.now) ? ui.now : null;
+        state.last = ui.now;
+        state.selected = h.id;
+        state.center = ui.now;
+        state.month = ui.now.slice(0, 7);
+        state.archive = state.detail = false;
+        draw();
+      });
+      if (!state.archive) head.append(iconButton(ui.getIcon, "plus", "\u6DFB\u52A0\u4E60\u60EF", add));
+      head.append(iconButton(ui.getIcon, "ellipsis", "\u4E60\u60EF\u9009\u9879", (e) => menu(ui, e, [["\u8BBE\u7F6E", "settings", () => settings(ui)]])));
+      left.append(head);
+      const items = ui.store.overview(ui.now, ui.weekStart).filter((item) => Boolean(item.habit.archived) === state.archive);
+      if (!state.archive) {
+        left.append(dateStrip(ui, state, items, draw));
+        const filter = el("div", "dfh-filter");
+        if (state.day) {
+          const d = date(state.day);
+          filter.append(
+            ui.getIcon("list-filter"),
+            (state.day.slice(0, 4) === ui.now.slice(0, 4) ? "" : d.getFullYear() + "\u5E74") + (d.getMonth() + 1) + "\u6708" + d.getDate() + "\u65E5",
+            iconButton(ui.getIcon, "x", "\u6E05\u9664\u65E5\u671F\u7B5B\u9009", () => {
+              state.day = null;
+              draw();
+            })
+          );
+        }
+        if (state.last !== ui.now) filter.append(button("\u4ECA\u5929", () => {
+          state.day = state.last = ui.now;
+          draw();
+        }));
+        left.append(filter);
+      }
+      const visible = items.filter((i) => !state.day || i.stats.due(state.day));
+      const selected = visible.find((i) => i.habit.id === state.selected) || visible[0];
+      if (state.selected !== selected?.habit.id) {
+        state.selected = selected?.habit.id;
+        state.month = (state.day || ui.now).slice(0, 7);
+        state.center = state.day || ui.now;
+        state.detail = false;
+      }
+      const list = el("div", "dfh-list");
+      for (const group of groups) {
+        const members = visible.filter((i) => i.habit.group === group);
+        if (!members.length) continue;
+        if (group !== "\u5176\u4ED6" || members.length !== visible.length) {
+          const toggle = button(group + " " + members.length, () => {
+            if (state.fold.has(group)) state.fold.delete(group);
+            else state.fold.add(group);
+            draw();
+          }, "dfh-group");
+          toggle.prepend(ui.getIcon(state.fold.has(group) ? "chevron-right" : "chevron-down"));
+          list.append(toggle);
+          if (state.fold.has(group)) continue;
+        }
+        const grid = el("div", state.grid ? "dfh-grid" : "dfh-stack");
+        for (const item of members) {
+          const row = habitRow(ui, item, state.day, () => {
+            if (state.selected !== item.habit.id) {
+              state.month = (state.day || ui.now).slice(0, 7);
+              state.center = state.day || ui.now;
+            }
+            state.selected = item.habit.id;
+            state.detail = true;
+            draw();
+          }, state.last);
+          if (selected === item) row.classList.add("is-selected");
+          if (!state.archive) reorder(ui, row, item, items);
+          grid.append(row);
+        }
+        list.append(grid);
+      }
+      if (!visible.length) {
+        const empty = el("div", "dfh-empty", state.archive ? "\u6682\u65E0\u5DF2\u5F52\u6863\u4E60\u60EF" : items.length ? "\u5F53\u5929\u6CA1\u6709\u9700\u8981\u6253\u5361\u7684\u4E60\u60EF" : "\u8FD8\u6CA1\u6709\u4E60\u60EF");
+        if (!state.archive) empty.append(items.length ? button("\u67E5\u770B\u5168\u90E8\u4E60\u60EF", () => {
+          state.day = null;
+          draw();
+        }) : button("\u6DFB\u52A0\u4E60\u60EF", add));
+        list.append(empty);
+      }
+      left.append(list);
+      return { left, selected };
+    }
+    function metrics(ui, item, state, draw) {
+      const cards = el("div", "dfh-stats");
+      const s = item.stats.monthStats(state.month);
+      const data = [
+        ["map-pin-check", "\u6708\u6253\u5361", s.count, "\u5929"],
+        ["zap", "\u603B\u6253\u5361", s.total, "\u5929"],
+        ["percent", "\u6708\u5B8C\u6210\u7387", s.rate, "%"],
+        ["flame", state.longest ? "\u6700\u957F\u8FDE\u7EED" : "\u5F53\u524D\u8FDE\u7EED", state.longest ? s.longest : s.streak, "\u5929"]
+      ];
+      if (item.habit.mode !== "once") {
+        const unit = item.habit.unit === "\u6B21" ? "Count" : item.habit.unit;
+        data.push(["chart-column", "\u6708\u5B8C\u6210\u91CF", s.amount, unit], ["chart-no-axes-column", "\u603B\u5B8C\u6210\u91CF", s.all, unit]);
+      }
+      for (const [icon, name, count, unit] of data) {
+        const card = el("div", "dfh-card");
+        const title = el("div", "dfh-stat-label", name);
+        title.prepend(statIcon(icon));
+        if (icon === "flame") title.append(iconButton(ui.getIcon, "arrow-left-right", "\u5207\u6362\u8FDE\u7EED\u5929\u6570", () => {
+          state.longest = !state.longest;
+          draw();
+        }));
+        const value = el("div", "dfh-value");
+        value.append(el("strong", "", count), unit);
+        card.append(title, value);
+        cards.append(card);
+      }
+      return cards;
+    }
+    function monthGrid(ui, item, state, draw) {
+      const card = el("div", "dfh-card dfh-calendar");
+      const head = el("div", "dfh-month");
+      const first = date(state.month + "-01");
+      const month = first.getMonth();
+      const year = first.getFullYear();
+      const move = (offset) => {
+        state.month = offset ? key(new Date(year, month + offset, 1)).slice(0, 7) : ui.now.slice(0, 7);
+        state.center = state.month === ui.now.slice(0, 7) ? ui.now : state.month + "-15";
+        draw();
+      };
+      const caption = (year === date(ui.now).getFullYear() ? "" : year + "\u5E74") + ["\u4E00", "\u4E8C", "\u4E09", "\u56DB", "\u4E94", "\u516D", "\u4E03", "\u516B", "\u4E5D", "\u5341", "\u5341\u4E00", "\u5341\u4E8C"][month] + "\u6708";
+      head.append(
+        iconButton(ui.getIcon, "chevron-left", "\u4E0A\u4E2A\u6708", () => move(-1)),
+        button("\u56DE\u5230\u672C\u6708", () => move(0), "", caption),
+        iconButton(ui.getIcon, "chevron-right", "\u4E0B\u4E2A\u6708", () => move(1))
+      );
+      const days = el("div", "dfh-dates");
+      const start = key(startOfWeek(first, ui.weekStart));
+      for (let i = 0; i < 7; i++) days.append(el("span", "", "\u5468" + weekdays[date(shift(start, i)).getDay()]));
+      for (let i = 0; i < 42; i++) {
+        const day = shift(start, i);
+        const cell = el("div", "dfh-cell", date(day).getDate());
+        if (day === ui.now) cell.classList.add("is-today");
+        if (!day.startsWith(state.month)) cell.classList.add("is-out");
+        const b = circle(ui, item, day, true);
+        cell.append(b);
+        cell.onclick = () => b.click();
+        days.append(cell);
+      }
+      card.append(head, days);
+      return card;
+    }
+    function chart(ui, item, state, draw) {
+      const card = el("div", "dfh-card dfh-chart");
+      card.append(el("div", "dfh-subtitle", "\u6BCF\u65E5\u5B8C\u6210\u91CF (" + item.habit.unit + ")"));
+      const plot = el("div", "dfh-plot");
+      const days = Array.from({ length: 17 }, (_, i) => shift(state.center, i - 8));
+      const max = Math.max(item.habit.goal, ...days.map((d) => item.records[d]?.amount || 0));
+      const axis = el("div", "dfh-axis");
+      for (let n = 5; n >= 0; n--) axis.append(el("span", "", Number((max * n / 5).toFixed(3))));
+      const bars = el("div", "dfh-bars");
+      for (const day of days) {
+        const amount = item.records[day]?.amount || 0;
+        const bar = el("div", "dfh-bar");
+        bar.title = day + " \xB7 " + amount + item.habit.unit;
+        bar.style.height = amount / max * 100 + "%";
+        bar.append(el("span", day === ui.now ? "is-today" : "", date(day).getDate()));
+        bars.append(bar);
+      }
+      const step = (n) => {
+        state.center = shift(state.center, n);
+        draw();
+      };
+      plot.append(
+        axis,
+        bars,
+        iconButton(ui.getIcon, "chevron-left", "\u524D\u4E03\u5929", () => step(-7), "dfh-back"),
+        iconButton(ui.getIcon, "chevron-right", "\u540E\u4E03\u5929", () => step(7), "dfh-next")
+      );
+      card.append(plot);
+      return card;
+    }
+    function journalDays(records) {
+      return Object.keys(records).filter((day) => records[day].note || records[day].mood).sort().reverse();
+    }
+    function logs(ui, item) {
+      const card = el("div", "dfh-card dfh-logs");
+      const head = el("div", "dfh-subtitle", "\u8BB0\u5F55\u65E5\u5FD7");
+      const { habit, records } = item;
+      const days = journalDays(records);
+      const writable = !habit.archived && ui.now >= habit.start;
+      const add = () => log(ui, habit, ui.now, records[ui.now]);
+      if (writable && days.length) head.append(iconButton(ui.getIcon, "plus", "\u8BB0\u5F55\u4ECA\u65E5\u65E5\u5FD7", add));
+      card.append(head);
+      if (!days.length) {
+        card.append(writable ? button("\u8BB0\u5F55\u4ECA\u65E5\u65E5\u5FD7", add, "dfh-log-add", "\uFF0B \u8BB0\u5F55\u4ECA\u65E5\u65E5\u5FD7") : el("div", "dfh-log-add", "\u6682\u65E0\u65E5\u5FD7"));
+      }
+      for (const day of days) {
+        const record = records[day];
+        const d = date(day);
+        const title = (d.getFullYear() === date(ui.now).getFullYear() ? "" : d.getFullYear() + "\u5E74") + (d.getMonth() + 1) + "\u6708" + d.getDate() + "\u65E5 \u5468" + weekdays[d.getDay()];
+        const line = button(title, () => log(ui, habit, day, record), "dfh-log");
+        line.disabled = Boolean(habit.archived);
+        const dot = el("span", "dfh-log-dot");
+        if (checked(record)) dot.append(ui.getIcon("check"));
+        line.prepend(dot);
+        if (record.mood) line.append(moodIcon(record.mood));
+        if (record.note) line.append(el("span", "dfh-note", record.note));
+        card.append(line);
+      }
+      return card;
+    }
+    function renderDetail(ui, item, state, draw) {
+      const right = el("section", "dfh-right");
+      if (!item) return right;
+      const head = el("div", "dfh-toolbar");
+      head.append(
+        iconButton(ui.getIcon, "chevron-left", "\u8FD4\u56DE\u4E60\u60EF\u5217\u8868", () => {
+          state.detail = false;
+          draw();
+        }, "dfh-return"),
+        badge(ui.getIcon, item.habit),
+        el("div", "dfh-title", item.habit.name),
+        iconButton(ui.getIcon, "ellipsis", "\u66F4\u591A\u64CD\u4F5C", (e) => habitMenu(ui, item, e, true))
+      );
+      const scroll = el("div", "dfh-scroll");
+      scroll.append(metrics(ui, item, state, draw), monthGrid(ui, item, state, draw));
+      if (item.habit.mode !== "once") scroll.append(chart(ui, item, state, draw));
+      scroll.append(logs(ui, item));
+      right.append(head, scroll);
+      return right;
+    }
+    function initialState(ui, selected) {
+      const day = today();
+      return {
+        day,
+        last: day,
+        month: day.slice(0, 7),
+        center: day,
+        archive: false,
+        selected,
+        detail: Boolean(selected),
+        fold: /* @__PURE__ */ new Set(),
+        grid: ui.app.loadLocalStorage("daily-flow-habit-grid") === true
+      };
+    }
+    function renderHabits2(main, view, ui) {
+      const state = view.habitState || (view.habitState = initialState(ui));
+      const page = el("div", "dfh dfh-page");
+      main.append(page);
+      function draw() {
+        const id = state.selected;
+        const top = page.querySelector(".dfh-scroll")?.scrollTop || 0;
+        const listTop = page.querySelector(".dfh-list")?.scrollTop || 0;
+        ui.now = today();
+        if (state.now && state.now !== ui.now && state.last === state.now) {
+          if (state.day === state.now) state.day = ui.now;
+          if (state.month === state.now.slice(0, 7)) state.month = ui.now.slice(0, 7);
+          if (state.center === state.now) state.center = ui.now;
+          state.last = ui.now;
+        }
+        state.now = ui.now;
+        const { left, selected } = renderList(ui, state, draw);
+        const right = renderDetail(ui, selected, state, draw);
+        page.classList.toggle("is-detail", Boolean(selected && state.detail));
+        page.replaceChildren(left, right);
+        left.querySelector(".dfh-list").scrollTop = listTop;
+        if (selected && id === selected.habit.id) right.querySelector(".dfh-scroll").scrollTop = top;
+      }
+      draw();
+      return draw;
+    }
+    function calendarHabits2(view, ui, now = today()) {
+      if (ui.app.loadLocalStorage("daily-flow-habit-calendar") === false) return null;
+      const items = ui.store.overview(now, ui.weekStart);
+      return (day) => {
+        const entries = [];
+        if (day > now) return entries;
+        for (const item of items) {
+          const { habit, records, stats } = item;
+          const completed = checked(records[day]);
+          if (!completed && (day !== now || habit.archived || !stats.due(day) || ["skip", "miss"].includes(records[day]?.status))) continue;
+          entries.push({ habit, completed, open: (bar) => calendarPopup(view, ui, item, day, bar) });
+        }
+        return entries;
+      };
+    }
+    function calendarPopup(view, ui, item, day, bar) {
+      const { habit: h, records } = item;
+      const record = records[day];
+      const panel = el("div", "dfh dfh-calendar-popup");
+      const title = el("div", "dfh-popup-title");
+      title.append(badge(ui.getIcon, h), el("span", "dfh-name", h.name));
+      panel.append(title);
+      if (h.mode !== "once") {
+        const amount = record?.amount || 0;
+        const track = el("div", "dfh-track");
+        const fill = el("div");
+        fill.style.width = Math.min(100, amount / h.goal * 100) + "%";
+        fill.style.backgroundColor = h.color;
+        track.append(fill);
+        panel.append(el("div", "dfh-quantity", amount + "/" + h.goal + " " + h.unit), track);
+      }
+      if (!h.archived) {
+        const actions = el("div", "dfh-popup-buttons");
+        const action = (label, handler, primary = false) => actions.append(button(label, () => {
+          view.closeFloatingPopup();
+          ui.run(handler);
+        }, primary ? "is-primary" : ""));
+        if (h.mode === "auto" || h.mode !== "manual" && !checked(record)) {
+          action(h.mode === "auto" ? "+" + h.step + " " + h.unit : "\u6253\u5361", () => mark(ui, item, day, "add"), true);
+        }
+        if (h.mode !== "once") {
+          action("\u624B\u52A8\u8BB0\u5F55", () => quantity(ui, h, "", (value) => mark(ui, item, day, "manual", value)), h.mode === "manual");
+        }
+        if (record?.status) action("\u91CD\u7F6E", () => mark(ui, item, day, "reset"));
+        panel.append(actions);
+      }
+      view.showFloatingPopup(panel, bar);
+    }
+    function renderHabitTasks2(container, view, ui) {
+      const section = el("div", "dfh dfh-tasks");
+      container.append(section);
+      function draw() {
+        section.replaceChildren();
+        if (ui.app.loadLocalStorage("daily-flow-habit-tasks") === false) return;
+        ui.now = today();
+        const list = ui.store.overview(ui.now, ui.weekStart).filter((i) => !i.habit.archived && i.stats.due(ui.now));
+        if (!list.length) return;
+        section.append(el("div", "dfh-group", "\u4E60\u60EF " + list.length));
+        for (const item of list) {
+          section.append(habitRow(ui, item, ui.now, () => {
+            view.section = "habits";
+            view.activeTaskDetailId = null;
+            view.habitState = initialState(ui, item.habit.id);
+            view.render();
+          }));
+        }
+      }
+      draw();
+      return draw;
+    }
+    module2.exports = { renderHabits: renderHabits2, renderHabitTasks: renderHabitTasks2, initialState, journalDays, calendarHabits: calendarHabits2 };
   }
 });
 
@@ -35031,6 +36259,9 @@ var { markdown } = require_dist18();
 var { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } = require_dist2();
 var { Decoration, EditorView, ViewPlugin, WidgetType, keymap, placeholder } = require_dist4();
 var core = require_core();
+var { HabitStore } = require_habit_store();
+var { renderHabits, renderHabitTasks, calendarHabits } = require_habit_page();
+var { reminders: habitReminders, today: habitToday } = require_habits();
 var { bindTaskDrag } = require_task_drag();
 var tomatoIcon = require_focus_tomato();
 var { renderFocusTrend } = require_focus_trend();
@@ -35078,6 +36309,10 @@ var DailyFlowPlugin = class extends Plugin {
     const config = await this.loadData();
     if (this.stopped) return;
     this.store = new VaultStore(this, { parseYaml, stringifyYaml });
+    this.habits = new HabitStore(this.app.vault, () => {
+      if (this.stopped) return;
+      for (const { view } of this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)) view.refreshHabits?.();
+    }, (error) => new Notice("\u4E60\u60EF\u6587\u4EF6\u8BFB\u53D6\u5931\u8D25\u3002" + error.message, 1e4));
     this.app.workspace.onLayoutReady(() => {
       if (!this.stopped) this.watchDataFolder();
     });
@@ -35162,6 +36397,23 @@ var DailyFlowPlugin = class extends Plugin {
       const interval2 = timers.setInterval(tick, 1e3);
       this.register(() => timers.clearInterval(interval2));
       tick();
+      if (this.app.vault.getAbstractFileByPath) {
+        const seen = /* @__PURE__ */ new Map();
+        let day = habitToday();
+        const check = () => {
+          if (this.stopped) return;
+          if (day !== habitToday()) {
+            day = habitToday();
+            seen.clear();
+            this.habits.refresh();
+          }
+          const names = habitReminders(this.habits.items, /* @__PURE__ */ new Date(), seen, this.data.settings.weekStartsOn);
+          if (names.length) new Notice("\u4E60\u60EF\u6253\u5361 \xB7 " + names.join("\u3001"), 3e4);
+        };
+        this.habits.open().then(check).catch(this.habits.report);
+        const minute = timers.setInterval(check, 6e4);
+        this.register(() => timers.clearInterval(minute));
+      }
     });
     this.desktopFocus?.update(this.focusTimer.snapshot());
     if (Platform.isDesktopApp && (Platform.isWin || Platform.isMacOS)) {
@@ -35256,6 +36508,7 @@ var DailyFlowPlugin = class extends Plugin {
   }
   onunload() {
     this.stopped = true;
+    if (this.habits?.timer) clearTimeout(this.habits.timer);
     this.subscriptions?.pending.clear();
     this.calendars?.forEach((calendar) => calendar.close());
     this.desktopReminders?.close();
@@ -35297,6 +36550,7 @@ var DailyFlowPlugin = class extends Plugin {
     this.showDataFolder(this.app.loadLocalStorage("daily-flow-show-data") === true);
     this.changedPaths = /* @__PURE__ */ new Set();
     const changed = (path) => {
+      this.habits.watch(path);
       if (isRecord(path) || path.startsWith(ATTACHMENTS) || path === MARKER) {
         this.changedPaths.add(path);
         if (this.saved) this.scheduleReload();
@@ -35503,9 +36757,9 @@ var DailyFlowView = class extends ItemView {
     this.closeFloatingPopup?.();
     this.destroyActiveMarkdownEditor();
   }
-  renderAfterSync() {
+  renderAfterSync(protectMobileEditor = false) {
     const active = this.containerEl.ownerDocument?.activeElement;
-    if (!Platform.isDesktopApp || !active || !this.containerEl.contains(active) || !active.matches("input:not([type=checkbox]), textarea, [contenteditable=true]")) {
+    if (!Platform.isDesktopApp && !protectMobileEditor || !active || !this.containerEl.contains(active) || !active.matches("input:not([type=checkbox]), textarea, [contenteditable=true]")) {
       this.render();
       return;
     }
@@ -35533,7 +36787,20 @@ var DailyFlowView = class extends ItemView {
       }, 0);
     }, { once: true });
   }
+  habitUI() {
+    return {
+      app: this.plugin.app,
+      store: this.plugin.habits,
+      getIcon,
+      Modal,
+      Menu,
+      weekStart: this.plugin.data.settings.weekStartsOn,
+      run: (handler) => Promise.resolve().then(handler).catch((error) => new Notice("\u4E60\u60EF\u64CD\u4F5C\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u6587\u4EF6\u6216\u540C\u6B65\u72B6\u6001\u3002" + error.message, 8e3))
+    };
+  }
   render() {
+    this.refreshHabits = null;
+    this.calendarHabits = null;
     this.syncEditor = null;
     const weekScroll = this.containerEl.querySelector(".daily-flow-week-time-scroll");
     if (weekScroll) this.weekScrollTop = weekScroll.scrollTop;
@@ -35556,9 +36823,17 @@ var DailyFlowView = class extends ItemView {
     main.addClass(`is-${this.section}`);
     shell.appendChild(main);
     if (this.section === "calendar") {
+      this.calendarHabits = calendarHabits(this, this.habitUI());
+      this.refreshHabits = () => {
+        if (this.calendarHabits || this.plugin.app.loadLocalStorage("daily-flow-habit-calendar") !== false) {
+          this.renderAfterSync(true);
+        }
+      };
       this.renderCalendar(main);
     } else if (this.section === "focus") {
       this.renderFocus(main);
+    } else if (this.section === "habits") {
+      this.refreshHabits = renderHabits(main, this, this.habitUI());
     } else {
       this.renderTasks(main);
     }
@@ -35600,7 +36875,8 @@ var DailyFlowView = class extends ItemView {
     const navItems = [
       ["tasks", "\u4EFB\u52A1", "check-square"],
       ["calendar", "\u65E5\u5386", "calendar-days"],
-      ["focus", "\u4E13\u6CE8", "target"]
+      ["focus", "\u4E13\u6CE8", "target"],
+      ["habits", "\u4E60\u60EF", "calendar-check"]
     ];
     for (const [section, label, icon] of navItems) {
       const item = createEl("button", "daily-flow-nav-item");
@@ -35609,7 +36885,7 @@ var DailyFlowView = class extends ItemView {
       if (this.section === section) {
         item.addClass("is-active");
       }
-      item.appendChild(createTickTickIcon(icon));
+      item.appendChild(section === "habits" ? getIcon(icon) : createTickTickIcon(icon));
       item.appendChild(createEl("span", "daily-flow-nav-label", label));
       item.addEventListener("click", () => {
         if (this.section === "calendar" && section !== "calendar") {
@@ -35770,10 +37046,11 @@ var DailyFlowView = class extends ItemView {
         );
       }
     }
+    this.refreshHabits = renderHabitTasks(listScroll, this, this.habitUI());
     if (this.plugin.data.settings.showCompletedTasks) {
       this.renderTaskGroup(listScroll, "completed", "\u5DF2\u5B8C\u6210", core.sortTasks(this.plugin.data.tasks.filter((task) => task.completed)));
     }
-    if (Platform.isMobile && !listScroll.childElementCount) {
+    if (Platform.isMobile && !listScroll.querySelector(":scope > :not(.dfh-tasks:empty)")) {
       listScroll.appendChild(createEl("p", "daily-flow-empty", "\u6682\u65E0\u4EFB\u52A1"));
     }
     list.appendChild(listScroll);
