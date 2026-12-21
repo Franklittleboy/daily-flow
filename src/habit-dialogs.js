@@ -1,3 +1,4 @@
+const { moodIcon } = require("./habit-icons");
 const { groups, weekdays, newHabit, validate } = require("./habits");
 
 const icons = ["smile", "sun", "book-open", "coffee", "bike", "glass-water", "moon", "languages", "heart", "music",
@@ -226,7 +227,7 @@ function journal(ui, day, record, save) {
   const body = dialog(ui, "记录日志 · " + day, () => save({ ...record, mood, note: note.value.trim() }));
   const choices = element("div", "dfh-moods");
   moods.forEach((icon, i) => {
-    const choice = iconButton(ui.getIcon, icon, moodNames[i], () => {
+    const choice = iconButton(moodIcon, icon, moodNames[i], () => {
       mood = mood === icon ? undefined : icon;
       [...choices.children].forEach((b, j) => b.setAttribute("aria-pressed", mood === moods[j]));
     });

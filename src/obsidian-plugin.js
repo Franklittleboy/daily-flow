@@ -5,7 +5,7 @@ const { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } = r
 const { Decoration, EditorView, ViewPlugin, WidgetType, keymap, placeholder } = require("@codemirror/view");
 const core = require("./core");
 const { HabitStore } = require("./habit-store");
-const { renderHabits, renderHabitTasks } = require("./habit-page");
+const { renderHabits, renderHabitTasks, calendarHabits } = require("./habit-page");
 const { reminders: habitReminders, today: habitToday } = require("./habits");
 const { bindTaskDrag } = require("./task-drag");
 const tomatoIcon = require("./focus-tomato");
@@ -524,9 +524,9 @@ class DailyFlowView extends ItemView {
     this.destroyActiveMarkdownEditor();
   }
 
-  renderAfterSync() {
+  renderAfterSync(protectMobileEditor = false) {
     const active = this.containerEl.ownerDocument?.activeElement;
-    if (!Platform.isDesktopApp || !active || !this.containerEl.contains(active) ||
+    if ((!Platform.isDesktopApp && !protectMobileEditor) || !active || !this.containerEl.contains(active) ||
         !active.matches("input:not([type=checkbox]), textarea, [contenteditable=true]")) {
       this.render();
       return;
@@ -569,6 +569,7 @@ class DailyFlowView extends ItemView {
 
   render() {
     this.refreshHabits = null;
+    this.calendarHabits = null;
     this.syncEditor = null;
     const weekScroll = this.containerEl.querySelector(".daily-flow-week-time-scroll");
     if (weekScroll) this.weekScrollTop = weekScroll.scrollTop;
@@ -595,6 +596,12 @@ class DailyFlowView extends ItemView {
     shell.appendChild(main);
 
     if (this.section === "calendar") {
+      this.calendarHabits = calendarHabits(this, this.habitUI());
+      this.refreshHabits = () => {
+        if (this.calendarHabits || this.plugin.app.loadLocalStorage("daily-flow-habit-calendar") !== false) {
+          this.renderAfterSync(true);
+        }
+      };
       this.renderCalendar(main);
     } else if (this.section === "focus") {
       this.renderFocus(main);
@@ -823,9 +830,7 @@ class DailyFlowView extends ItemView {
       }
     }
 
-    if (this.taskFilter === "today" || this.taskFilter === "next7") {
-      this.refreshHabits = renderHabitTasks(listScroll, this, this.habitUI());
-    }
+    this.refreshHabits = renderHabitTasks(listScroll, this, this.habitUI());
     if (this.plugin.data.settings.showCompletedTasks) {
       this.renderTaskGroup(listScroll, "completed", "已完成", core.sortTasks(this.plugin.data.tasks.filter((task) => task.completed)));
     }

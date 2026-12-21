@@ -171,3 +171,79 @@ test("opening a habit from Today or Next 7 Days selects the active list and curr
   assert.equal(state.month, state.day.slice(0, 7));
   assert.equal(initialState(ui).detail, false);
 });
+
+test("habit journals show mood or text in reverse order without fabricating logs for ordinary check-ins", () => {
+  const { journalDays } = require("./habit-page");
+  assert.deepEqual(journalDays({
+    "2026-12-15": { ...done, mood: "laugh" }, "2026-12-19": { note: "坚持" },
+    "2026-12-20": done, "2026-12-21": { ...done, note: "" }
+  }), ["2026-12-19", "2026-12-15"]);
+  assert.deepEqual(journalDays({}), []);
+});
+
+test("habit calendar shows today's outstanding goals and completed history, independently of task visibility", () => {
+  const { calendarHabits } = require("./habit-page");
+  const day = "2026-12-21", before = "2026-12-20";
+  const item = (name, records, changes) => {
+    const h = habit({ name, ...changes });
+    return { habit: h, records, stats: summary(h, records, day) };
+  };
+  const items = [
+    item("待打卡", {}), item("部分", { [day]: { status: "partial", amount: 1 } }),
+    item("已打卡", { [day]: done, [before]: done }), item("已跳过", { [day]: { status: "skip" } }),
+    item("未完成", { [day]: { status: "miss" } }), item("休息日", {}, { days: [2] }),
+    item("已归档", { [before]: done }, { archived: before })
+  ];
+  const settings = { "daily-flow-habit-tasks": false };
+  const ui = { app: { loadLocalStorage: key => settings[key] }, store: { overview: () => items } };
+  const entries = calendarHabits({}, ui, day);
+  assert.deepEqual(entries(before).map(e => e.habit.name), ["已打卡", "已归档"]);
+  assert.deepEqual(entries(day).map(e => [e.habit.name, e.completed]), [["待打卡", false], ["部分", false], ["已打卡", true]]);
+  assert.deepEqual(entries("2026-12-22"), []);
+  settings["daily-flow-habit-calendar"] = false;
+  assert.equal(calendarHabits({}, ui, day), null);
+});
+
+test("habit calendar manual entries add the entered amount instead of the automatic step or whole goal", () => {
+  for (const mode of ["auto", "manual", "all"]) {
+    const h = habit({ mode, goal: 2, step: 1 });
+    const partial = progress(h, { note: "晨跑" }, "manual", 0.7);
+    assert.equal(partial.amount, 0.7);
+    const completed = progress(h, partial, "manual", 1.3);
+    assert.deepEqual(completed, { ...done, note: "晨跑" });
+    assert.deepEqual(progress(h, completed, "reset"), { note: "晨跑" });
+  }
+});
+
+test("selecting the same habit day twice restores seven check-ins and keeps them aligned when paging", () => {
+  const source = require("node:fs").readFileSync(require.resolve("./habit-page"), "utf8");
+  const element = () => ({
+    children: [], dataset: {}, classList: { toggle() {}, add() {} }, setAttribute() {}, addEventListener() {},
+    append(...children) { this.children.push(...children); }
+  });
+  const m = { exports: {} };
+  require("node:vm").runInNewContext(source + "\nmodule.exports = { dateStrip, habitRow };", {
+    module: m,
+    require: name => name === "./habit-icons" ? { statIcon: element } : name === "./habit-dialogs" ? {
+      element, badge: element, button: (label, click) => ({ ...element(), label, click }),
+      iconButton: (_, icon, label, click) => ({ ...element(), click })
+    } : require(name)
+  });
+  const ui = { now: "2026-01-03", getIcon: element };
+  const state = { day: null, last: ui.now };
+  const h = habit({ start: "2026-01-01" });
+  const item = { habit: h, records: {}, stats: summary(h, {}, ui.now) };
+  const strip = () => m.exports.dateStrip(ui, state, [item], () => {}).children;
+  const checks = () => m.exports.habitRow(ui, item, state.day, () => {}, state.last).children[1];
+  strip().at(-1).click();
+  assert.equal(state.day, ui.now);
+  assert.equal(checks().label, "2026-01-03 打卡");
+  strip().at(-1).click();
+  assert.equal(state.day, null);
+  assert.equal(checks().children.length, 7);
+  assert.equal(checks().children[0].label, "2025-12-28 打卡");
+  assert.equal(checks().children.filter(b => b.disabled).length, 4);
+  strip()[0].click();
+  assert.equal(state.day, null);
+  assert.equal(checks().children.at(-1).label, "2025-12-27 打卡");
+});

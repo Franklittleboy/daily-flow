@@ -1,3 +1,4 @@
+const { statIcon, moodIcon } = require("./habit-icons");
 const { formatLocalDate: key, parseLocalDate: date, startOfWeek } = require("./core");
 const { groups, weekdays, today, shift, progress, checked } = require("./habits");
 const { element: el, button, iconButton, badge, field, dialog, edit, journal, quantity } = require("./habit-dialogs");
@@ -26,7 +27,10 @@ function mark(ui, item, day, action, amount) {
 }
 
 function log(ui, habit, day, record) {
-  journal(ui, day, record, next => ui.store.record(habit, day, record, next));
+  journal(ui, day, record, next => {
+    if (!record && !next.note && !next.mood) return;
+    return ui.store.record(habit, day, record, next);
+  });
 }
 
 function dayMenu(ui, item, day, event) {
@@ -109,13 +113,13 @@ function habitMenu(ui, item, event, detail) {
   menu(ui, event, actions);
 }
 
-function habitRow(ui, item, day, open) {
+function habitRow(ui, item, day, open, last) {
   const { habit: h, stats, records } = item;
   const row = el("div", "dfh-row");
   const info = button(h.name, open, "dfh-info", "");
   const title = el("span", "dfh-name", h.name);
   const meta = el("span", "dfh-meta");
-  meta.append(ui.getIcon("zap"), stats.total + "天", ui.getIcon("flame"), stats.streak + "天");
+  meta.append(statIcon("zap", !stats.total), stats.total + "天", statIcon("flame", !stats.streak), stats.streak + "天");
   if (h.duration) meta.append(stats.end ? "已达成" : "目标 " + h.duration + " 天");
   if (day && h.mode !== "once" && !checked(records[day])) {
     meta.append((records[day]?.amount || 0) + "/" + h.goal + h.unit);
@@ -125,7 +129,11 @@ function habitRow(ui, item, day, open) {
   info.append(badge(ui.getIcon, h), text);
   row.append(info);
   row.dataset.habitId = h.id;
-  if (day && !h.archived && stats.due(day)) {
+  if (!day && !h.archived) {
+    const week = el("div", "dfh-week");
+    for (let i = -6; i <= 0; i++) week.append(circle(ui, item, shift(last, i)));
+    row.append(week);
+  } else if (day && !h.archived && stats.due(day)) {
     const check = circle(ui, item, day);
     row.append(check);
     let start;
@@ -170,7 +178,7 @@ function dateStrip(ui, state, items, draw) {
   const move = delta => {
     const last = shift(state.last, delta);
     state.last = last > ui.now ? ui.now : last;
-    state.day = state.last;
+    if (state.day) state.day = state.last;
     draw();
   };
   const back = iconButton(ui.getIcon, "chevron-left", "上七天", () => move(-7), "dfh-back");
@@ -189,7 +197,7 @@ function dateStrip(ui, state, items, draw) {
     const day = shift(state.last, i);
     const due = items.filter(item => item.stats.due(day) && item.records[day]?.status !== "skip");
     const count = due.filter(item => checked(item.records[day])).length;
-    const b = button(day, () => { state.day = day; draw(); }, "dfh-day", "");
+    const b = button(day, () => { state.day = state.day === day ? null : day; draw(); }, "dfh-day", "");
     b.classList.toggle("is-today", day === ui.now);
     b.setAttribute("aria-pressed", day === state.day);
     const ring = el("span", "dfh-circle");
@@ -208,13 +216,17 @@ function dateStrip(ui, state, items, draw) {
 
 function settings(ui) {
   const show = field("checkbox", ui.app.loadLocalStorage("daily-flow-habit-tasks") !== false, "显示习惯");
+  const calendar = field("checkbox", ui.app.loadLocalStorage("daily-flow-habit-calendar") !== false, "日历显示习惯");
   const body = dialog(ui, "打卡设置", () => {
     ui.app.saveLocalStorage("daily-flow-habit-tasks", show.checked);
+    ui.app.saveLocalStorage("daily-flow-habit-calendar", calendar.checked);
     ui.store.refresh();
   });
   const label = el("label", "dfh-toggle");
-  label.append(show, "在“今天”、“最近7天”中显示");
-  body.append(label);
+  label.append(show, "在“收集箱”、“今天”、“最近7天”中显示");
+  const calendarLabel = el("label", "dfh-toggle");
+  calendarLabel.append(calendar, "在日历“周视图”、“月视图”中显示");
+  body.append(label, calendarLabel);
 }
 
 function renderList(ui, state, draw) {
@@ -285,7 +297,7 @@ function renderList(ui, state, draw) {
     }
     const grid = el("div", state.grid ? "dfh-grid" : "dfh-stack");
     for (const item of members) {
-      const row = habitRow(ui, item, state.day || ui.now, () => {
+      const row = habitRow(ui, item, state.day, () => {
         if (state.selected !== item.habit.id) {
           state.month = (state.day || ui.now).slice(0, 7);
           state.center = state.day || ui.now;
@@ -293,7 +305,7 @@ function renderList(ui, state, draw) {
         state.selected = item.habit.id;
         state.detail = true;
         draw();
-      });
+      }, state.last);
       if (selected === item) row.classList.add("is-selected");
       if (!state.archive) reorder(ui, row, item, items);
       grid.append(row);
@@ -313,21 +325,19 @@ function metrics(ui, item, state, draw) {
   const cards = el("div", "dfh-stats");
   const s = item.stats.monthStats(state.month);
   const data = [
-    ["map-pin-check", "月打卡", s.count, "天", "#58d8b0"],
-    ["zap", "总打卡", s.total, "天", "#708bff"],
-    ["percent", "月完成率", s.rate, "%", "#ffb062"],
-    ["flame", state.longest ? "最长连续" : "当前连续", state.longest ? s.longest : s.streak, "天", "#ff7070"]
+    ["map-pin-check", "月打卡", s.count, "天"],
+    ["zap", "总打卡", s.total, "天"],
+    ["percent", "月完成率", s.rate, "%"],
+    ["flame", state.longest ? "最长连续" : "当前连续", state.longest ? s.longest : s.streak, "天"]
   ];
   if (item.habit.mode !== "once") {
     const unit = item.habit.unit === "次" ? "Count" : item.habit.unit;
-    data.push(["chart-column", "月完成量", s.amount, unit, "#938ce8"], ["chart-no-axes-column", "总完成量", s.all, unit, "#938ce8"]);
+    data.push(["chart-column", "月完成量", s.amount, unit], ["chart-no-axes-column", "总完成量", s.all, unit]);
   }
-  for (const [icon, name, count, unit, color] of data) {
+  for (const [icon, name, count, unit] of data) {
     const card = el("div", "dfh-card");
     const title = el("div", "dfh-stat-label", name);
-    const symbol = ui.getIcon(icon) || ui.getIcon("check-circle");
-    symbol.style.color = color;
-    title.prepend(symbol);
+    title.prepend(statIcon(icon));
     if (icon === "flame") title.append(iconButton(ui.getIcon, "arrow-left-right", "切换连续天数", () => {
       state.longest = !state.longest;
       draw();
@@ -396,25 +406,34 @@ function chart(ui, item, state, draw) {
   return card;
 }
 
+function journalDays(records) {
+  return Object.keys(records).filter(day => records[day].note || records[day].mood).sort().reverse();
+}
+
 function logs(ui, item) {
   const card = el("div", "dfh-card dfh-logs");
   const head = el("div", "dfh-subtitle", "记录日志");
   const { habit, records } = item;
-  if (!habit.archived && ui.now >= habit.start) {
-    head.append(iconButton(ui.getIcon, "plus", "记录今日日志", () => log(ui, habit, ui.now, records[ui.now])));
-  }
+  const days = journalDays(records);
+  const writable = !habit.archived && ui.now >= habit.start;
+  const add = () => log(ui, habit, ui.now, records[ui.now]);
+  if (writable && days.length) head.append(iconButton(ui.getIcon, "plus", "记录今日日志", add));
   card.append(head);
-  for (const day of Object.keys(records).sort().reverse()) {
+  if (!days.length) {
+    card.append(writable ? button("记录今日日志", add, "dfh-log-add", "＋ 记录今日日志") : el("div", "dfh-log-add", "暂无日志"));
+  }
+  for (const day of days) {
     const record = records[day];
-    if (!record.note && !record.mood) continue;
     const d = date(day);
     const title = (d.getFullYear() === date(ui.now).getFullYear() ? "" : d.getFullYear() + "年") +
       (d.getMonth() + 1) + "月" + d.getDate() + "日 周" + weekdays[d.getDay()];
     const line = button(title, () => log(ui, habit, day, record), "dfh-log");
     line.disabled = Boolean(habit.archived);
-    line.prepend(ui.getIcon(checked(record) ? "check-circle" : "circle"));
-    if (record.mood) line.append(ui.getIcon(record.mood) || ui.getIcon("smile"));
-    if (record.note) line.append(el("span", "", record.note));
+    const dot = el("span", "dfh-log-dot");
+    if (checked(record)) dot.append(ui.getIcon("check"));
+    line.prepend(dot);
+    if (record.mood) line.append(moodIcon(record.mood));
+    if (record.note) line.append(el("span", "dfh-note", record.note));
     card.append(line);
   }
   return card;
@@ -471,6 +490,57 @@ function renderHabits(main, view, ui) {
   return draw;
 }
 
+function calendarHabits(view, ui, now = today()) {
+  if (ui.app.loadLocalStorage("daily-flow-habit-calendar") === false) return null;
+  const items = ui.store.overview(now, ui.weekStart);
+  return day => {
+    const entries = [];
+    if (day > now) return entries;
+    for (const item of items) {
+      const { habit, records, stats } = item;
+      const completed = checked(records[day]);
+      if (!completed && (day !== now || habit.archived || !stats.due(day) ||
+          ["skip", "miss"].includes(records[day]?.status))) continue;
+      entries.push({ habit, completed, open: bar => calendarPopup(view, ui, item, day, bar) });
+    }
+    return entries;
+  };
+}
+
+function calendarPopup(view, ui, item, day, bar) {
+  const { habit: h, records } = item;
+  const record = records[day];
+  const panel = el("div", "dfh dfh-calendar-popup");
+  const title = el("div", "dfh-popup-title");
+  title.append(badge(ui.getIcon, h), el("span", "dfh-name", h.name));
+  panel.append(title);
+  if (h.mode !== "once") {
+    const amount = record?.amount || 0;
+    const track = el("div", "dfh-track");
+    const fill = el("div");
+    fill.style.width = Math.min(100, amount / h.goal * 100) + "%";
+    fill.style.backgroundColor = h.color;
+    track.append(fill);
+    panel.append(el("div", "dfh-quantity", amount + "/" + h.goal + " " + h.unit), track);
+  }
+  if (!h.archived) {
+    const actions = el("div", "dfh-popup-buttons");
+    const action = (label, handler, primary = false) => actions.append(button(label, () => {
+      view.closeFloatingPopup();
+      ui.run(handler);
+    }, primary ? "is-primary" : ""));
+    if (h.mode === "auto" || (h.mode !== "manual" && !checked(record))) {
+      action(h.mode === "auto" ? "+" + h.step + " " + h.unit : "打卡", () => mark(ui, item, day, "add"), true);
+    }
+    if (h.mode !== "once") {
+      action("手动记录", () => quantity(ui, h, "", value => mark(ui, item, day, "manual", value)), h.mode === "manual");
+    }
+    if (record?.status) action("重置", () => mark(ui, item, day, "reset"));
+    panel.append(actions);
+  }
+  view.showFloatingPopup(panel, bar);
+}
+
 function renderHabitTasks(container, view, ui) {
   const section = el("div", "dfh dfh-tasks");
   container.append(section);
@@ -494,4 +564,4 @@ function renderHabitTasks(container, view, ui) {
   return draw;
 }
 
-module.exports = { renderHabits, renderHabitTasks, initialState };
+module.exports = { renderHabits, renderHabitTasks, initialState, journalDays, calendarHabits };
