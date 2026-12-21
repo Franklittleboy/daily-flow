@@ -4,7 +4,7 @@
 
 This section overrides any older preview wording later in this file.
 
-- Default combined previews use `scripts/refresh-preview.mjs --copy` from the project root, using the latest local release-polish commit and all four feature branches. Explicit single-branch previews use the latest published version tag plus the requested branch. Run `scripts/refresh-preview.mjs --branch=<current feature branch> --copy` for a quick Obsidian preview. Add `--full` when full tests are requested.
+- Default combined previews use `scripts/refresh-preview.mjs --copy` from the project root, using the latest local release-polish commit and all five feature branches. Explicit single-branch previews use the latest published version tag plus the requested branch. Run `scripts/refresh-preview.mjs --branch=<current feature branch> --copy` for a quick Obsidian preview. Add `--full` when full tests are requested.
 - Release polish: if Frank says `复制到 Obsidian 看整体效果`, `发布前预览`, or asks to publish, use `scripts/refresh-preview.mjs --release --copy` and keep the full validation flow.
 - If any included worktree has uncommitted changes during an integration or release preview, stop and ask Frank whether to commit, stash, or leave those changes out.
 - Release previews also require every included feature branch to contain the latest release tag and preserve its owned acceptance tests. Missing contracts or an unsynchronized base stop the preview before copying.
@@ -12,10 +12,19 @@ This section overrides any older preview wording later in this file.
 ## Current Baseline
 
 - Project: DailyFlow Obsidian plugin.
-- 最新正式版和功能分支基线为 `1.5.0`。使用 `scripts/sync-feature-base.mjs --all --verify` 同步四个功能分支。
+- 最新正式版和功能分支基线为 `1.6.0`。在发布工作树中使用 `scripts/sync-feature-base.mjs --all --verify` 同步五个功能分支。
 - Do not push to GitHub or create a GitHub Release until Frank explicitly says the feature batch is finished.
 - Local Obsidian plugin directory:
   `/Users/frank/Library/CloudStorage/OneDrive-个人/5 others/ob/.obsidian/plugins/daily-flow/`
+
+## 1.6.0 正式版 · 2026-12-21
+
+- 从 `1.5.0`（`da253db`）合入五分支发布预览 `17b2c2e`。预览文件树与上次试用的 `1081685` 一致，保留 67 项分支验收检查，213 项自动化测试、语法检查和构建通过。
+- 习惯分支 `c69ef1f`、`a08b887` 新增第四个页面、七天打卡、计量、心情日志、统计与本地提醒。界面入口见 `src/habit-page.js`、`src/habit-dialogs.js` 和 `src/habit-icons.js`，统计及提醒见 `src/habits.js`。任务列表与日历开关分别保存在本机。
+- `src/habit-store.js` 在 `DailyFlow/Habits/<id>.json` 保存习惯，在 `DailyFlow/Habits/<id>/YYYY-MM-DD.json` 保存每日记录。同日写入前检查旧值，发现冲突时拒绝覆盖并重新读取。已有任务、专注、附件和授权文件无需迁移。
+- 日历分支 `3bdc241` 在周视图全天区、月视图、展开列表和手机周览接入习惯条与打卡卡片。习惯不参与定时任务布局或外部日程同步。与习惯分支共同修改 `src/obsidian-plugin.js`、`styles.css`、`main.js`。
+- 桌面及手机尺寸浏览器模拟覆盖日期选择、日志、两个显示开关、周月打卡、手动加量与编辑选区保护。手机后台提醒和真实多设备文件同步仍需实测。详见[版本说明](../release-notes/1.6.0.md)。
+- 预览和同步脚本现已纳入 `feature/habits`。若旧 main 工作树中的脚本只列出四个功能分支，综合预览时须在根目录使用包含习惯分支的已提交脚本，保留 main 的未提交文件。
 
 ## 1.5.0 正式版 · 2026-12-19
 
@@ -209,6 +218,7 @@ Use these isolated worktrees for new sessions:
 | Calendar views | `feature/calendar-views` | `.worktrees/calendar-views` |
 | Task detail popover | `feature/task-detail-popover` | `.worktrees/task-detail-popover` |
 | Mobile layout | `feature/mobile-layout` | `.worktrees/mobile-layout` |
+| Habits | `feature/habits` | `.worktrees/habits` |
 | Release polish | `feature/release-polish` | `.worktrees/release-polish` |
 
 Each feature session should work only in its assigned worktree.
@@ -223,6 +233,7 @@ Each normal feature branch owns one acceptance test file:
 | `feature/calendar-views` | `src/calendar-views.test.js` |
 | `feature/task-detail-popover` | `src/task-detail-popover.test.js` |
 | `feature/mobile-layout` | `src/mobile-layout.test.js` |
+| `feature/habits` | `src/habits.test.js` |
 
 `feature/release-polish` owns `src/release-integration.test.js` for behavior that must survive the final combination.
 
@@ -258,6 +269,7 @@ Use the generated preview worktree instead:
   - `feature/calendar-views`
   - `feature/task-detail-popover`
   - `feature/mobile-layout`
+  - `feature/habits`
 
 Before refreshing the combined preview, each included feature worktree must have its changes committed locally. The preview script intentionally refuses to include dirty worktrees, because uncommitted edits are easy to lose, conflict, or accidentally mix into another feature.
 
