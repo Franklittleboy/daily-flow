@@ -12,6 +12,7 @@ const defaultBranches = [
   "feature/calendar-views",
   "feature/task-detail-popover",
   "feature/mobile-layout",
+  "feature/habits",
 ];
 
 const rawArgs = process.argv.slice(2);
