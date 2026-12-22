@@ -6,7 +6,7 @@
 
 待办、专注和习惯记录保存在你的笔记库里。支持 macOS、Windows、iPhone 和 Android，离线也能使用。
 
-[下载 DailyFlow 1.6.1](https://github.com/Franklittleboy/daily-flow/releases/latest) · [安装与升级](#安装与升级) · [版本说明](https://github.com/Franklittleboy/daily-flow/releases/tag/1.6.1) · [更新日志](https://github.com/Franklittleboy/daily-flow/blob/1.6.1/CHANGELOG.md)
+[下载最新版与版本说明](https://github.com/Franklittleboy/daily-flow/releases/latest) · [安装与升级](#安装与升级) · [更新日志](https://github.com/Franklittleboy/daily-flow/blob/feature/release-polish/CHANGELOG.md)
 
 [待办清单](#待办清单) · [周视图](#周视图) · [月视图](#月视图) · [番茄专注](#番茄专注) · [习惯打卡](#习惯打卡) · [提醒与日历同步](#提醒与日历同步)
 
@@ -86,7 +86,7 @@
 | :---: | :---: | :---: |
 | ![手机阅读进度为 10 分钟，目标 20 分钟](docs/images/mobile-check.png) | ![完成阅读目标后的连续天数和完成寄语](docs/images/mobile-done.png) | ![手机打卡月历与六项统计](docs/images/mobile-stats.png) |
 
-*以上界面使用 DailyFlow 1.6.1 和示例数据在浏览器中渲染。实际外观会随 Obsidian 主题和设备尺寸变化。*
+*以上界面使用 DailyFlow 和示例数据在浏览器中渲染。实际外观会随 Obsidian 主题和设备尺寸变化。*
 
 ## 提醒与日历同步
 
@@ -120,7 +120,7 @@ Windows 和 macOS 可在「设置 → DailyFlow」连接以下服务，支持同
 | --- | --- |
 | Google | 启用 Google Calendar API，下载桌面应用的 OAuth 客户端 JSON。在插件里点「导入客户端」，再点「连接 Google 日历」。 |
 | Outlook | 已内置客户端 ID，在「Outlook 提醒事项」点「登录微软账号」，一次授权日历和待办读写权限。 |
-| 飞书 | 使用团队账号创建自建应用，配置用户权限和回调地址并发布。点「登录飞书」，首次填写 App ID 和 App Secret。详见[飞书权限与配置步骤](https://github.com/Franklittleboy/daily-flow/releases/tag/1.0.0)。 |
+| 飞书 | 使用团队账号创建自建应用，配置用户权限和回调地址并发布。点「登录飞书」，首次填写 App ID 和 App Secret。 |
 
 **Google 和飞书主日历**接收 DailyFlow 发出的定时日程。带日期和开始时间的未完成待办会生成日程，并设置提前 5 分钟提醒。在 DailyFlow 改期会更新日程，完成或删除待办会移除对应日程。暂停同步后，已经写入的日程仍可能提醒。
 
@@ -190,11 +190,9 @@ Windows 和 macOS 可在「设置 → DailyFlow」连接以下服务，支持同
 <details>
 <summary>本地开发与测试</summary>
 
-准备好 Git、Node.js 和 pnpm 后，可用以下命令下载 1.6.1 源码、构建插件并运行测试。[查看源码](https://github.com/Franklittleboy/daily-flow/tree/1.6.1)
+准备好 Node.js 和 pnpm，在[最新发布页](https://github.com/Franklittleboy/daily-flow/releases/latest)下载 Source code (zip)，解压后在源码目录运行以下命令。
 
 ```bash
-git clone --branch 1.6.1 --depth 1 https://github.com/Franklittleboy/daily-flow.git
-cd daily-flow
 pnpm install --frozen-lockfile
 pnpm run build
 pnpm run typecheck
