@@ -201,3 +201,23 @@ test("mobile Outlook requests tasks only on opt-in and requires both grants", as
   await assert.rejects(run("Tasks.ReadWrite"), /日历读写/);
   assert.ok((await run("Calendars.ReadWrite https://graph.microsoft.com/Tasks.ReadWrite")).access_token);
 });
+
+test("mobile habit year grid separates years, includes leap day and counts only completed days", () => {
+  const { annualData } = require("./habit-mobile");
+  const { newHabit } = require("./habits");
+  const habit = { ...newHabit("2024-02-01"), name: "读书", mode: "auto", goal: 2 };
+  const done = { status: "done", amount: 2 };
+  const records = {
+    "2024-02-29": done, "2026-12-15": done, "2026-12-19": done, "2026-12-20": done,
+    "2026-12-21": done, "2026-12-22": { status: "partial", amount: 1 }, "2026-12-23": done
+  };
+  const annual = year => annualData({ habit, records }, year, "2026-12-22", "monday");
+  const result = annual(2026);
+  assert.equal(result.days.length, 365);
+  assert.deepEqual(result.days.flatMap((d, i) => d.done ? [i] : []), [348, 352, 353, 354]);
+  assert.deepEqual([result.count, result.longest, result.amount], [4, 3, 9]);
+  assert.equal(result.days[356].available, false);
+  const leap = annual(2024);
+  assert.equal(leap.days.length, 366);
+  assert.deepEqual(leap.days[59], { day: "2024-02-29", done: true, available: true });
+});
