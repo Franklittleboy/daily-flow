@@ -355,3 +355,13 @@ test("quick add keeps a date and time per draft and resets to today only after s
   assert.equal(tasks()[2].dueDate, null);
   assert.equal(open("inbox").label, "今天");
 });
+
+test("today's habits use the task detail column, task-specific menu and independent selection", () => {
+  const page = readFileSync(path.resolve(__dirname, "habit-page.js"), "utf8");
+  const rows = page.slice(page.indexOf("function renderHabitTasks("), page.indexOf("module.exports"));
+  assert.match(rows, /renderDetail\(ui, selected, view\.taskHabit, draw\)/);
+  assert.match(rows, /dayMenu\(ui, item, ui\.now, event, "tasks"\)/);
+  assert.match(rows, /view\.activeTaskDetailId = null/);
+  assert.doesNotMatch(rows, /view\.section = "habits"/);
+  assert.match(source, /renderHabitTasks\(listScroll, this, this\.habitUI\(\), board\)/);
+});

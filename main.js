@@ -31975,7 +31975,7 @@ var require_habit_page = __commonJS({
         ["flame", state.longest ? "\u6700\u957F\u8FDE\u7EED" : "\u5F53\u524D\u8FDE\u7EED", state.longest ? s.longest : s.streak, "\u5929"]
       ];
       if (item.habit.mode !== "once") {
-        const unit = item.habit.unit === "\u6B21" ? "Count" : item.habit.unit;
+        const unit = item.habit.unit === "\u6B21" && !ui.mobile && !state.inTasks ? "Count" : item.habit.unit;
         data.push(["chart-column", "\u6708\u5B8C\u6210\u91CF", s.amount, unit], ["chart-no-axes-column", "\u603B\u5B8C\u6210\u91CF", s.all, unit]);
       }
       for (const [icon, name, count, unit] of data) {
@@ -32194,23 +32194,65 @@ var require_habit_page = __commonJS({
       }
       view.showFloatingPopup(panel, bar);
     }
-    function renderHabitTasks2(container, view, ui) {
-      const section = el("div", "dfh dfh-tasks");
-      container.append(section);
+    function renderHabitTasks2(container, view, ui, board) {
+      const section = el("section", "dfh dfh-tasks");
+      const future = [...container.children].find((group) => group.dataset.date > today());
+      container.insertBefore(section, future || null);
+      const panel = el("div", "dfh dfh-task-detail");
+      board.append(panel);
+      const key2 = "daily-flow-habit-fold-" + view.taskFilter;
+      let folded = ui.app.loadLocalStorage(key2) === true;
+      if (view.activeTaskDetailId) view.taskHabit = null;
       function draw() {
+        const scrollTop = panel.querySelector(".dfh-scroll")?.scrollTop || 0;
         section.replaceChildren();
-        if (ui.app.loadLocalStorage("daily-flow-habit-tasks") === false) return;
+        panel.replaceChildren();
         ui.now = today();
-        const list = ui.store.overview(ui.now, ui.weekStart).filter((i) => !i.habit.archived && i.stats.due(ui.now));
+        const list = ui.app.loadLocalStorage("daily-flow-habit-tasks") === false ? [] : ui.store.overview(ui.now, ui.weekStart).filter((i) => !i.habit.archived && i.stats.due(ui.now));
+        const selected = list.find((i) => i.habit.id === view.taskHabit?.selected);
+        if (!selected || !view.taskHabit.detail) view.taskHabit = null;
+        else if (view.taskHabit.day !== ui.now) view.taskHabit = { ...initialState(ui, selected.habit.id), inTasks: true };
         if (!list.length) return;
-        section.append(el("div", "dfh-group", "\u4E60\u60EF " + list.length));
+        container.querySelector(":scope > .daily-flow-empty")?.remove();
+        const toggle = button("\u4ECA\u65E5\u4E60\u60EF", () => {
+          folded = !folded;
+          ui.app.saveLocalStorage(key2, folded);
+          draw();
+        }, "daily-flow-task-group-toggle", "");
+        toggle.setAttribute("aria-expanded", !folded);
+        toggle.append(
+          ui.getIcon(folded ? "chevron-right" : "chevron-down"),
+          el("span", "daily-flow-task-group-title", "\u4ECA\u65E5\u4E60\u60EF"),
+          el("span", "daily-flow-task-group-count", list.length)
+        );
+        section.append(toggle);
+        if (view.taskHabit) {
+          const right = renderDetail(ui, selected, view.taskHabit, draw);
+          panel.append(right);
+          right.querySelector(".dfh-scroll").scrollTop = scrollTop;
+        }
+        if (folded) return;
         for (const item of list) {
-          section.append(habitRow(ui, item, ui.now, () => {
-            view.section = "habits";
+          const { habit: h, records } = item;
+          const row = el("div", "dfh-task-row");
+          const check = circle(ui, item, ui.now);
+          if (!ui.mobile) check.oncontextmenu = null;
+          const title = button(h.name, () => {
+            view.taskHabit = { ...initialState(ui, h.id), inTasks: true };
             view.activeTaskDetailId = null;
-            view.habitState = initialState(ui, item.habit.id);
+            view.contextMenuTaskId = null;
             view.render();
-          }));
+          }, "dfh-task-title", "");
+          title.append(el("span", "dfh-name", h.name));
+          if (h.mode !== "once") title.append(el("span", "dfh-task-amount", (records[ui.now]?.amount || 0) + "/" + h.goal + " " + h.unit));
+          title.append(el("span", "dfh-task-day", "\u4ECA\u5929"));
+          row.classList.toggle("is-selected", view.taskHabit?.selected === h.id);
+          row.classList.toggle("is-done", checked(records[ui.now]));
+          row.oncontextmenu = (event) => {
+            if (event.pointerType !== "touch") dayMenu(ui, item, ui.now, event, "tasks");
+          };
+          row.append(check, title);
+          section.append(row);
         }
       }
       draw();
@@ -36898,6 +36940,7 @@ var DailyFlowView = class extends ItemView {
           this.focusTrend = null;
           this.pomodoroExpanded = false;
         }
+        this.taskHabit = null;
         this.section = section;
         if (Platform.isMobile) {
           this.taskSidebarOpen = false;
@@ -37046,7 +37089,10 @@ var DailyFlowView = class extends ItemView {
         );
       }
     }
-    this.refreshHabits = renderHabitTasks(listScroll, this, this.habitUI());
+    const detailResizer = createEl("div", "daily-flow-task-resizer");
+    this.bindTaskListResizer(board, detailResizer);
+    board.append(list, detailResizer);
+    this.refreshHabits = renderHabitTasks(listScroll, this, this.habitUI(), board);
     if (this.plugin.data.settings.showCompletedTasks) {
       this.renderTaskGroup(listScroll, "completed", "\u5DF2\u5B8C\u6210", core.sortTasks(this.plugin.data.tasks.filter((task) => task.completed)));
     }
@@ -37054,10 +37100,6 @@ var DailyFlowView = class extends ItemView {
       listScroll.appendChild(createEl("p", "daily-flow-empty", "\u6682\u65E0\u4EFB\u52A1"));
     }
     list.appendChild(listScroll);
-    board.appendChild(list);
-    const detailResizer = createEl("div", "daily-flow-task-resizer");
-    this.bindTaskListResizer(board, detailResizer);
-    board.appendChild(detailResizer);
     this.renderTaskDetail(board, "panel");
     main.appendChild(board);
     listScroll.scrollTop = listScrollTop;
@@ -37088,6 +37130,7 @@ var DailyFlowView = class extends ItemView {
       item.appendChild(createEl("span", "daily-flow-task-sidebar-label", label));
       item.appendChild(createEl("span", "daily-flow-task-sidebar-count", String(count)));
       item.addEventListener("click", () => {
+        this.taskHabit = null;
         this.taskFilter = filter;
         if (Platform.isMobile) this.taskSidebarOpen = false;
         this.activeTaskDetailId = null;

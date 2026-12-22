@@ -4120,9 +4120,30 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
 .dfh .dfh-group, .dfh button.dfh-group { display: flex; justify-content: flex-start; gap: 5px; color: var(--habit-muted); font-size: 12px; padding: 10px 0 7px; }
 .dfh-empty { text-align: center; margin-top: 15%; color: var(--habit-soft); }
 .dfh-empty button { margin-left: 12px; color: var(--habit-blue) !important; }
-.dfh-tasks .dfh-row { min-height: 44px; padding: 0 8px; }
-.dfh-tasks button.dfh-info { min-height: 42px; }
-.dfh-tasks .dfh-badge { width: 26px; height: 26px; }
+.dfh-task-detail:empty { display: none; }
+.dfh-task-detail { min-height: 0; min-width: 0; background: var(--habit-card); }
+.dfh-task-detail .dfh-right { height: 100%; border-left: none; }
+.dfh-task-detail .dfh-right .dfh-scroll { padding-inline: 19px; }
+.dfh-task-detail .dfh-stats .dfh-card { background: var(--habit-page); }
+.dfh-task-detail .dfh-scroll > .dfh-card { padding-inline: 0; }
+.dfh-tasks button.daily-flow-task-group-toggle { display: flex; justify-content: flex-start; min-height: 32px; gap: 5px; }
+.dfh-tasks .daily-flow-task-group-toggle svg { color: var(--habit-soft); width: 13px; }
+.dfh-task-row { display: flex; align-items: center; gap: 7px; padding: 0 8px 0 12px; border-radius: 6px; }
+.dfh-task-row:is(:hover,.is-selected,.is-menu-open) { background: var(--daily-flow-soft, var(--habit-idle)); }
+.dfh-task-row button.dfh-task-title { flex: 1; min-width: 0; height: 40px; gap: 8px; border-bottom: 1px solid var(--daily-flow-line); }
+.dfh-task-title .dfh-name { margin-right: auto; font-weight: 400; }
+.dfh-task-title .dfh-task-day { font-size: 11px; color: var(--habit-blue); }
+.dfh-task-title .dfh-task-amount { font-size: 11px; color: var(--habit-soft); }
+.dfh-task-row.is-done .dfh-name { color: var(--habit-soft); }
+.dfh-task-row button.dfh-circle { width: 16px; height: 16px; border-radius: 3px; }
+.dfh-task-row button.dfh-circle.is-empty { background: transparent; border: 1.5px solid var(--habit-soft); }
+@container (max-width: 720px) {
+  .dfh-task-detail { position: absolute; inset: 0; z-index: 3; }
+}
+.daily-flow-mobile .dfh-task-detail { position: absolute; inset: 0; z-index: 3; }
+.daily-flow-mobile:has(.dfh-task-detail:not(:empty)) :is(.daily-flow-middle,.daily-flow-mobile-add) { display: none; }
+.daily-flow-mobile .dfh-task-row button.dfh-task-title { height: 46px; }
+.daily-flow-mobile .dfh-task-row button.dfh-circle { width: 21px; height: 21px; }
 .dfh-scroll { padding: 10px 9px 32px 20px; }
 .dfh-stats { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .dfh-card { border-radius: 12px; background: var(--habit-card); padding: 12px 14px; }
