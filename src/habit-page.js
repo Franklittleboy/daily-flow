@@ -501,7 +501,10 @@ function calendarHabits(view, ui, now = today()) {
       const completed = checked(records[day]);
       if (!completed && (day !== now || habit.archived || !stats.due(day) ||
           ["skip", "miss"].includes(records[day]?.status))) continue;
-      entries.push({ habit, completed, open: bar => calendarPopup(view, ui, item, day, bar) });
+      entries.push({
+        habit, completed, open: bar => calendarPopup(view, ui, item, day, bar),
+        context: event => dayMenu(ui, item, day, event, "calendar")
+      });
     }
     return entries;
   };

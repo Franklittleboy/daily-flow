@@ -1418,6 +1418,10 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   text-align: left;
 }
 .daily-flow-week-lane .daily-flow-bar-title { flex-basis: 44px; }
+.daily-flow-root .is-calendar button.daily-flow-calendar-habit.is-menu-open:is(.is-todo, .is-completed) {
+  color: white;
+  background: var(--daily-flow-accent);
+}
 .daily-flow-root .is-calendar button.daily-flow-calendar-habit {
   display: flex;
   align-items: center;
