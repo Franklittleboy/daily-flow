@@ -562,6 +562,13 @@ class DailyFlowView extends ItemView {
   habitUI() {
     return {
       app: this.plugin.app, store: this.plugin.habits, getIcon, Modal, Menu,
+      view: this, mobile: Platform.isMobile, subscriptions: this.plugin.subscriptions,
+      startFocus: async (habit, mode) => {
+        const timer = this.plugin.focusTimer;
+        if (timer.snapshot().activeFocus) return new Notice("已有专注正在进行，请先结束本次专注。");
+        await timer.start({ mode, taskId: "habit:" + habit.id, taskTitle: habit.name });
+        new Notice((mode === "pomodoro" ? "已开始番茄计时 · " : "已开始正计时 · ") + habit.name);
+      },
       weekStart: this.plugin.data.settings.weekStartsOn,
       run: handler => Promise.resolve().then(handler).catch(error => new Notice("习惯操作失败，请检查文件或同步状态。" + error.message, 8000))
     };

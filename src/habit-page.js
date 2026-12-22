@@ -33,7 +33,66 @@ function log(ui, habit, day, record) {
   });
 }
 
-function dayMenu(ui, item, day, event) {
+function contextActions(ui, item, day, event, source) {
+  event.stopPropagation();
+  event.preventDefault();
+  const { habit, records } = item;
+  const view = ui.view;
+  if (habit.archived) return;
+  const panel = el("div", "dfh dfh-context");
+  const target = event.currentTarget;
+  const options = [
+    ["开始专注", "circle-dot"],
+    ["记录日志", "notebook-pen", () => log(ui, habit, day, records[day])],
+    ["跳过打卡", "panel-top", () => mark(ui, item, day, "skip")],
+    ["未完成", "x", () => mark(ui, item, day, "miss")]
+  ];
+  if (source === "calendar" || records[day]?.status) {
+    options.push(["重置", "rotate-cw", () => records[day]?.status && mark(ui, item, day, "reset")]);
+  }
+  const sub = el("div", "dfh-focus-sub");
+  const invoke = handler => {
+    view.closeFloatingPopup?.();
+    ui.run(handler);
+  };
+  for (const [label, mode] of [["番茄计时", "pomodoro"], ["正计时", "stopwatch"]]) {
+    sub.append(button(label, () => invoke(() => ui.startFocus(habit, mode))));
+  }
+  const open = () => {
+    sub.hidden = false;
+    const bounds = panel.getBoundingClientRect();
+    sub.classList.toggle("is-left", bounds.right + 120 > panel.ownerDocument.documentElement.clientWidth);
+  };
+  sub.hidden = true;
+  for (const [name, icon, handler] of options) {
+    const b = button(name, () => handler ? invoke(handler) : open());
+    const symbol = ui.getIcon(icon) || ui.getIcon("circle");
+    if (icon === "panel-top" || icon === "notebook-pen") {
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", icon === "panel-top" ? "M7 14h10m-3-3 3 3-3 3"
+        : "M4 5a2.5 2.5 0 0 1 5 0v14l-2.5 3L4 19ZM4 7h5m4-2h5m-5 5h8m-8 5h4m-4 5h7");
+      if (icon === "notebook-pen") symbol.replaceChildren();
+      symbol.append(path);
+    }
+    b.prepend(symbol);
+    if (!handler) {
+      b.append(ui.getIcon("chevron-right"));
+      b.onkeydown = e => {
+        if (e.key === "ArrowRight") { open(); sub.firstChild.focus(); }
+      };
+    }
+    b.onmouseenter = handler ? () => { sub.hidden = true; } : open;
+    panel.append(b);
+  }
+  panel.append(sub);
+  const { clientX: left, clientY: top } = event;
+  view.showFloatingPopup(panel, { left, right: left, top, bottom: top }, false, () => target.classList.remove("is-menu-open"));
+  target.classList.add("is-menu-open");
+  panel.firstChild.focus({ preventScroll: true });
+}
+
+function dayMenu(ui, item, day, event, source) {
+  if (source && ui.view && !ui.mobile) return contextActions(ui, item, day, event, source);
   const { habit, records } = item;
   const record = records[day];
   const options = [["记录日志", "notebook-pen", () => log(ui, habit, day, record)]];

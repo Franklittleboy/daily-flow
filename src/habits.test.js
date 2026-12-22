@@ -247,3 +247,21 @@ test("selecting the same habit day twice restores seven check-ins and keeps them
   assert.equal(state.day, null);
   assert.equal(checks().children.at(-1).label, "2025-12-27 打卡");
 });
+
+test("a custom completion message belongs to one habit and does not rewrite other definitions or logs", async () => {
+  const { store, writes } = vaultFixture();
+  const first = habit(), other = habit({ name: "散步" });
+  const a = store();
+  await a.open();
+  await a.save(first);
+  await a.save(other);
+  await a.record(first, first.start, undefined, done);
+  writes.length = 0;
+  await a.save({ ...first, motto: "坚持每一天" }, first);
+  const b = store();
+  await b.open();
+  assert.equal(b.items.find(i => i.habit.id === first.id).habit.motto, "坚持每一天");
+  assert.equal(b.items.find(i => i.habit.id === other.id).habit.motto, undefined);
+  assert.deepEqual(writes, ["DailyFlow/Habits/" + first.id + ".json"]);
+  assert.throws(() => validate({ ...first, motto: {} }), /完成寄语/);
+});
