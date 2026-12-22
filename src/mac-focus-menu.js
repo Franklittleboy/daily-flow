@@ -58,7 +58,7 @@ class MacFocusMenu {
         startedAt: session.startedAt,
         endedAt: session.endedAt,
         minutes: session.actualMinutes,
-        title: titles.get(session.taskId) || "自由专注"
+        title: titles.get(session.taskId) || session.allocations?.find(p => p.taskId === session.taskId)?.taskTitle || "自由专注"
       })).reverse();
       const sessions = records.filter(record => record.date === today);
       const todayMinutes = sessions.reduce((sum, session) => sum + session.minutes, 0);

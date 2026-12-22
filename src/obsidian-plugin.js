@@ -510,6 +510,7 @@ class DailyFlowView extends ItemView {
     }
     this.focusMode = this.plugin.data.activeFocus?.mode || "pomodoro";
     this.focusTaskId = this.plugin.data.activeFocus?.taskId || null;
+    if (this.focusTaskId?.startsWith("habit:")) this.focusTaskId = null;
     this.render();
   }
 
@@ -3756,7 +3757,7 @@ class DailyFlowView extends ItemView {
     const focus = this.plugin.focusTimer.snapshot(now);
     if (focus.activeFocus) {
       this.focusMode = focus.activeFocus.mode;
-      this.focusTaskId = focus.activeFocus.taskId;
+      this.focusTaskId = focus.activeFocus.taskId?.startsWith("habit:") ? null : focus.activeFocus.taskId;
     }
     return focus;
   }

@@ -225,8 +225,9 @@ class FocusTimerController {
       actualMinutes: Math.max(1, Math.round(activeSeconds(current, endedAt) / 60)),
       completed: Boolean(completed)
     };
-    if (current.allocations?.length) {
-      session.allocations = [...current.allocations];
+    // Habit names have no corresponding task file. Keep the title in the existing segment format.
+    if (current.allocations?.length || current.taskId?.startsWith("habit:")) {
+      session.allocations = [...(current.allocations || [])];
       const seconds = remainingSegmentSeconds(current, endedAt);
       if (seconds > 0) session.allocations.push({ taskId: current.taskId, taskTitle: current.taskTitle, seconds });
     }

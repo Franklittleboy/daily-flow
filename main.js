@@ -34497,8 +34497,8 @@ var require_focus_timer_controller = __commonJS({
           actualMinutes: Math.max(1, Math.round(activeSeconds(current, endedAt) / 60)),
           completed: Boolean(completed)
         };
-        if (current.allocations?.length) {
-          session.allocations = [...current.allocations];
+        if (current.allocations?.length || current.taskId?.startsWith("habit:")) {
+          session.allocations = [...current.allocations || []];
           const seconds = remainingSegmentSeconds(current, endedAt);
           if (seconds > 0) session.allocations.push({ taskId: current.taskId, taskTitle: current.taskTitle, seconds });
         }
@@ -35815,7 +35815,7 @@ var require_mac_focus_menu = __commonJS({
             startedAt: session.startedAt,
             endedAt: session.endedAt,
             minutes: session.actualMinutes,
-            title: titles.get(session.taskId) || "\u81EA\u7531\u4E13\u6CE8"
+            title: titles.get(session.taskId) || session.allocations?.find((p) => p.taskId === session.taskId)?.taskTitle || "\u81EA\u7531\u4E13\u6CE8"
           })).reverse();
           const sessions = records.filter((record) => record.date === today);
           const todayMinutes = sessions.reduce((sum, session) => sum + session.minutes, 0);
@@ -36745,6 +36745,7 @@ var DailyFlowView = class extends ItemView {
     }
     this.focusMode = this.plugin.data.activeFocus?.mode || "pomodoro";
     this.focusTaskId = this.plugin.data.activeFocus?.taskId || null;
+    if (this.focusTaskId?.startsWith("habit:")) this.focusTaskId = null;
     this.render();
   }
   async onClose() {
@@ -39814,7 +39815,7 @@ var DailyFlowView = class extends ItemView {
     const focus = this.plugin.focusTimer.snapshot(now);
     if (focus.activeFocus) {
       this.focusMode = focus.activeFocus.mode;
-      this.focusTaskId = focus.activeFocus.taskId;
+      this.focusTaskId = focus.activeFocus.taskId?.startsWith("habit:") ? null : focus.activeFocus.taskId;
     }
     return focus;
   }

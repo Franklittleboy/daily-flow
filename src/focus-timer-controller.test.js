@@ -238,3 +238,15 @@ test("cancelling or answering after another entry switches leaves the current ta
   await delayed;
   assert.equal(controller.snapshot().taskId, "b");
 });
+
+test("focus started from a habit keeps its name without a task file or an automatic check-in", async () => {
+  const { controller, sessions } = createController();
+  await controller.start({ mode: "stopwatch", taskId: "habit:reading", taskTitle: "读书" });
+  const session = await controller.end(true, at("2026-06-20T01:01:00.000Z"));
+  assert.deepEqual(session.allocations, [{ taskId: "habit:reading", taskTitle: "读书", seconds: 60 }]);
+  assert.deepEqual(sessions, [session]);
+  const core = require("./core");
+  const data = core.normalizeData(core.createFocusSession(core.createEmptyData(), session));
+  assert.equal(data.tasks.length, 0);
+  assert.equal([...core.focusMonthDetails(data, 2026, 5).values()][0][0].title, "读书");
+});
