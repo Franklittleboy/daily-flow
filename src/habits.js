@@ -21,6 +21,7 @@ function validDate(value) {
 
 function validate(h) {
   if (!h || !/^[a-zA-Z0-9-]+$/.test(h.id) || typeof h.name !== "string" || !h.name.trim()) throw Error("请填写习惯名称");
+  if (h.motto !== undefined && typeof h.motto !== "string") throw Error("请检查完成寄语");
   if (!validDate(h.start)) throw Error("请选择有效的开始日期");
   if (!["days", "weekly", "interval"].includes(h.frequency) || !Array.isArray(h.days) ||
       !h.days.length || !h.days.every(n => Number.isInteger(n) && n >= 0 && n <= 6) ||

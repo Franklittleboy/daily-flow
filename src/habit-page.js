@@ -7,10 +7,16 @@ const { bindTaskDrag } = require("./task-drag");
 function menu(ui, event, actions) {
   event.preventDefault();
   event.stopPropagation();
+  if (!ui.mobile && ui.view && actions.some(([, , action]) => Array.isArray(action))) {
+    return desktopMenu(ui, event, actions);
+  }
   const popup = new ui.Menu();
   for (const [title, icon, handler, active] of actions) {
     popup.addItem(item => {
-      item.setTitle(title).setIcon(icon).onClick(() => ui.run(handler));
+      item.setTitle(title).setIcon(icon).onClick(() => {
+        if (Array.isArray(handler)) menu(ui, new MouseEvent("click", event), handler);
+        else ui.run(handler);
+      });
       if (active !== undefined) item.setChecked(active);
     });
   }
@@ -33,10 +39,89 @@ function log(ui, habit, day, record) {
   });
 }
 
-function dayMenu(ui, item, day, event) {
+function focusOption(ui, habit) {
+  return ["开始专注", "circle-dot", [
+    ["番茄计时", "timer", () => ui.startFocus(habit, "pomodoro")],
+    ["正计时", "timer-reset", () => ui.startFocus(habit, "stopwatch")]
+  ]];
+}
+
+function contextActions(ui, item, day, event, source) {
+  const { habit, records } = item;
+  if (habit.archived) return;
+  const options = [
+    focusOption(ui, habit),
+    ["记录日志", "notebook-pen", () => log(ui, habit, day, records[day])],
+    ["跳过打卡", "panel-top", () => mark(ui, item, day, "skip")],
+    ["未完成", "x", () => mark(ui, item, day, "miss")]
+  ];
+  if (source === "calendar" || records[day]?.status) {
+    options.push(["重置", "rotate-cw", () => records[day]?.status && mark(ui, item, day, "reset")]);
+  }
+  menu(ui, event, options);
+}
+
+function desktopMenu(ui, event, options) {
+  const view = ui.view;
+  const panel = el("div", "dfh dfh-context");
+  const target = event.currentTarget;
+  const sub = el("div", "dfh-focus-sub");
+  const invoke = handler => {
+    view.closeFloatingPopup?.();
+    ui.run(handler);
+  };
+  sub.hidden = true;
+  for (const [name, icon, handler] of options) {
+    const nested = Array.isArray(handler);
+    const open = () => {
+      sub.hidden = !nested;
+      if (!nested) return;
+      sub.replaceChildren();
+      for (const [label, , action, active] of handler) {
+        const choice = button(label, () => invoke(action));
+        if (active) choice.append(ui.getIcon("check"));
+        sub.append(choice);
+      }
+      const bounds = panel.getBoundingClientRect();
+      const frame = panel.parentElement.getBoundingClientRect();
+      sub.style.top = Math.min(b.offsetTop - 4, frame.bottom - bounds.top - sub.offsetHeight - 6) + "px";
+      sub.classList.toggle("is-left", bounds.right + sub.offsetWidth > frame.right && bounds.left - frame.left >= sub.offsetWidth);
+    };
+    const b = button(name, () => nested ? open() : invoke(handler));
+    const symbol = ui.getIcon(icon) || ui.getIcon("circle");
+    if (icon === "panel-top" || icon === "notebook-pen") {
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", icon === "panel-top" ? "M7 14h10m-3-3 3 3-3 3"
+        : "M4 5a2.5 2.5 0 0 1 5 0v14l-2.5 3L4 19ZM4 7h5m4-2h5m-5 5h8m-8 5h4m-4 5h7");
+      if (icon === "notebook-pen") symbol.replaceChildren();
+      symbol.append(path);
+    }
+    b.prepend(symbol);
+    if (nested) {
+      b.append(ui.getIcon("chevron-right"));
+      b.onkeydown = e => {
+        if (e.key === "ArrowRight") { open(); sub.firstChild.focus(); }
+      };
+    }
+    b.onmouseenter = open;
+    panel.append(b);
+  }
+  panel.append(sub);
+  const { clientX: left, clientY: top } = event;
+  const anchored = event.type === "click" && target?.classList.contains("dfh-icon");
+  const anchor = anchored ? target : { left, right: left, top, bottom: top };
+  view.showFloatingPopup(panel, anchor, anchored, () => target?.classList.remove("is-menu-open"));
+  if (!panel.isConnected) return;
+  target?.classList.add("is-menu-open");
+  panel.firstChild.focus({ preventScroll: true });
+}
+
+function dayMenu(ui, item, day, event, source) {
+  if (source && ui.view && !ui.mobile) return contextActions(ui, item, day, event, source);
   const { habit, records } = item;
   const record = records[day];
   const options = [["记录日志", "notebook-pen", () => log(ui, habit, day, record)]];
+  if (ui.startFocus && !habit.archived) options.unshift(focusOption(ui, habit));
   if (habit.mode !== "once") {
     options.push(["修改完成量", "pencil", () =>
       quantity(ui, habit, record?.amount || habit.goal, value => mark(ui, item, day, "set", value))]);
@@ -98,12 +183,12 @@ function habitOptions(ui, item, detail, event) {
   const update = changes => ui.store.save({ ...h, ...changes }, h);
   const actions = [];
   if (!h.archived) actions.push(["编辑", "pencil", () => edit(ui, h, update)]);
+  if (event && ui.startFocus && !h.archived) actions.push(focusOption(ui, h));
   if (detail) {
-    const pos = { clientX: event.clientX, clientY: event.clientY };
-    actions.push(["打卡样式", "check-square", () => menu(ui, new MouseEvent("click", pos), [
+    actions.push(["打卡样式", "check-square", [
       ["对勾", "check", () => update({ style: "check" }), h.style === "check"],
       ["习惯图标", "smile", () => update({ style: "icon" }), h.style === "icon"]
-    ])]);
+    ]]);
   }
   actions.push([h.archived ? "取消归档" : "归档", "archive", () => update({ archived: h.archived ? null : today() })],
     ["删除", "trash-2", () => {

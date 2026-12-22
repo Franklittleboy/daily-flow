@@ -30892,6 +30892,7 @@ var require_habits = __commonJS({
     }
     function validate(h) {
       if (!h || !/^[a-zA-Z0-9-]+$/.test(h.id) || typeof h.name !== "string" || !h.name.trim()) throw Error("\u8BF7\u586B\u5199\u4E60\u60EF\u540D\u79F0");
+      if (h.motto !== void 0 && typeof h.motto !== "string") throw Error("\u8BF7\u68C0\u67E5\u5B8C\u6210\u5BC4\u8BED");
       if (!validDate(h.start)) throw Error("\u8BF7\u9009\u62E9\u6709\u6548\u7684\u5F00\u59CB\u65E5\u671F");
       if (!["days", "weekly", "interval"].includes(h.frequency) || !Array.isArray(h.days) || !h.days.length || !h.days.every((n) => Number.isInteger(n) && n >= 0 && n <= 6) || !Number.isInteger(h.weekly) || h.weekly < 1 || h.weekly > 7 || !Number.isInteger(h.interval) || h.interval < 1) throw Error("\u8BF7\u68C0\u67E5\u6253\u5361\u9891\u7387\uFF0C\u81F3\u5C11\u9009\u62E9\u4E00\u5929");
       if (!Number.isInteger(h.duration) || h.duration < 0) throw Error("\u8BF7\u68C0\u67E5\u575A\u6301\u5929\u6570");
@@ -31185,49 +31186,79 @@ var require_habit_dialogs = __commonJS({
   "src/habit-dialogs.js"(exports2, module2) {
     var { moodIcon } = require_habit_icons();
     var { groups, weekdays, newHabit, validate } = require_habits();
-    var icons = [
+    var art = [
       "smile",
       "sun",
       "book-open",
-      "coffee",
-      "bike",
+      "camera",
+      "dog",
       "glass-water",
       "moon",
       "languages",
-      "heart",
-      "music",
-      "apple",
-      "briefcase",
+      "hand-heart",
+      "cat",
+      "breakfast",
+      "squat",
       "book",
-      "cloud",
-      "calendar-days",
-      "droplets",
-      "footprints",
+      "speech",
+      "newspaper",
+      "rice",
+      "running",
       "pencil",
-      "list-checks",
+      "calendar-check",
       "star",
       "banana",
-      "umbrella",
+      "yoga",
       "notebook",
-      "hand-heart",
-      "smartphone",
+      "growth",
+      "film",
       "carrot",
-      "telescope",
+      "pushups",
       "banknote",
-      "mountain",
-      "tv",
-      "sunrise",
-      "dumbbell",
-      "bed",
-      "alarm-clock",
-      "dog",
-      "gift",
-      "waves",
-      "flower",
-      "shirt",
-      "trees"
+      "work",
+      "tv"
     ];
-    var colors = ["#98e589", "#ffcf63", "#90bdf5", "#79ded2", "#ffad78", "#87e5cd", "#91a2ff", "#9ac9f3", "#ff878e", "#eda7c6"];
+    var names = "\u7B11\u8138 \u592A\u9633 \u9605\u8BFB \u6444\u5F71 \u905B\u72D7 \u559D\u6C34 \u7761\u7720 \u5916\u8BED \u7231\u5FC3 \u732B\u54AA \u65E9\u9910 \u6DF1\u8E72 \u4E66\u672C \u6C9F\u901A \u65B0\u95FB \u5403\u996D \u8DD1\u6B65 \u5199\u4F5C \u65E5\u5386 \u661F\u661F \u9999\u8549 \u745C\u4F3D \u7B14\u8BB0 \u6210\u957F \u7535\u5F71 \u80E1\u841D\u535C \u4FEF\u5367\u6491 \u5B58\u94B1 \u5DE5\u4F5C \u7535\u89C6".split(" ");
+    var drawings = {
+      ice: ["\u51B0\u6DC7\u6DCB", "#f18bec", "M9 13H23L16 28Z", "#ffb456", "M7 13a3 3 0 0 1 2-3a7 7 0 0 1 14 0q5 5-2 5H10Z"],
+      stretch: ["\u62C9\u4F38", "#97e38b", "M11 11h5v8l10 4H10Z", "#4575e7", "M12 7a3 3 0 1 0 6 0a3 3 0 1 0-6 0M10 12h5l8 1v2h-8v5L7 24H4Z"],
+      checklist: ["\u6E05\u5355", "#7cc4fa", "M7 6h18v21H7Z", "#fff", "M11 4h10v3H11ZM10 11h12v1H10ZM10 15h12v1H10ZM10 19h9v1h-9Z", "#739af6"],
+      eyes: ["\u62A4\u773C", "#d9ea5b", "M4 16Q16 1 28 16Q16 31 4 16Z", "#fff", "M10 16a6 6 0 1 0 12 0a6 6 0 1 0-12 0", "#5395f7"],
+      paint: ["\u7ED8\u753B", "#6f81ed", "M6 9Q20-1 27 16Q29 25 22 23Q20 16 13 22L5 19L15 15Z", "#fff273", "M10 10a2 2 0 1 0 4 0a2 2 0 1 0-4 0", "#6f81ed"],
+      candy: ["\u7CD6\u679C", "#f18bec", "M15 12h2v16h-2ZM8 12a8 8 0 1 0 16 0a8 8 0 1 0-16 0", "#fff", "M16 12Q20 7 16 4Q14 4 12 5ZM16 12Q21 16 24 12L23 8ZM16 12Q12 17 16 20L20 19ZM16 12Q11 8 8 12L9 16Z", "#ff9845"],
+      swim: ["\u6E38\u6CF3", "#7cc4fa", "M16 14a3 3 0 1 0 6 0a3 3 0 1 0-6 0M7 18l5-3-2-5 8-5 1 2-6 5 4 7ZM4 21q3-4 6-1q3 2 6 0q3-3 6 0q3 2 6 0v3H4Z", "#fff"],
+      health: ["\u5065\u5EB7", "#ff9bac", "M5 11q0-7 8-5q7 4 0 11l-6 7-4-4 4-4Q5 14 5 11", "#fff", "M11 14Q3 7 11 9Q18 7 11 14M17 22l6-10q6 1 4 6l-6 9Z", "#f45697"],
+      teeth: ["\u5237\u7259", "#7cc4fa", "M6 11Q6 5 12 6L16 7L20 6Q28 5 25 15L22 24Q20 30 18 23Q16 15 14 23Q12 30 10 24Z", "#fff"],
+      walk: ["\u6B65\u884C", "#97e38b", "M13 14h5l4 12h-3l-4-7-5 7H7Z", "#4879eb", "M14 7a3 3 0 1 0 6 0a3 3 0 1 0-6 0M13 11h5l6 5-1 2-6-3v3h-5l1-4-4 5-2-1Z"]
+    };
+    var extra = {
+      coffee: "\u2615",
+      bike: "\u{1F6B2}",
+      heart: "\u2764\uFE0F",
+      music: "\u{1F3B5}",
+      apple: "\u{1F34E}",
+      briefcase: "\u{1F4BC}",
+      cloud: "\u2601\uFE0F",
+      "calendar-days": "\u{1F4C5}",
+      droplets: "\u{1F4A7}",
+      footprints: "\u{1F463}",
+      "list-checks": "\u2705",
+      umbrella: "\u2602\uFE0F",
+      smartphone: "\u{1F4F1}",
+      telescope: "\u{1F52D}",
+      mountain: "\u26F0\uFE0F",
+      sunrise: "\u{1F305}",
+      dumbbell: "\u{1F3CB}\uFE0F",
+      bed: "\u{1F6CF}\uFE0F",
+      "alarm-clock": "\u23F0",
+      gift: "\u{1F381}",
+      waves: "\u{1F30A}",
+      flower: "\u{1F338}",
+      shirt: "\u{1F455}",
+      trees: "\u{1F333}"
+    };
+    var colors = ["#97e38b", "#fee068", "#7cc4fa", "#9fefed", "#fdb368", "#80f3cd", "#6f81ed", "#ff8585", "#ff9bac", "#f18bec"];
+    var paletteColors = "012345627880302241290977641137".split("").map((n) => colors[n]);
     var moods = ["laugh", "smile", "meh", "frown", "angry"];
     var moodNames = ["\u5F00\u5FC3", "\u6109\u5FEB", "\u4E00\u822C", "\u96BE\u8FC7", "\u751F\u6C14"];
     function element(tag, cls, text) {
@@ -31256,7 +31287,27 @@ var require_habit_dialogs = __commonJS({
       const el = element("span", "dfh-badge");
       el.style.backgroundColor = habit.color;
       if (habit.letter) el.textContent = habit.letter;
-      else el.append(getIcon2(habit.icon) || getIcon2("smile"));
+      else {
+        const i = art.indexOf(habit.icon);
+        if (i >= 0) {
+          el.classList.add("dfh-art");
+          el.style.backgroundPosition = i % 10 * 100 / 9 + "% " + Math.floor(i / 10) * 50 + "%";
+        } else if (Object.hasOwn(drawings, habit.icon)) {
+          const [, , base, fill, detail, accent = "white"] = drawings[habit.icon];
+          const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+          svg.setAttribute("viewBox", "0 0 32 32");
+          svg.style.width = svg.style.height = "100%";
+          for (const [d, color] of [[base, fill], [detail, accent]]) {
+            if (!d) continue;
+            const path = document.createElementNS(svg.namespaceURI, "path");
+            path.setAttribute("d", d);
+            path.setAttribute("fill", color);
+            svg.append(path);
+          }
+          el.append(svg);
+        } else if (Object.hasOwn(extra, habit.icon)) el.textContent = extra[habit.icon];
+        else el.append(getIcon2(habit.icon) || getIcon2("smile"));
+      }
       return el;
     }
     function field(type, value, label) {
@@ -31318,6 +31369,147 @@ var require_habit_dialogs = __commonJS({
       modal.open();
       return body;
     }
+    function picker(body, anchor, cls, fill) {
+      body.querySelector(".dfh-picker")?.remove();
+      const panel = element("div", "dfh-picker " + cls);
+      panel.setAttribute("role", "dialog");
+      const close = () => {
+        panel.remove();
+        anchor.setAttribute("aria-expanded", "false");
+        anchor.focus();
+      };
+      const apply = fill(panel);
+      const actions = element("div", "dfh-actions");
+      actions.append(button("\u53D6\u6D88", close), button("\u786E\u5B9A", () => {
+        if (apply() !== false) close();
+      }, "mod-cta"));
+      panel.append(actions);
+      body.append(panel);
+      anchor.setAttribute("aria-expanded", "true");
+      panel.onkeydown = (e) => {
+        if (e.key === "Escape" || e.key === "Enter" && e.target.tagName === "INPUT") {
+          e.stopPropagation();
+          e.preventDefault();
+          if (e.key === "Escape") close();
+          else actions.lastChild.click();
+        }
+      };
+      if (panel.showPopover) {
+        panel.popover = "auto";
+        panel.ontoggle = (e) => {
+          if (e.newState === "closed") {
+            panel.remove();
+            anchor.setAttribute("aria-expanded", "false");
+          }
+        };
+        panel.showPopover();
+        const rect = anchor.getBoundingClientRect();
+        const win = body.ownerDocument.defaultView;
+        panel.style.left = Math.max(6, Math.min(rect.left, win.innerWidth - panel.offsetWidth - 6)) + "px";
+        const top = rect.bottom + 3;
+        panel.style.top = Math.max(6, Math.min(top, win.innerHeight - panel.offsetHeight - 6)) + "px";
+      }
+      panel.querySelector("button")?.focus({ preventScroll: true });
+    }
+    function iconPicker(ui, body, anchor, h, update) {
+      picker(body, anchor, "dfh-icon-picker", (panel) => {
+        const draft = { ...h };
+        const tabs = element("div", "dfh-icon-tabs");
+        const grid = element("div", "dfh-palette");
+        const text = element("div", "dfh-letter");
+        const letter = field("text", h.letter || "", "\u6587\u5B57\u56FE\u6807");
+        letter.placeholder = "\u6587";
+        const color = field("color", h.color, "\u80CC\u666F\u8272");
+        text.append(letter, color);
+        const preview = button("\u56FE\u6848", () => change(false), "dfh-avatar", "");
+        const type = button("\u6587\u5B57\u56FE\u6807", () => change(true), "dfh-avatar", "\u6587");
+        const refresh = () => {
+          preview.replaceChildren(badge(ui.getIcon, { ...draft, letter: "" }));
+          preview.style.setProperty("--choice-color", draft.color);
+          for (const choice of grid.children) choice.setAttribute("aria-pressed", choice.dataset.icon === draft.icon);
+          type.textContent = Array.from(letter.value.trim())[0] || "\u6587";
+          type.style.color = letter.value ? color.value : "";
+        };
+        function change(toText) {
+          grid.hidden = toText;
+          text.hidden = !toText;
+          preview.setAttribute("aria-pressed", !toText);
+          type.setAttribute("aria-pressed", toText);
+          if (toText) letter.focus();
+        }
+        letter.oninput = color.oninput = refresh;
+        tabs.append(preview, type);
+        panel.append(tabs, grid, text);
+        [...art, ...Object.keys(drawings), ...Object.keys(extra)].forEach((icon, i) => {
+          const bg = paletteColors[i] || drawings[icon]?.[1] || colors[i % colors.length];
+          const choice = button(names[i] || drawings[icon]?.[0] || extra[icon], () => {
+            draft.icon = icon;
+            draft.color = bg;
+            refresh();
+          }, "dfh-avatar", "");
+          choice.dataset.icon = icon;
+          choice.style.setProperty("--choice-color", bg);
+          choice.append(badge(ui.getIcon, { icon, color: bg }));
+          grid.append(choice);
+        });
+        change(Boolean(h.letter));
+        refresh();
+        return () => {
+          const first = Array.from(letter.value.trim())[0];
+          if (grid.hidden && !first) {
+            letter.focus();
+            return false;
+          }
+          h.icon = draft.icon;
+          h.color = grid.hidden ? color.value : draft.color;
+          h.letter = grid.hidden ? first : "";
+          update();
+        };
+      });
+    }
+    function startPicker(ui, body, anchor, initial, save) {
+      const core2 = require_core();
+      picker(body, anchor, "dfh-start-picker", (panel) => {
+        let selected = initial;
+        let month = core2.parseLocalDate(initial);
+        const header = element("div", "dfh-picker-month");
+        const caption = element("strong");
+        const grid = element("div", "dfh-picker-grid");
+        const draw = () => {
+          const y = month.getFullYear(), m = month.getMonth();
+          caption.textContent = y + "\u5E74" + (m + 1) + "\u6708";
+          grid.replaceChildren();
+          const first = core2.startOfWeek(new Date(y, m, 1), ui.weekStart);
+          for (let i = 0; i < 7; i++) grid.append(element("span", "", weekdays[(first.getDay() + i) % 7]));
+          for (let i = 0; i < 42; i++) {
+            const d = core2.addDays(first, i);
+            const day = core2.formatLocalDate(d);
+            const b = button(day, () => {
+              selected = day;
+              month = d;
+              draw();
+            }, "", d.getDate());
+            const note = element("small", "", core2.formatLunarDay(day));
+            ui.subscriptions?.decorate(b, day, note);
+            b.append(note);
+            b.setAttribute("aria-pressed", day === selected);
+            b.classList.toggle("is-muted", d.getMonth() !== m);
+            grid.append(b);
+          }
+        };
+        header.append(caption);
+        for (const [step, icon, label] of [[-1, "chevron-left", "\u4E0A\u4E2A\u6708"], [0, "circle", "\u4ECA\u5929"], [1, "chevron-right", "\u4E0B\u4E2A\u6708"]]) {
+          header.append(iconButton(ui.getIcon, icon, label, () => {
+            month = step ? new Date(month.getFullYear(), month.getMonth() + step, 1) : /* @__PURE__ */ new Date();
+            if (!step) selected = core2.formatLocalDate(month);
+            draw();
+          }));
+        }
+        panel.append(header, grid);
+        draw();
+        return () => save(selected);
+      });
+    }
     function edit(ui, original, onSave) {
       const h = original ? { ...original, days: [...original.days] } : newHabit();
       const body = dialog(ui, original ? "\u7F16\u8F91\u4E60\u60EF" : "\u6DFB\u52A0\u4E60\u60EF", async () => {
@@ -31325,7 +31517,7 @@ var require_habit_dialogs = __commonJS({
         const once = mode.value === "once";
         Object.assign(h, {
           name: name.value.trim(),
-          start: start.value,
+          start: startDate,
           frequency: frequency.value,
           interval: +interval.value,
           weekly: +weekly.value,
@@ -31338,46 +31530,19 @@ var require_habit_dialogs = __commonJS({
           reminders: [...new Set(reminders)].sort(),
           autoLog: log.checked
         });
+        if (motto.value.trim() && motto.value.trim() !== "\u81EA\u5F8B\u7ED9\u6211\u81EA\u7531") h.motto = motto.value.trim();
+        else delete h.motto;
         validate(h);
         await onSave(h);
       });
       const name = field("text", h.name, "\u4E60\u60EF\u540D\u79F0");
       name.placeholder = "\u6BCF\u5929\u8FDB\u6B65\u4E00\u70B9\u70B9";
       name.required = true;
-      const palette = element("div", "dfh-palette");
-      palette.hidden = true;
-      const avatar = button("\u9009\u62E9\u4E60\u60EF\u56FE\u6807", () => {
-        palette.hidden = !palette.hidden;
-      }, "dfh-avatar", "");
-      const update = () => avatar.replaceChildren(badge(ui.getIcon, h));
+      const avatar = button("\u9009\u62E9\u4E60\u60EF\u56FE\u6807", () => iconPicker(ui, body, avatar, h, update), "dfh-avatar dfh-edit-icon", "");
+      const update = () => avatar.replaceChildren(badge(ui.getIcon, h), ui.getIcon("pencil"));
       update();
       const header = row(body, "", name);
       header.firstChild.append(avatar);
-      const letter = field("text", h.letter || "", "\u6587\u5B57\u56FE\u6807");
-      letter.placeholder = "\u6587";
-      letter.maxLength = 2;
-      letter.oninput = () => {
-        h.letter = Array.from(letter.value.trim())[0];
-        update();
-      };
-      const color = field("color", h.color, "\u80CC\u666F\u8272");
-      color.oninput = () => {
-        h.color = color.value;
-        update();
-      };
-      palette.append(letter, color);
-      icons.forEach((icon, i) => {
-        const choice2 = button(icon, () => {
-          h.icon = icon;
-          h.letter = letter.value = "";
-          color.value = h.color = colors[i % colors.length];
-          update();
-          palette.hidden = true;
-        }, "dfh-avatar", "");
-        choice2.append(badge(ui.getIcon, { icon, color: colors[i % colors.length] }));
-        palette.append(choice2);
-      });
-      body.append(palette);
       const frequency = select([["days", "\u6309\u5929"], ["weekly", "\u6309\u5468"], ["interval", "\u6309\u65F6\u95F4\u95F4\u9694"]], h.frequency, "\u9891\u7387");
       const interval = field("number", h.interval, "\u95F4\u9694\u5929\u6570");
       interval.step = interval.min = "1";
@@ -31422,8 +31587,13 @@ var require_habit_dialogs = __commonJS({
         increment.hidden = step.disabled = mode.value !== "auto";
       };
       mode.onchange();
-      const start = field("date", h.start, "\u5F00\u59CB\u65E5\u671F");
-      start.required = true;
+      let startDate = h.start;
+      const start = button("\u5F00\u59CB\u65E5\u671F", () => startPicker(ui, body, start, startDate, setDate), "dfh-choice", "");
+      function setDate(day) {
+        startDate = day;
+        start.replaceChildren(day.replace("-", "\u5E74").replace("-", "\u6708") + "\u65E5", ui.getIcon("chevron-down"));
+      }
+      setDate(startDate);
       row(body, "\u5F00\u59CB\u65E5\u671F", start);
       const presets = [0, 7, 21, 30, 100, 365];
       const duration = select(
@@ -31440,6 +31610,9 @@ var require_habit_dialogs = __commonJS({
       row(body, "\u575A\u6301\u5929\u6570", duration, custom).title = "\u7D2F\u8BA1\u6253\u5361\u8FBE\u5230\u76EE\u6807\u5929\u6570\u540E\u505C\u6B62\u63D0\u9192\uFF0C\u4FDD\u7559\u8BB0\u5F55";
       const group = select(groups.map((g) => [g, g]), h.group, "\u6240\u5C5E\u5206\u7EC4");
       row(body, "\u6240\u5C5E\u5206\u7EC4", group);
+      const motto = field("text", h.motto || "\u81EA\u5F8B\u7ED9\u6211\u81EA\u7531", "\u5B8C\u6210\u5BC4\u8BED");
+      motto.placeholder = "\u81EA\u5F8B\u7ED9\u6211\u81EA\u7531";
+      row(body, "\u5B8C\u6210\u5BC4\u8BED", motto);
       const times = element("div", "dfh-times");
       const add = iconButton(ui.getIcon, "plus", "\u6DFB\u52A0\u63D0\u9192", () => addTime("09:00"));
       function addTime(value) {
@@ -31942,10 +32115,16 @@ var require_habit_page = __commonJS({
     function menu(ui, event, actions) {
       event.preventDefault();
       event.stopPropagation();
+      if (!ui.mobile && ui.view && actions.some(([, , action]) => Array.isArray(action))) {
+        return desktopMenu(ui, event, actions);
+      }
       const popup = new ui.Menu();
       for (const [title, icon, handler, active] of actions) {
         popup.addItem((item) => {
-          item.setTitle(title).setIcon(icon).onClick(() => ui.run(handler));
+          item.setTitle(title).setIcon(icon).onClick(() => {
+            if (Array.isArray(handler)) menu(ui, new MouseEvent("click", event), handler);
+            else ui.run(handler);
+          });
           if (active !== void 0) item.setChecked(active);
         });
       }
@@ -31965,10 +32144,88 @@ var require_habit_page = __commonJS({
         return ui.store.record(habit, day, record, next);
       });
     }
-    function dayMenu(ui, item, day, event) {
+    function focusOption(ui, habit) {
+      return ["\u5F00\u59CB\u4E13\u6CE8", "circle-dot", [
+        ["\u756A\u8304\u8BA1\u65F6", "timer", () => ui.startFocus(habit, "pomodoro")],
+        ["\u6B63\u8BA1\u65F6", "timer-reset", () => ui.startFocus(habit, "stopwatch")]
+      ]];
+    }
+    function contextActions(ui, item, day, event, source) {
+      const { habit, records } = item;
+      if (habit.archived) return;
+      const options = [
+        focusOption(ui, habit),
+        ["\u8BB0\u5F55\u65E5\u5FD7", "notebook-pen", () => log(ui, habit, day, records[day])],
+        ["\u8DF3\u8FC7\u6253\u5361", "panel-top", () => mark(ui, item, day, "skip")],
+        ["\u672A\u5B8C\u6210", "x", () => mark(ui, item, day, "miss")]
+      ];
+      if (source === "calendar" || records[day]?.status) {
+        options.push(["\u91CD\u7F6E", "rotate-cw", () => records[day]?.status && mark(ui, item, day, "reset")]);
+      }
+      menu(ui, event, options);
+    }
+    function desktopMenu(ui, event, options) {
+      const view = ui.view;
+      const panel = el("div", "dfh dfh-context");
+      const target = event.currentTarget;
+      const sub = el("div", "dfh-focus-sub");
+      const invoke = (handler) => {
+        view.closeFloatingPopup?.();
+        ui.run(handler);
+      };
+      sub.hidden = true;
+      for (const [name, icon, handler] of options) {
+        const nested = Array.isArray(handler);
+        const open = () => {
+          sub.hidden = !nested;
+          if (!nested) return;
+          sub.replaceChildren();
+          for (const [label, , action, active] of handler) {
+            const choice = button(label, () => invoke(action));
+            if (active) choice.append(ui.getIcon("check"));
+            sub.append(choice);
+          }
+          const bounds = panel.getBoundingClientRect();
+          const frame = panel.parentElement.getBoundingClientRect();
+          sub.style.top = Math.min(b.offsetTop - 4, frame.bottom - bounds.top - sub.offsetHeight - 6) + "px";
+          sub.classList.toggle("is-left", bounds.right + sub.offsetWidth > frame.right && bounds.left - frame.left >= sub.offsetWidth);
+        };
+        const b = button(name, () => nested ? open() : invoke(handler));
+        const symbol = ui.getIcon(icon) || ui.getIcon("circle");
+        if (icon === "panel-top" || icon === "notebook-pen") {
+          const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+          path.setAttribute("d", icon === "panel-top" ? "M7 14h10m-3-3 3 3-3 3" : "M4 5a2.5 2.5 0 0 1 5 0v14l-2.5 3L4 19ZM4 7h5m4-2h5m-5 5h8m-8 5h4m-4 5h7");
+          if (icon === "notebook-pen") symbol.replaceChildren();
+          symbol.append(path);
+        }
+        b.prepend(symbol);
+        if (nested) {
+          b.append(ui.getIcon("chevron-right"));
+          b.onkeydown = (e) => {
+            if (e.key === "ArrowRight") {
+              open();
+              sub.firstChild.focus();
+            }
+          };
+        }
+        b.onmouseenter = open;
+        panel.append(b);
+      }
+      panel.append(sub);
+      const { clientX: left, clientY: top } = event;
+      const anchored = event.type === "click" && target?.classList.contains("dfh-icon");
+      const anchor = anchored ? target : { left, right: left, top, bottom: top };
+      view.showFloatingPopup(panel, anchor, anchored, () => target?.classList.remove("is-menu-open"));
+      if (!panel.isConnected) return;
+      target?.classList.add("is-menu-open");
+      panel.firstChild.focus({ preventScroll: true });
+    }
+    function dayMenu(ui, item, day, event, source) {
+      if (source && ui.view && !ui.mobile) return contextActions(ui, item, day, event, source);
       const { habit, records } = item;
       const record = records[day];
       const options = [["\u8BB0\u5F55\u65E5\u5FD7", "notebook-pen", () => log(ui, habit, day, record)]];
+      if (ui.startFocus && !habit.archived) options.unshift(focusOption(ui, habit));
       if (habit.mode !== "once") {
         options.push(["\u4FEE\u6539\u5B8C\u6210\u91CF", "pencil", () => quantity(ui, habit, record?.amount || habit.goal, (value) => mark(ui, item, day, "set", value))]);
       }
@@ -32031,12 +32288,12 @@ var require_habit_page = __commonJS({
       const update = (changes) => ui.store.save({ ...h, ...changes }, h);
       const actions = [];
       if (!h.archived) actions.push(["\u7F16\u8F91", "pencil", () => edit(ui, h, update)]);
+      if (event && ui.startFocus && !h.archived) actions.push(focusOption(ui, h));
       if (detail) {
-        const pos = { clientX: event.clientX, clientY: event.clientY };
-        actions.push(["\u6253\u5361\u6837\u5F0F", "check-square", () => menu(ui, new MouseEvent("click", pos), [
+        actions.push(["\u6253\u5361\u6837\u5F0F", "check-square", [
           ["\u5BF9\u52FE", "check", () => update({ style: "check" }), h.style === "check"],
           ["\u4E60\u60EF\u56FE\u6807", "smile", () => update({ style: "icon" }), h.style === "icon"]
-        ])]);
+        ]]);
       }
       actions.push(
         [h.archived ? "\u53D6\u6D88\u5F52\u6863" : "\u5F52\u6863", "archive", () => update({ archived: h.archived ? null : today() })],
@@ -37177,6 +37434,15 @@ var DailyFlowView = class extends ItemView {
       getIcon,
       Modal,
       Menu,
+      view: this,
+      mobile: Platform.isMobile,
+      subscriptions: this.plugin.subscriptions,
+      startFocus: async (habit, mode) => {
+        const timer = this.plugin.focusTimer;
+        if (timer.snapshot().activeFocus) return new Notice("\u5DF2\u6709\u4E13\u6CE8\u6B63\u5728\u8FDB\u884C\uFF0C\u8BF7\u5148\u7ED3\u675F\u672C\u6B21\u4E13\u6CE8\u3002");
+        await timer.start({ mode, taskId: "habit:" + habit.id, taskTitle: habit.name });
+        new Notice((mode === "pomodoro" ? "\u5DF2\u5F00\u59CB\u756A\u8304\u8BA1\u65F6 \xB7 " : "\u5DF2\u5F00\u59CB\u6B63\u8BA1\u65F6 \xB7 ") + habit.name);
+      },
       weekStart: this.plugin.data.settings.weekStartsOn,
       run: (handler) => Promise.resolve().then(handler).catch((error) => new Notice("\u4E60\u60EF\u64CD\u4F5C\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u6587\u4EF6\u6216\u540C\u6B65\u72B6\u6001\u3002" + error.message, 8e3))
     };
