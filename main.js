@@ -31625,6 +31625,312 @@ var require_task_drag = __commonJS({
   }
 });
 
+// src/habit-mobile.js
+var require_habit_mobile = __commonJS({
+  "src/habit-mobile.js"(exports2, module2) {
+    var { element: el, button, iconButton, badge } = require_habit_dialogs();
+    var { checked, shift, summary } = require_habits();
+    function blocks(done) {
+      const ns = "http://www.w3.org/2000/svg";
+      const svg = document.createElementNS(ns, "svg");
+      svg.setAttribute("viewBox", "0 0 400 240");
+      svg.setAttribute("aria-hidden", "true");
+      function shape(parent, tag, attrs) {
+        const node = document.createElementNS(ns, tag);
+        for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+        parent.append(node);
+        return node;
+      }
+      shape(svg, "path", { d: "M0 124H183L172 243H0Z", fill: "#243e94", opacity: 0.26 });
+      function brick(x, y, top, left, right, studs = true) {
+        const g = shape(svg, "g", { transform: "translate(" + x + " " + y + ")" });
+        shape(g, "path", { d: "M0 29L58 0L116 29L58 58Z", fill: top });
+        shape(g, "path", { d: "M0 29L58 58V96L0 67Z", fill: left });
+        shape(g, "path", { d: "M58 58L116 29V67L58 96Z", fill: right });
+        if (studs) for (const [cx, cy] of [[58, 12], [31, 26], [85, 26], [58, 40]]) {
+          const stud = shape(g, "g", { transform: "translate(" + cx + " " + cy + ")" });
+          shape(stud, "path", { d: "M-11 -4V4a11 5 0 0 0 22 0V-4Z", fill: left });
+          shape(stud, "ellipse", { cx: 0, cy: -4, rx: 11, ry: 5, fill: top });
+        }
+        return g;
+      }
+      brick(171, 119, "#50df71", "#23c954", "#2cda57");
+      brick(114, 147, "#ff7770", "#ce5354", "#ff5c5f", false);
+      brick(114, 109, "#ffd267", "#eba911", "#ffc645");
+      if (done) {
+        const face = brick(139, 59, "#67aaff", "#4c91ea", "#559cfa");
+        face.classList.add("dfh-final-block");
+        shape(face, "path", { d: "M77 58v2m20-11v2M72 69Q89 78 105 55", stroke: "#3473c3", "stroke-width": 3, "stroke-linecap": "round", fill: "none" });
+        for (const [x, y, color, w] of [
+          [98, 21, "#ff70db", 13],
+          [217, 30, "#ff5855", 5],
+          [84, 112, "#2de26a", 6],
+          [307, 113, "#ffd467", 3],
+          [254, 250, "#fd64df", 5],
+          [305, 237, "#ffd467", 9],
+          [73, 273, "#31eb56", 11],
+          [234, 249, "#8beafa", 2]
+        ]) {
+          shape(svg, "path", {
+            d: "M" + x + " " + y + "l" + (w > 6 ? w + " " + (x < 90 ? -w : w) : "0 0"),
+            "stroke-width": w > 6 ? 6 : 2 * w,
+            stroke: color,
+            "stroke-linecap": "round"
+          });
+        }
+      }
+      return svg;
+    }
+    function swipeCheck(ui, commit) {
+      const track = button("\u5411\u53F3\u6ED1\u52A8\u6253\u5361", (event) => {
+        if (event.detail === 0) commit(event);
+      }, "dfh-swipe", "");
+      const knob = el("span", "dfh-knob");
+      knob.append(ui.getIcon("check"));
+      track.append(knob);
+      let drag;
+      track.onpointerdown = (e) => {
+        if (!e.isPrimary || e.button !== 0 || drag) return;
+        const limit = track.clientWidth - knob.offsetWidth;
+        if (limit <= 0 || e.clientX > track.getBoundingClientRect().left + knob.offsetWidth + 8) return;
+        track.setPointerCapture(e.pointerId);
+        drag = { x: e.clientX, y: e.clientY, id: e.pointerId, limit };
+        track.classList.add("is-dragging");
+      };
+      const reset = () => {
+        drag = null;
+        track.classList.remove("is-dragging");
+        knob.style.transform = "";
+      };
+      track.onpointermove = (e) => {
+        if (!drag || drag.id !== e.pointerId) return;
+        const dx = e.clientX - drag.x;
+        if (Math.abs(e.clientY - drag.y) > Math.max(12, dx)) return reset();
+        knob.style.transform = "translateX(" + Math.min(drag.limit, Math.max(0, dx)) + "px)";
+      };
+      track.onpointercancel = track.onlostpointercapture = reset;
+      track.onpointerup = (e) => {
+        if (!drag || drag.id !== e.pointerId) return;
+        const finish = e.clientX - drag.x >= drag.limit * 0.8 && Math.abs(e.clientY - drag.y) < drag.limit * 0.6;
+        reset();
+        if (finish) commit(e);
+      };
+      return track;
+    }
+    function front(ui, item, state, check, up) {
+      const { habit: h, records, stats } = item;
+      const day = state.day || ui.now;
+      const record = records[day];
+      const done = checked(record);
+      const page = el("div", "dfh-front");
+      const art = el("div", "dfh-blocks");
+      art.append(blocks(done));
+      const info = el("div", "dfh-front-info");
+      info.append(el("div", "dfh-front-name", h.name));
+      if (day !== ui.now) info.append(el("small", "", day));
+      if (h.mode !== "once") {
+        const amount = record?.amount || 0;
+        const progress = el("div", "dfh-front-progress", amount + " / " + h.goal + " " + h.unit);
+        const track = el("div");
+        const fill = el("div");
+        fill.style.width = Math.min(100, amount / h.goal * 100) + "%";
+        track.append(fill);
+        progress.append(track);
+        info.append(progress);
+      }
+      const action = el("div", "dfh-front-action");
+      if (done) {
+        page.append(el("div", "dfh-stamp", "\u5DF2\u5B8C\u6210"));
+        const totals = el("div", "dfh-results");
+        for (const [label, value] of [["\u603B\u6253\u5361", stats.total], ["\u6700\u9AD8\u8FDE\u7EED", stats.longest], ["\u5F53\u524D\u8FDE\u7EED", stats.streak]]) {
+          const stat = el("div");
+          stat.append(el("strong", "", value), label);
+          totals.append(stat);
+        }
+        totals.append(el("div", "dfh-motto", h.motto || "\u81EA\u5F8B\u7ED9\u6211\u81EA\u7531"));
+        action.append(totals);
+      } else if (h.archived || !stats.due(day)) {
+        action.append(el("span", "", h.archived ? "\u5DF2\u5F52\u6863" : "\u5F53\u5929\u65E0\u9700\u6253\u5361"));
+      } else if (["skip", "miss"].includes(record?.status)) {
+        action.append(button(record.status === "skip" ? "\u5DF2\u8DF3\u8FC7" : "\u672A\u5B8C\u6210", check));
+      } else {
+        action.append(swipeCheck(ui, check));
+      }
+      page.append(art, info, action, iconButton(ui.getIcon, "chevron-up", "\u67E5\u770B\u6253\u5361\u6570\u636E", up, "dfh-up"));
+      return page;
+    }
+    function mobileMenu(ui, root, actions) {
+      const layer = el("div", "dfh-mobile-overlay");
+      const panel = el("div", "dfh-mobile-menu");
+      const close = () => layer.remove();
+      layer.onclick = close;
+      layer.onkeydown = (e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          close();
+        }
+      };
+      function populate(options) {
+        panel.replaceChildren();
+        for (const [name, icon, handler] of options) {
+          const b = button(name, () => {
+            if (!handler) {
+              populate([
+                ["\u756A\u8304\u8BA1\u65F6", "timer", () => ui.startFocus(actions.habit, "pomodoro")],
+                ["\u6B63\u8BA1\u65F6", "timer-reset", () => ui.startFocus(actions.habit, "stopwatch")]
+              ]);
+            } else {
+              close();
+              ui.run(handler);
+            }
+          });
+          b.prepend(ui.getIcon(icon) || ui.getIcon("circle"));
+          panel.append(b);
+        }
+      }
+      populate(actions.options);
+      layer.append(panel);
+      root.append(layer);
+      panel.firstChild.focus({ preventScroll: true });
+    }
+    function annualData(item, year, now, weekStart) {
+      const start = year + "-01-01";
+      const end = year + "-12-31";
+      const records = {};
+      let amount = 0;
+      const days = [];
+      for (let day = start; day <= end; day = shift(day, 1)) {
+        const record = item.records[day];
+        const available = day <= now && day >= item.habit.start && (!item.habit.archived || day <= item.habit.archived);
+        if (record && day <= now) {
+          records[day] = record;
+          amount += record.amount || 0;
+        }
+        days.push({ day, done: checked(records[day]), available });
+      }
+      const stats = summary(item.habit, records, now < end ? now : end, weekStart);
+      return { days, count: stats.total, longest: stats.longest, amount: Number(amount.toFixed(6)) };
+    }
+    function yearPanel(ui, root, item, initialYear) {
+      let year = initialYear;
+      const overlay = el("div", "dfh-mobile-overlay dfh-year-overlay");
+      const sheet = el("section", "dfh-year");
+      sheet.setAttribute("role", "dialog");
+      sheet.setAttribute("aria-label", "\u66F4\u591A");
+      const head = el("div", "dfh-year-heading", "\u66F4\u591A");
+      const close = () => overlay.remove();
+      const back = iconButton(ui.getIcon, "x", "\u5173\u95ED\u5E74\u5EA6\u7EDF\u8BA1", close);
+      head.prepend(back);
+      const card = el("div", "dfh-card dfh-year-card");
+      const draw = () => {
+        const data = annualData(item, year, ui.now, ui.weekStart);
+        const controls = el("div", "dfh-month");
+        controls.append(
+          iconButton(ui.getIcon, "chevron-left", "\u4E0A\u4E00\u5E74", () => {
+            year--;
+            draw();
+          }),
+          String(year),
+          iconButton(ui.getIcon, "chevron-right", "\u4E0B\u4E00\u5E74", () => {
+            year++;
+            draw();
+          })
+        );
+        const name = el("div", "dfh-year-name");
+        name.append(badge(ui.getIcon, item.habit), item.habit.name);
+        const grid = el("div", "dfh-heatmap");
+        for (const month of [1, 4, 7, 10]) {
+          const label = el("span", "", month + "\u6708");
+          const index = data.days.findIndex((d) => d.day.endsWith("-" + String(month).padStart(2, "0") + "-01"));
+          label.style.gridArea = "1 / " + (Math.floor(index / 14) + 1);
+          grid.append(label);
+        }
+        data.days.forEach(({ day, available, done }, i) => {
+          const dot = el("i", done ? "is-done" : available ? "is-active" : "");
+          dot.title = day + (done ? " \u5DF2\u6253\u5361" : "");
+          dot.style.gridArea = 2 + i % 14 + " / " + (1 + Math.floor(i / 14));
+          grid.append(dot);
+        });
+        const totals = el("div", "dfh-results");
+        for (const [n, label] of [[data.count, "\u5E74\u6253\u5361"], [data.longest, "\u6700\u9AD8\u8FDE\u7EED"], [data.amount, "\u5B8C\u6210\u91CF"]]) {
+          const stat = el("div");
+          const value = el("strong", "", n);
+          if (label === "\u5B8C\u6210\u91CF") value.append(el("small", "", " " + item.habit.unit));
+          stat.append(value, label);
+          totals.append(stat);
+        }
+        card.replaceChildren(controls, name, grid, totals);
+      };
+      draw();
+      sheet.append(head, card);
+      overlay.append(sheet);
+      overlay.onclick = (e) => {
+        if (e.target === overlay) close();
+      };
+      overlay.onkeydown = (e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          close();
+        }
+      };
+      root.append(overlay);
+      back.focus({ preventScroll: true });
+    }
+    function phoneDetail(ui, item, state, draw, parts) {
+      const root = el("section", "dfh-right dfh-phone");
+      const head = el("div", "dfh-phone-head");
+      const scroll = el("div", "dfh-scroll dfh-phone-scroll");
+      const stats = el("div", "dfh-phone-stats");
+      const top = () => scroll.scrollTo({ top: 0, behavior: "smooth" });
+      const up = () => scroll.scrollTo({ top: stats.offsetTop, behavior: "smooth" });
+      head.append(
+        iconButton(ui.getIcon, "chevron-left", "\u8FD4\u56DE\u4E60\u60EF\u5217\u8868", () => {
+          state.detail = false;
+          draw();
+        }, "dfh-return"),
+        button(item.habit.name, top, "dfh-phone-title"),
+        iconButton(ui.getIcon, "ellipsis", "\u66F4\u591A\u64CD\u4F5C", () => mobileMenu(ui, root, parts.actions))
+      );
+      const data = el("section", "dfh-card dfh-data");
+      const title = el("div", "dfh-subtitle", "\u6253\u5361\u6570\u636E");
+      const more = button("\u66F4\u591A", () => yearPanel(ui, root, item, Number(state.month.slice(0, 4))));
+      more.append(ui.getIcon("chevron-right"));
+      title.append(more);
+      data.append(title, parts.metrics);
+      stats.append(parts.month, data);
+      if (parts.chart) {
+        let origin;
+        const plot = parts.chart.querySelector(".dfh-plot");
+        plot.ontouchstart = (e) => {
+          origin = e.touches.length === 1 ? e.touches[0] : null;
+        };
+        plot.ontouchcancel = () => {
+          origin = null;
+        };
+        plot.ontouchend = (e) => {
+          if (!origin) return;
+          const dx = e.changedTouches[0].clientX - origin.clientX;
+          const dy = e.changedTouches[0].clientY - origin.clientY;
+          if (Math.abs(dx) > Math.max(45, 1.5 * Math.abs(dy))) {
+            plot.querySelector(dx > 0 ? ".dfh-back" : ".dfh-next").click();
+          }
+          origin = null;
+        };
+        stats.append(parts.chart);
+      }
+      stats.append(parts.logs);
+      scroll.append(front(ui, item, state, parts.check, up), stats);
+      scroll.onscroll = () => {
+        head.classList.toggle("is-up", scroll.scrollTop > scroll.clientHeight * 0.52);
+        head.classList.toggle("is-over", scroll.scrollTop > scroll.clientHeight + 18);
+      };
+      root.append(scroll, head);
+      return root;
+    }
+    module2.exports = { phoneDetail, annualData };
+  }
+});
+
 // src/habit-page.js
 var require_habit_page = __commonJS({
   "src/habit-page.js"(exports2, module2) {
@@ -31720,7 +32026,7 @@ var require_habit_page = __commonJS({
       else if (state !== "empty") b.append(ui.getIcon({ done: "check", skip: "skip-forward", miss: "x" }[state]));
       return b;
     }
-    function habitMenu(ui, item, event, detail) {
+    function habitOptions(ui, item, detail, event) {
       const h = item.habit;
       const update = (changes) => ui.store.save({ ...h, ...changes }, h);
       const actions = [];
@@ -31739,7 +32045,10 @@ var require_habit_page = __commonJS({
           body.append(el("p", "", "\u786E\u5B9A\u5220\u9664\u300C" + h.name + "\u300D\u53CA\u5176\u6253\u5361\u8BB0\u5F55\uFF1F\u5982\u9700\u4FDD\u7559\u67E5\u770B\uFF0C\u53EF\u9009\u62E9\u5F52\u6863\u3002"));
         }]
       );
-      menu(ui, event, actions);
+      return actions;
+    }
+    function habitMenu(ui, item, event, detail) {
+      menu(ui, event, habitOptions(ui, item, detail, event));
     }
     function habitRow(ui, item, day, open, last) {
       const { habit: h, stats, records } = item;
@@ -32010,15 +32319,23 @@ var require_habit_page = __commonJS({
         button("\u56DE\u5230\u672C\u6708", () => move(0), "", caption),
         iconButton(ui.getIcon, "chevron-right", "\u4E0B\u4E2A\u6708", () => move(1))
       );
+      if (ui.mobile) head.lastChild.disabled = state.month >= ui.now.slice(0, 7);
       const days = el("div", "dfh-dates");
       const start = key(startOfWeek(first, ui.weekStart));
-      for (let i = 0; i < 7; i++) days.append(el("span", "", "\u5468" + weekdays[date(shift(start, i)).getDay()]));
-      for (let i = 0; i < 42; i++) {
+      for (let i = 0; i < 7; i++) days.append(el("span", "", (ui.mobile ? "" : "\u5468") + weekdays[date(shift(start, i)).getDay()]));
+      const length = ui.mobile ? require_core().getMonthGrid(year, month, ui.weekStart).length : 42;
+      for (let i = 0; i < length; i++) {
         const day = shift(start, i);
         const cell = el("div", "dfh-cell", date(day).getDate());
         if (day === ui.now) cell.classList.add("is-today");
         if (!day.startsWith(state.month)) cell.classList.add("is-out");
         const b = circle(ui, item, day, true);
+        if (ui.mobile) {
+          const label = cell.firstChild;
+          if (!b.childElementCount) b.append(label);
+          else label.remove();
+          b.classList.toggle("is-future", day > ui.now);
+        }
         cell.append(b);
         cell.onclick = () => b.click();
         days.append(cell);
@@ -32030,7 +32347,7 @@ var require_habit_page = __commonJS({
       const card = el("div", "dfh-card dfh-chart");
       card.append(el("div", "dfh-subtitle", "\u6BCF\u65E5\u5B8C\u6210\u91CF (" + item.habit.unit + ")"));
       const plot = el("div", "dfh-plot");
-      const days = Array.from({ length: 17 }, (_, i) => shift(state.center, i - 8));
+      const days = ui.mobile ? Array.from({ length: 12 }, (_, i) => shift(state.center, i - 11)) : Array.from({ length: 17 }, (_, i) => shift(state.center, i - 8));
       const max = Math.max(item.habit.goal, ...days.map((d) => item.records[d]?.amount || 0));
       const axis = el("div", "dfh-axis");
       for (let n = 5; n >= 0; n--) axis.append(el("span", "", Number((max * n / 5).toFixed(3))));
@@ -32044,7 +32361,8 @@ var require_habit_page = __commonJS({
         bars.append(bar);
       }
       const step = (n) => {
-        state.center = shift(state.center, n);
+        const day = shift(state.center, n);
+        state.center = ui.mobile && day > ui.now ? ui.now : day;
         draw();
       };
       plot.append(
@@ -32059,16 +32377,19 @@ var require_habit_page = __commonJS({
     function journalDays(records) {
       return Object.keys(records).filter((day) => records[day].note || records[day].mood).sort().reverse();
     }
-    function logs(ui, item) {
+    function logs(ui, item, month) {
       const card = el("div", "dfh-card dfh-logs");
-      const head = el("div", "dfh-subtitle", "\u8BB0\u5F55\u65E5\u5FD7");
+      const head = el("div", "dfh-subtitle", month ? month.label + "\u6253\u5361\u65E5\u5FD7" : "\u8BB0\u5F55\u65E5\u5FD7");
       const { habit, records } = item;
-      const days = journalDays(records);
-      const writable = !habit.archived && ui.now >= habit.start;
+      const days = journalDays(records).filter((d) => !month || d.startsWith(month.key));
+      const writable = !habit.archived && ui.now >= habit.start && (!month || ui.now.startsWith(month.key));
       const add = () => log(ui, habit, ui.now, records[ui.now]);
       if (writable && days.length) head.append(iconButton(ui.getIcon, "plus", "\u8BB0\u5F55\u4ECA\u65E5\u65E5\u5FD7", add));
       card.append(head);
-      if (!days.length) {
+      if (month && !days.length) {
+        const text = "\u8FD9\u4E2A\u6708\u6CA1\u6709\u5199\u6253\u5361\u65E5\u5FD7\u54E6";
+        card.append(writable ? button("\u8BB0\u5F55\u4ECA\u65E5\u65E5\u5FD7", add, "dfh-log-add", text) : el("div", "dfh-log-add", text));
+      } else if (!days.length) {
         card.append(writable ? button("\u8BB0\u5F55\u4ECA\u65E5\u65E5\u5FD7", add, "dfh-log-add", "\uFF0B \u8BB0\u5F55\u4ECA\u65E5\u65E5\u5FD7") : el("div", "dfh-log-add", "\u6682\u65E0\u65E5\u5FD7"));
       }
       for (const day of days) {
@@ -32089,6 +32410,19 @@ var require_habit_page = __commonJS({
     function renderDetail(ui, item, state, draw) {
       const right = el("section", "dfh-right");
       if (!item) return right;
+      if (ui.mobile && state.detail) {
+        const month = monthGrid(ui, item, state, draw);
+        const options = habitOptions(ui, item, false);
+        if (ui.startFocus && !item.habit.archived) options.splice(1, 0, ["\u5F00\u59CB\u4E13\u6CE8", "circle-dot"]);
+        return require_habit_mobile().phoneDetail(ui, item, state, draw, {
+          actions: { habit: item.habit, options },
+          check: (event) => checkIn(ui, item, state.day || ui.now, event),
+          month,
+          metrics: metrics(ui, item, state, draw),
+          chart: item.habit.mode === "once" ? null : chart(ui, item, state, draw),
+          logs: logs(ui, item, { key: state.month, label: month.firstChild.children[1].textContent })
+        });
+      }
       const head = el("div", "dfh-toolbar");
       head.append(
         iconButton(ui.getIcon, "chevron-left", "\u8FD4\u56DE\u4E60\u60EF\u5217\u8868", () => {
@@ -32121,6 +32455,7 @@ var require_habit_page = __commonJS({
       };
     }
     function renderHabits2(main, view, ui) {
+      ui.mobile ?? (ui.mobile = Boolean(main.closest(".daily-flow-mobile")));
       const state = view.habitState || (view.habitState = initialState(ui));
       const page = el("div", "dfh dfh-page");
       main.append(page);

@@ -93,7 +93,7 @@ function circle(ui, item, day, calendar = false) {
   return b;
 }
 
-function habitMenu(ui, item, event, detail) {
+function habitOptions(ui, item, detail, event) {
   const h = item.habit;
   const update = changes => ui.store.save({ ...h, ...changes }, h);
   const actions = [];
@@ -110,7 +110,11 @@ function habitMenu(ui, item, event, detail) {
       const body = dialog(ui, "删除习惯", () => update({ deleted: true }), "删除");
       body.append(el("p", "", "确定删除「" + h.name + "」及其打卡记录？如需保留查看，可选择归档。"));
     }]);
-  menu(ui, event, actions);
+  return actions;
+}
+
+function habitMenu(ui, item, event, detail) {
+  menu(ui, event, habitOptions(ui, item, detail, event));
 }
 
 function habitRow(ui, item, day, open, last) {
@@ -365,15 +369,23 @@ function monthGrid(ui, item, state, draw) {
     ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二"][month] + "月";
   head.append(iconButton(ui.getIcon, "chevron-left", "上个月", () => move(-1)),
     button("回到本月", () => move(0), "", caption), iconButton(ui.getIcon, "chevron-right", "下个月", () => move(1)));
+  if (ui.mobile) head.lastChild.disabled = state.month >= ui.now.slice(0, 7);
   const days = el("div", "dfh-dates");
   const start = key(startOfWeek(first, ui.weekStart));
-  for (let i = 0; i < 7; i++) days.append(el("span", "", "周" + weekdays[date(shift(start, i)).getDay()]));
-  for (let i = 0; i < 42; i++) {
+  for (let i = 0; i < 7; i++) days.append(el("span", "", (ui.mobile ? "" : "周") + weekdays[date(shift(start, i)).getDay()]));
+  const length = ui.mobile ? require("./core").getMonthGrid(year, month, ui.weekStart).length : 42;
+  for (let i = 0; i < length; i++) {
     const day = shift(start, i);
     const cell = el("div", "dfh-cell", date(day).getDate());
     if (day === ui.now) cell.classList.add("is-today");
     if (!day.startsWith(state.month)) cell.classList.add("is-out");
     const b = circle(ui, item, day, true);
+    if (ui.mobile) {
+      const label = cell.firstChild;
+      if (!b.childElementCount) b.append(label);
+      else label.remove();
+      b.classList.toggle("is-future", day > ui.now);
+    }
     cell.append(b);
     cell.onclick = () => b.click();
     days.append(cell);
@@ -386,7 +398,8 @@ function chart(ui, item, state, draw) {
   const card = el("div", "dfh-card dfh-chart");
   card.append(el("div", "dfh-subtitle", "每日完成量 (" + item.habit.unit + ")"));
   const plot = el("div", "dfh-plot");
-  const days = Array.from({ length: 17 }, (_, i) => shift(state.center, i - 8));
+  const days = ui.mobile ? Array.from({ length: 12 }, (_, i) => shift(state.center, i - 11))
+    : Array.from({ length: 17 }, (_, i) => shift(state.center, i - 8));
   const max = Math.max(item.habit.goal, ...days.map(d => item.records[d]?.amount || 0));
   const axis = el("div", "dfh-axis");
   for (let n = 5; n >= 0; n--) axis.append(el("span", "", Number((max * n / 5).toFixed(3))));
@@ -399,7 +412,11 @@ function chart(ui, item, state, draw) {
     bar.append(el("span", day === ui.now ? "is-today" : "", date(day).getDate()));
     bars.append(bar);
   }
-  const step = n => { state.center = shift(state.center, n); draw(); };
+  const step = n => {
+    const day = shift(state.center, n);
+    state.center = ui.mobile && day > ui.now ? ui.now : day;
+    draw();
+  };
   plot.append(axis, bars, iconButton(ui.getIcon, "chevron-left", "前七天", () => step(-7), "dfh-back"),
     iconButton(ui.getIcon, "chevron-right", "后七天", () => step(7), "dfh-next"));
   card.append(plot);
@@ -410,16 +427,19 @@ function journalDays(records) {
   return Object.keys(records).filter(day => records[day].note || records[day].mood).sort().reverse();
 }
 
-function logs(ui, item) {
+function logs(ui, item, month) {
   const card = el("div", "dfh-card dfh-logs");
-  const head = el("div", "dfh-subtitle", "记录日志");
+  const head = el("div", "dfh-subtitle", month ? month.label + "打卡日志" : "记录日志");
   const { habit, records } = item;
-  const days = journalDays(records);
-  const writable = !habit.archived && ui.now >= habit.start;
+  const days = journalDays(records).filter(d => !month || d.startsWith(month.key));
+  const writable = !habit.archived && ui.now >= habit.start && (!month || ui.now.startsWith(month.key));
   const add = () => log(ui, habit, ui.now, records[ui.now]);
   if (writable && days.length) head.append(iconButton(ui.getIcon, "plus", "记录今日日志", add));
   card.append(head);
-  if (!days.length) {
+  if (month && !days.length) {
+    const text = "这个月没有写打卡日志哦";
+    card.append(writable ? button("记录今日日志", add, "dfh-log-add", text) : el("div", "dfh-log-add", text));
+  } else if (!days.length) {
     card.append(writable ? button("记录今日日志", add, "dfh-log-add", "＋ 记录今日日志") : el("div", "dfh-log-add", "暂无日志"));
   }
   for (const day of days) {
@@ -442,6 +462,18 @@ function logs(ui, item) {
 function renderDetail(ui, item, state, draw) {
   const right = el("section", "dfh-right");
   if (!item) return right;
+  if (ui.mobile && state.detail) {
+    const month = monthGrid(ui, item, state, draw);
+    const options = habitOptions(ui, item, false);
+    if (ui.startFocus && !item.habit.archived) options.splice(1, 0, ["开始专注", "circle-dot"]);
+    return require("./habit-mobile").phoneDetail(ui, item, state, draw, {
+      actions: { habit: item.habit, options },
+      check: event => checkIn(ui, item, state.day || ui.now, event),
+      month, metrics: metrics(ui, item, state, draw),
+      chart: item.habit.mode === "once" ? null : chart(ui, item, state, draw),
+      logs: logs(ui, item, { key: state.month, label: month.firstChild.children[1].textContent })
+    });
+  }
   const head = el("div", "dfh-toolbar");
   head.append(iconButton(ui.getIcon, "chevron-left", "返回习惯列表", () => { state.detail = false; draw(); }, "dfh-return"),
     badge(ui.getIcon, item.habit), el("div", "dfh-title", item.habit.name),
@@ -464,6 +496,7 @@ function initialState(ui, selected) {
 }
 
 function renderHabits(main, view, ui) {
+  ui.mobile ??= Boolean(main.closest(".daily-flow-mobile"));
   const state = view.habitState ||= initialState(ui);
   const page = el("div", "dfh dfh-page");
   main.append(page);
