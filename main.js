@@ -31809,10 +31809,16 @@ var require_habit_page = __commonJS({
     function menu(ui, event, actions) {
       event.preventDefault();
       event.stopPropagation();
+      if (!ui.mobile && ui.view && actions.some(([, , action]) => Array.isArray(action))) {
+        return desktopMenu(ui, event, actions);
+      }
       const popup = new ui.Menu();
       for (const [title, icon, handler, active] of actions) {
         popup.addItem((item) => {
-          item.setTitle(title).setIcon(icon).onClick(() => ui.run(handler));
+          item.setTitle(title).setIcon(icon).onClick(() => {
+            if (Array.isArray(handler)) menu(ui, new MouseEvent("click", event), handler);
+            else ui.run(handler);
+          });
           if (active !== void 0) item.setChecked(active);
         });
       }
@@ -31832,16 +31838,17 @@ var require_habit_page = __commonJS({
         return ui.store.record(habit, day, record, next);
       });
     }
+    function focusOption(ui, habit) {
+      return ["\u5F00\u59CB\u4E13\u6CE8", "circle-dot", [
+        ["\u756A\u8304\u8BA1\u65F6", "timer", () => ui.startFocus(habit, "pomodoro")],
+        ["\u6B63\u8BA1\u65F6", "timer-reset", () => ui.startFocus(habit, "stopwatch")]
+      ]];
+    }
     function contextActions(ui, item, day, event, source) {
-      event.stopPropagation();
-      event.preventDefault();
       const { habit, records } = item;
-      const view = ui.view;
       if (habit.archived) return;
-      const panel = el("div", "dfh dfh-context");
-      const target = event.currentTarget;
       const options = [
-        ["\u5F00\u59CB\u4E13\u6CE8", "circle-dot"],
+        focusOption(ui, habit),
         ["\u8BB0\u5F55\u65E5\u5FD7", "notebook-pen", () => log(ui, habit, day, records[day])],
         ["\u8DF3\u8FC7\u6253\u5361", "panel-top", () => mark(ui, item, day, "skip")],
         ["\u672A\u5B8C\u6210", "x", () => mark(ui, item, day, "miss")]
@@ -31849,22 +31856,35 @@ var require_habit_page = __commonJS({
       if (source === "calendar" || records[day]?.status) {
         options.push(["\u91CD\u7F6E", "rotate-cw", () => records[day]?.status && mark(ui, item, day, "reset")]);
       }
+      menu(ui, event, options);
+    }
+    function desktopMenu(ui, event, options) {
+      const view = ui.view;
+      const panel = el("div", "dfh dfh-context");
+      const target = event.currentTarget;
       const sub = el("div", "dfh-focus-sub");
       const invoke = (handler) => {
         view.closeFloatingPopup?.();
         ui.run(handler);
       };
-      for (const [label, mode] of [["\u756A\u8304\u8BA1\u65F6", "pomodoro"], ["\u6B63\u8BA1\u65F6", "stopwatch"]]) {
-        sub.append(button(label, () => invoke(() => ui.startFocus(habit, mode))));
-      }
-      const open = () => {
-        sub.hidden = false;
-        const bounds = panel.getBoundingClientRect();
-        sub.classList.toggle("is-left", bounds.right + 120 > panel.ownerDocument.documentElement.clientWidth);
-      };
       sub.hidden = true;
       for (const [name, icon, handler] of options) {
-        const b = button(name, () => handler ? invoke(handler) : open());
+        const nested = Array.isArray(handler);
+        const open = () => {
+          sub.hidden = !nested;
+          if (!nested) return;
+          sub.replaceChildren();
+          for (const [label, , action, active] of handler) {
+            const choice = button(label, () => invoke(action));
+            if (active) choice.append(ui.getIcon("check"));
+            sub.append(choice);
+          }
+          const bounds = panel.getBoundingClientRect();
+          const frame = panel.parentElement.getBoundingClientRect();
+          sub.style.top = Math.min(b.offsetTop - 4, frame.bottom - bounds.top - sub.offsetHeight - 6) + "px";
+          sub.classList.toggle("is-left", bounds.right + sub.offsetWidth > frame.right && bounds.left - frame.left >= sub.offsetWidth);
+        };
+        const b = button(name, () => nested ? open() : invoke(handler));
         const symbol = ui.getIcon(icon) || ui.getIcon("circle");
         if (icon === "panel-top" || icon === "notebook-pen") {
           const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
@@ -31873,7 +31893,7 @@ var require_habit_page = __commonJS({
           symbol.append(path);
         }
         b.prepend(symbol);
-        if (!handler) {
+        if (nested) {
           b.append(ui.getIcon("chevron-right"));
           b.onkeydown = (e) => {
             if (e.key === "ArrowRight") {
@@ -31882,15 +31902,16 @@ var require_habit_page = __commonJS({
             }
           };
         }
-        b.onmouseenter = handler ? () => {
-          sub.hidden = true;
-        } : open;
+        b.onmouseenter = open;
         panel.append(b);
       }
       panel.append(sub);
       const { clientX: left, clientY: top } = event;
-      view.showFloatingPopup(panel, { left, right: left, top, bottom: top }, false, () => target.classList.remove("is-menu-open"));
-      target.classList.add("is-menu-open");
+      const anchored = event.type === "click" && target?.classList.contains("dfh-icon");
+      const anchor = anchored ? target : { left, right: left, top, bottom: top };
+      view.showFloatingPopup(panel, anchor, anchored, () => target?.classList.remove("is-menu-open"));
+      if (!panel.isConnected) return;
+      target?.classList.add("is-menu-open");
       panel.firstChild.focus({ preventScroll: true });
     }
     function dayMenu(ui, item, day, event, source) {
@@ -31898,6 +31919,7 @@ var require_habit_page = __commonJS({
       const { habit, records } = item;
       const record = records[day];
       const options = [["\u8BB0\u5F55\u65E5\u5FD7", "notebook-pen", () => log(ui, habit, day, record)]];
+      if (ui.startFocus && !habit.archived) options.unshift(focusOption(ui, habit));
       if (habit.mode !== "once") {
         options.push(["\u4FEE\u6539\u5B8C\u6210\u91CF", "pencil", () => quantity(ui, habit, record?.amount || habit.goal, (value) => mark(ui, item, day, "set", value))]);
       }
@@ -31960,12 +31982,12 @@ var require_habit_page = __commonJS({
       const update = (changes) => ui.store.save({ ...h, ...changes }, h);
       const actions = [];
       if (!h.archived) actions.push(["\u7F16\u8F91", "pencil", () => edit(ui, h, update)]);
+      if (event && ui.startFocus && !h.archived) actions.push(focusOption(ui, h));
       if (detail) {
-        const pos = { clientX: event.clientX, clientY: event.clientY };
-        actions.push(["\u6253\u5361\u6837\u5F0F", "check-square", () => menu(ui, new MouseEvent("click", pos), [
+        actions.push(["\u6253\u5361\u6837\u5F0F", "check-square", [
           ["\u5BF9\u52FE", "check", () => update({ style: "check" }), h.style === "check"],
           ["\u4E60\u60EF\u56FE\u6807", "smile", () => update({ style: "icon" }), h.style === "icon"]
-        ])]);
+        ]]);
       }
       actions.push(
         [h.archived ? "\u53D6\u6D88\u5F52\u6863" : "\u5F52\u6863", "archive", () => update({ archived: h.archived ? null : today() })],

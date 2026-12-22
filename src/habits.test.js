@@ -265,3 +265,33 @@ test("a custom completion message belongs to one habit and does not rewrite othe
   assert.deepEqual(writes, ["DailyFlow/Habits/" + first.id + ".json"]);
   assert.throws(() => validate({ ...first, motto: {} }), /完成寄语/);
 });
+
+test("habit details, list and day menus offer focus once and start either mode without checking in", () => {
+  const source = require("node:fs").readFileSync(require.resolve("./habit-page"), "utf8");
+  const module = { exports: {} };
+  let options;
+  require("node:vm").runInNewContext(source + "\nmenu = capture; module.exports = {habitMenu, dayMenu};", {
+    module, require, capture: (ui, event, actions) => { options = actions; }
+  });
+  const { habitMenu, dayMenu } = module.exports;
+  const item = { habit: habit(), records: {} };
+  const started = [];
+  const ui = { view: {}, startFocus: (h, mode) => started.push([h.name, mode]) };
+  const labels = () => Array.from(options, option => option[0]);
+  habitMenu(ui, item, {}, true);
+  assert.deepEqual(labels(), ["编辑", "开始专注", "打卡样式", "归档", "删除"]);
+  const modes = options[1][2];
+  assert.deepEqual(Array.from(modes, option => option[0]), ["番茄计时", "正计时"]);
+  for (const [, , start] of modes) start();
+  assert.deepEqual(started, [["阅读", "pomodoro"], ["阅读", "stopwatch"]]);
+  assert.deepEqual(item.records, {});
+  habitMenu(ui, item, {});
+  assert.deepEqual(labels(), ["编辑", "开始专注", "归档", "删除"]);
+  for (const source of [undefined, "tasks", "calendar"]) {
+    dayMenu(ui, item, item.habit.start, {}, source);
+    assert.equal(labels().filter(label => label === "开始专注").length, 1);
+    assert.equal(labels().includes("重置"), source === "calendar");
+  }
+  habitMenu(ui, { habit: habit({ archived: "2026-12-21" }) }, {}, true);
+  assert.ok(!labels().includes("开始专注"));
+});

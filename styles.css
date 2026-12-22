@@ -4363,3 +4363,5 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
 }
 .dfh-context svg { color: var(--habit-muted); }
 .dfh-context button svg:nth-child(2) { margin-left: auto; width: 12px; }
+.dfh-context .dfh-focus-sub button svg { margin-left: auto; color: var(--habit-blue); width: 14px; }
+.dfh-toolbar button.dfh-icon.is-menu-open, .dfh-context button:hover { background: var(--habit-idle); }
