@@ -12,10 +12,19 @@ This section overrides any older preview wording later in this file.
 ## Current Baseline
 
 - Project: DailyFlow Obsidian plugin.
-- 最新正式版和功能分支基线为 `1.6.0`。在发布工作树中使用 `scripts/sync-feature-base.mjs --all --verify` 同步五个功能分支。
+- 最新正式版和功能分支基线为 `1.6.1`。在发布工作树中使用 `scripts/sync-feature-base.mjs --all --verify` 同步五个功能分支。
 - Do not push to GitHub or create a GitHub Release until Frank explicitly says the feature batch is finished.
 - Local Obsidian plugin directory:
   `/Users/frank/Library/CloudStorage/OneDrive-个人/5 others/ob/.obsidian/plugins/daily-flow/`
+
+## 1.6.1 正式版 · 2026-12-22
+
+- 从 1.6.0（`d3929d3`）快进合入五分支发布预览 `73234a2`。保留上轮综合预览 `ce67510` 的改动，加上习惯菜单修复 `6a896ad`。发布预览通过 72 项分支验收检查、219 项自动化测试、语法检查和构建。
+- 习惯 `0af63c3`、`6a896ad` 和专注 `c07a8fb` 共同接入番茄及正计时。桌面习惯详情、列表、打卡圆圈及任务和日历菜单经 `src/habit-page.js` 调用 `habitUI().startFocus`。专注使用 `habit:<id>` 标识，沿用 allocations 保存习惯名，不创建任务或自动打卡。
+- 任务 `4b76616` 在「今日习惯」和右侧详情间联动。日历 `e549eb2` 将右键操作绑定至习惯条对应日期。移动端 `46093b9` 在 `src/habit-mobile.js` 处理滑动打卡、完成页、连续滚动和年度统计。
+- 习惯定义可选字段 `motto` 保存自定义完成寄语，缺省显示「自律给我自由」。无需迁移现有习惯、任务、授权或配置。开始日期和图标选择器见 `src/habit-dialogs.js`。
+- 隔离浏览器模拟验证桌面与手机菜单、专注保护、右滑及上滑、年度统计、日志保留和小屏布局。真实手机手势与多设备同步待实机复核。详见[版本说明](../release-notes/1.6.1.md)。
+- 若根目录的旧预览脚本只包含四个功能分支，继续使用发布分支已提交的五分支脚本从根目录预览，不覆盖 main 的历史修改。
 
 ## 1.6.0 正式版 · 2026-12-21
 
