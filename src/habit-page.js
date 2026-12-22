@@ -331,7 +331,7 @@ function metrics(ui, item, state, draw) {
     ["flame", state.longest ? "最长连续" : "当前连续", state.longest ? s.longest : s.streak, "天"]
   ];
   if (item.habit.mode !== "once") {
-    const unit = item.habit.unit === "次" ? "Count" : item.habit.unit;
+    const unit = item.habit.unit === "次" && !ui.mobile && !state.inTasks ? "Count" : item.habit.unit;
     data.push(["chart-column", "月完成量", s.amount, unit], ["chart-no-axes-column", "总完成量", s.all, unit]);
   }
   for (const [icon, name, count, unit] of data) {
@@ -544,23 +544,64 @@ function calendarPopup(view, ui, item, day, bar) {
   view.showFloatingPopup(panel, bar);
 }
 
-function renderHabitTasks(container, view, ui) {
-  const section = el("div", "dfh dfh-tasks");
-  container.append(section);
+function renderHabitTasks(container, view, ui, board) {
+  const section = el("section", "dfh dfh-tasks");
+  const future = [...container.children].find(group => group.dataset.date > today());
+  container.insertBefore(section, future || null);
+  const panel = el("div", "dfh dfh-task-detail");
+  board.append(panel);
+  const key = "daily-flow-habit-fold-" + view.taskFilter;
+  let folded = ui.app.loadLocalStorage(key) === true;
+  if (view.activeTaskDetailId) view.taskHabit = null;
+
   function draw() {
+    const scrollTop = panel.querySelector(".dfh-scroll")?.scrollTop || 0;
     section.replaceChildren();
-    if (ui.app.loadLocalStorage("daily-flow-habit-tasks") === false) return;
+    panel.replaceChildren();
     ui.now = today();
-    const list = ui.store.overview(ui.now, ui.weekStart).filter(i => !i.habit.archived && i.stats.due(ui.now));
+    const list = ui.app.loadLocalStorage("daily-flow-habit-tasks") === false ? [] :
+      ui.store.overview(ui.now, ui.weekStart).filter(i => !i.habit.archived && i.stats.due(ui.now));
+    const selected = list.find(i => i.habit.id === view.taskHabit?.selected);
+    if (!selected || !view.taskHabit.detail) view.taskHabit = null;
+    else if (view.taskHabit.day !== ui.now) view.taskHabit = { ...initialState(ui, selected.habit.id), inTasks: true };
     if (!list.length) return;
-    section.append(el("div", "dfh-group", "习惯 " + list.length));
+    container.querySelector(":scope > .daily-flow-empty")?.remove();
+    const toggle = button("今日习惯", () => {
+      folded = !folded;
+      ui.app.saveLocalStorage(key, folded);
+      draw();
+    }, "daily-flow-task-group-toggle", "");
+    toggle.setAttribute("aria-expanded", !folded);
+    toggle.append(ui.getIcon(folded ? "chevron-right" : "chevron-down"),
+      el("span", "daily-flow-task-group-title", "今日习惯"), el("span", "daily-flow-task-group-count", list.length));
+    section.append(toggle);
+    if (view.taskHabit) {
+      const right = renderDetail(ui, selected, view.taskHabit, draw);
+      panel.append(right);
+      right.querySelector(".dfh-scroll").scrollTop = scrollTop;
+    }
+    if (folded) return;
     for (const item of list) {
-      section.append(habitRow(ui, item, ui.now, () => {
-        view.section = "habits";
+      const { habit: h, records } = item;
+      const row = el("div", "dfh-task-row");
+      const check = circle(ui, item, ui.now);
+      if (!ui.mobile) check.oncontextmenu = null;
+      const title = button(h.name, () => {
+        view.taskHabit = { ...initialState(ui, h.id), inTasks: true };
         view.activeTaskDetailId = null;
-        view.habitState = initialState(ui, item.habit.id);
+        view.contextMenuTaskId = null;
         view.render();
-      }));
+      }, "dfh-task-title", "");
+      title.append(el("span", "dfh-name", h.name));
+      if (h.mode !== "once") title.append(el("span", "dfh-task-amount", (records[ui.now]?.amount || 0) + "/" + h.goal + " " + h.unit));
+      title.append(el("span", "dfh-task-day", "今天"));
+      row.classList.toggle("is-selected", view.taskHabit?.selected === h.id);
+      row.classList.toggle("is-done", checked(records[ui.now]));
+      row.oncontextmenu = event => {
+        if (event.pointerType !== "touch") dayMenu(ui, item, ui.now, event, "tasks");
+      };
+      row.append(check, title);
+      section.append(row);
     }
   }
   draw();

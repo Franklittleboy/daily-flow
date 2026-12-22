@@ -677,6 +677,7 @@ class DailyFlowView extends ItemView {
           this.focusTrend = null;
           this.pomodoroExpanded = false;
         }
+        this.taskHabit = null;
         this.section = section;
         if (Platform.isMobile) {
           this.taskSidebarOpen = false;
@@ -831,7 +832,10 @@ class DailyFlowView extends ItemView {
       }
     }
 
-    this.refreshHabits = renderHabitTasks(listScroll, this, this.habitUI());
+    const detailResizer = createEl("div", "daily-flow-task-resizer");
+    this.bindTaskListResizer(board, detailResizer);
+    board.append(list, detailResizer);
+    this.refreshHabits = renderHabitTasks(listScroll, this, this.habitUI(), board);
     if (this.plugin.data.settings.showCompletedTasks) {
       this.renderTaskGroup(listScroll, "completed", "已完成", core.sortTasks(this.plugin.data.tasks.filter((task) => task.completed)));
     }
@@ -839,10 +843,6 @@ class DailyFlowView extends ItemView {
       listScroll.appendChild(createEl("p", "daily-flow-empty", "暂无任务"));
     }
     list.appendChild(listScroll);
-    board.appendChild(list);
-    const detailResizer = createEl("div", "daily-flow-task-resizer");
-    this.bindTaskListResizer(board, detailResizer);
-    board.appendChild(detailResizer);
     this.renderTaskDetail(board, "panel");
     main.appendChild(board);
     listScroll.scrollTop = listScrollTop;
@@ -876,6 +876,7 @@ class DailyFlowView extends ItemView {
       item.appendChild(createEl("span", "daily-flow-task-sidebar-label", label));
       item.appendChild(createEl("span", "daily-flow-task-sidebar-count", String(count)));
       item.addEventListener("click", () => {
+        this.taskHabit = null;
         this.taskFilter = filter;
         if (Platform.isMobile) this.taskSidebarOpen = false;
         this.activeTaskDetailId = null;
