@@ -1661,6 +1661,11 @@ class DailyFlowView extends ItemView {
     pin.querySelector("circle")?.remove();
     pin.append(mark);
     bar.append(pin, createEl("span", "daily-flow-bar-title", entry.habit.name));
+    if (!Platform.isMobile && !entry.habit.archived) {
+      bar.addEventListener("contextmenu", event => {
+        if (event.pointerType !== "touch") entry.context(event);
+      });
+    }
     bar.addEventListener("click", event => {
       event.stopPropagation();
       entry.open(bar);

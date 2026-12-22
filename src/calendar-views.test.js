@@ -340,3 +340,18 @@ test("habit bars surround existing day rows in stable order and stay out of time
   assert.equal(tasks.length, 2);
   assert.match(source, /timedEntries\(this.tasksForDate\(date\)/);
 });
+
+test("the habit context menu targets the clicked calendar day even for a past entry", () => {
+  const page = readFileSync(path.resolve(__dirname, "habit-page.js"), "utf8");
+  const module = { exports: {} };
+  const calls = [];
+  require("node:vm").runInNewContext(page + "\ndayMenu = (...args) => capture(...args);", {
+    module, require, capture: (...args) => calls.push(args)
+  });
+  const item = { habit: { name: "阅读" }, records: { "2026-12-20": { status: "done" } } };
+  const ui = { app: { loadLocalStorage() {} }, store: { overview: () => [item] } };
+  const entries = module.exports.calendarHabits({}, ui, "2026-12-22");
+  const event = {};
+  entries("2026-12-20")[0].context(event);
+  assert.deepEqual(calls, [[ui, item, "2026-12-20", event, "calendar"]]);
+});
