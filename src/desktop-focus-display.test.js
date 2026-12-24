@@ -90,6 +90,139 @@ test("only the current window appears, and dismissing it lasts until the next se
   assert.equal(windows[2].closed, true);
 });
 
+async function windowsClock() {
+  let now = Date.UTC(2026, 11, 24, 10);
+  class BrowserWindow extends EventEmitter {
+    constructor(options) {
+      super();
+      this.top = options.alwaysOnTop;
+      this.visible = false;
+      this.checks = this.raises = this.repairs = 0;
+      this.webContents = { executeJavaScript: script =>
+        script === "window.nextFocusAction()" ? new Promise(() => {}) : Promise.resolve() };
+    }
+    removeMenu() {}
+    async loadURL() {}
+    showInactive() { this.visible = true; }
+    isVisible() { return this.visible; }
+    isDestroyed() { return this.closed; }
+    destroy() { this.closed = true; this.emit("closed"); }
+    isAlwaysOnTop() { this.checks++; return this.top; }
+    setAlwaysOnTop(value) {
+      this.repairs++;
+      this.top = value;
+      this.emit("always-on-top-changed", {}, value);
+    }
+    moveTop() { this.raises++; }
+  }
+  const { FocusTimerController } = require("./focus-timer-controller");
+  const timer = new FocusTimerController({ now: () => new Date(now) });
+  const display = new DesktopFocusDisplay({
+    now: () => now, timer, getData: () => ({ tasks: [] }), getIcon: () => null,
+    getElectron: () => ({ remote: { BrowserWindow } }), onError: assert.fail
+  });
+  timer.subscribe((snapshot, done) => {
+    if (done) display.pomodoroFinished(done);
+    display.update(snapshot);
+  });
+  await timer.start({ mode: "pomodoro" });
+  await new Promise(setImmediate);
+  return {
+    display, win: display.win, timer,
+    async advance(ms) {
+      now += ms;
+      await timer.tick();
+      display.update(timer.snapshot());
+    },
+    async click(kind) {
+      await display.handleAction({ kind, phase: display.round?.phase, sessionId: display.sessionId });
+      display.update(timer.snapshot());
+    }
+  };
+}
+
+test("Windows raises the same window once at each phase change including rest and the next round", async () => {
+  const { display, win, timer, advance, click } = await windowsClock();
+  assert.equal(win.raises, 1);
+  await timer.pause();
+  await timer.resume();
+  assert.equal(win.raises, 3);
+  await advance(1500000);
+  assert.equal(win.raises, 4);
+  win.top = false;
+  await click("rest");
+  assert.equal(win.top, true);
+  assert.equal(win.raises, 5);
+  await advance(600000);
+  assert.equal(win.raises, 6);
+  await click("next");
+  assert.equal(win.raises, 7);
+  assert.equal(display.win, win);
+  assert.equal(win.repairs, 1);
+  display.close();
+});
+
+test("Windows repairs lost topmost events immediately and ignores closed windows", async () => {
+  const { display, win, advance, click } = await windowsClock();
+  win.top = false;
+  win.emit("always-on-top-changed", {}, false);
+  assert.equal(win.top, true);
+  assert.equal(win.repairs, 1);
+  assert.equal(win.raises, 2);
+  await click("close");
+  win.top = false;
+  win.emit("always-on-top-changed", {}, false);
+  await advance(6000);
+  assert.equal(display.win, null);
+  assert.equal(win.repairs, 1);
+  display.close();
+});
+
+test("Windows checks silent topmost loss every five seconds even when paused or resting", async () => {
+  const { display, win, timer, advance, click } = await windowsClock();
+  await timer.pause();
+  const checks = win.checks, raises = win.raises;
+  win.top = false;
+  await advance(4999);
+  assert.equal(win.checks, checks);
+  await advance(1);
+  assert.equal(win.top, true);
+  await advance(5000);
+  assert.equal(win.checks, checks + 2);
+  assert.equal(win.raises, raises + 1);
+  await timer.resume();
+  await advance(1500000);
+  await click("rest");
+  win.top = false;
+  await advance(5000);
+  assert.equal(win.top, true);
+  assert.equal(win.repairs, 2);
+  assert.equal(display.round.phase, "break");
+  display.close();
+});
+
+test("Windows leaves hidden windows alone and recovers without stealing focus after a native error", async t => {
+  const { display, win, advance } = await windowsClock();
+  const warn = t.mock.method(console, "warn", () => {});
+  win.focus = t.mock.fn();
+  win.visible = false;
+  win.top = false;
+  await advance(5000);
+  assert.equal(win.repairs, 0);
+  assert.equal(win.raises, 1);
+  win.visible = true;
+  const repair = win.setAlwaysOnTop;
+  win.setAlwaysOnTop = () => { throw new Error("window unavailable"); };
+  await advance(5000);
+  assert.equal(warn.mock.callCount(), 1);
+  assert.equal(display.win, win);
+  win.setAlwaysOnTop = repair;
+  await advance(5000);
+  assert.equal(win.top, true);
+  assert.equal(win.focus.mock.callCount(), 0);
+  display.close();
+});
+
 test("unavailable host reports once per session without failing the clock", () => {
   const errors = [];
   const display = new MacFocusMenu({

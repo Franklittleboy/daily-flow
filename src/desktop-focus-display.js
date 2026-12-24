@@ -5,6 +5,7 @@ const { windowsPanelHtml } = require("./windows-focus-panel");
 const COMPACT = { width: 200, height: 74 };
 const PICKER = { width: 312, height: 360 };
 const BREAK_MS = 10 * 60 * 1000;
+const TOP_CHECK_MS = 5000;
 
 class DesktopFocusDisplay {
   constructor({ getElectron, getIcon, getData, timer, onError, now = Date.now }) {
@@ -32,6 +33,7 @@ class DesktopFocusDisplay {
         this.round = null;
         this.sessionId = id;
         if (this.win && this.ready) {
+          this.lastPhase = null;
           this.resize(false);
         } else {
           this.disposeSurface();
@@ -72,6 +74,9 @@ class DesktopFocusDisplay {
     });
     this.win = win;
     win.removeMenu();
+    win.on("always-on-top-changed", (_event, onTop) => {
+      if (onTop === false) this.checkOnTop(win, true);
+    });
     win.once("closed", () => {
       if (this.win === win) this.disposeSurface();
     });
@@ -82,8 +87,23 @@ class DesktopFocusDisplay {
       await this.paint();
       if (this.win !== win) return;
       win.showInactive();
+      this.checkOnTop(win, true);
       await this.listen(win);
     }).catch(error => this.fail(error, win));
+  }
+
+  checkOnTop(win, raise) {
+    if (this.win !== win || !this.ready) return;
+    this.nextTopCheck = this.now() + TOP_CHECK_MS;
+    try {
+      if (win.isDestroyed() || win.isVisible?.() === false) return;
+      const lost = win.isAlwaysOnTop?.() === false;
+      if (lost) win.setAlwaysOnTop(true);
+      if (raise || lost) win.moveTop?.();
+    } catch (error) {
+      // A native window error must not close the timer or end the break.
+      console.warn("DailyFlow Windows focus window stacking", error);
+    }
   }
 
   resize(expand) {
@@ -126,6 +146,12 @@ class DesktopFocusDisplay {
       } else {
         state.binding = this.nextTask()?.title || "专注";
       }
+    }
+    // Check even when a paused or ready clock has no new text to paint.
+    const changedPhase = this.lastPhase !== state.phase;
+    this.lastPhase = state.phase;
+    if (this.nextTopCheck != null && (changedPhase || now >= this.nextTopCheck)) {
+      this.checkOnTop(this.win, changedPhase);
     }
     let taskData;
     if (this.expanded) {
@@ -213,6 +239,7 @@ class DesktopFocusDisplay {
     const win = this.win;
     this.win = null;
     this.ready = this.expanded = false;
+    this.nextTopCheck = null;
     this.sentTasks = null;
     this.lastState = "";
     if (win && !win.isDestroyed()) win.destroy();
