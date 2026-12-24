@@ -26,8 +26,9 @@ gh release list --repo Franklittleboy/daily-flow --exclude-drafts --limit 100 --
 
 ### 上次核对的状态
 
-- 2026-12-22 核对时，[最新正式版](https://github.com/Franklittleboy/daily-flow/releases/latest) 为 `1.6.1`（`4113ecf`）。五个功能分支均已同步至该提交。本机三个安装文件与发布工作树一致。上次发布验证通过 219 项自动化测试和 72 项分支验收检查，后续以实际测试集为准。
-- 最近测试版 `1.4.1-beta.1` 早于正式版。最近发布预览 `73234a2` 与正式版应用代码一致。发布分支此后仅更新 README 和配图（`c993cc0`）。[仓库首页](https://github.com/Franklittleboy/daily-flow) 位于远端 `main`（`d3cf7f4`），应用集成基线在 `feature/release-polish`。
+- 2026-12-24 发布基线为 [1.6.2](../release-notes/1.6.2.md)，从上一正式版 `1.6.1`（`4113ecf`）合入 Windows 专注小窗修复 `6212590`、新版维护交接及此前的 README 和配图。五分支发布预览 `f9cb5d2` 通过 223 项自动化测试和 72 项验收检查。发布提交用 `git rev-parse '1.6.2^{commit}'` 查询，五个功能分支的同步状态按接手检查核实。
+- 最近测试版 `1.4.1-beta.1` 早于正式版。[仓库首页](https://github.com/Franklittleboy/daily-flow) 位于远端 `main`，应用集成基线在 `feature/release-polish`。接手时核对[最新正式版](https://github.com/Franklittleboy/daily-flow/releases/latest)。
+- Windows 小窗逻辑在 `src/desktop-focus-display.js`。切换阶段时前移，收到取消置顶事件时检查并恢复，复用计时刷新每 5 秒检查一次。自动化使用模拟窗口，仍需 Windows 实机边输入边切换浏览器和 Word，检查休息开始、结束和下一轮时的小窗位置、置顶与键盘焦点。
 - 待实机复核的场景有手机右滑打卡与上滑统计、锁屏提醒、跨设备习惯记录冲突，以及新版微软登录和多台设备同时同步。早前 iPhone 提前提醒和勾选回传已实测。不要把浏览器或模拟服务验证写成真机通过。
 
 ## 2. 一个会话怎样处理一批需求
