@@ -1,359 +1,121 @@
-# DailyFlow Handoff
+# DailyFlow 综合维护交接
 
-## Latest Preview Rule Override
+DailyFlow 是 Obsidian 的待办、日历、专注和习惯插件。主体框架已稳定。后续由**一个会话**跟进跨页面修补、体验调整、性能优化、必要的新功能、综合验证和按需发布。沿用现有工作树分工，无需为每个页面另开会话。
 
-This section overrides any older preview wording later in this file.
+项目根目录为 `/Users/frank/Library/CloudStorage/OneDrive-个人/coding/codex/obsidian`。从根目录进入时，请读 **`.worktrees/release-polish/docs/DAILYFLOW_HANDOFF.md`**。根目录旧 `main` 有历史未提交修改，包括同名文档和预览脚本，保留原样，不在这里开发、暂存、提交或重置。
 
-- Default combined previews use `scripts/refresh-preview.mjs --copy` from the project root, using the latest local release-polish commit and all five feature branches. Explicit single-branch previews use the latest published version tag plus the requested branch. Run `scripts/refresh-preview.mjs --branch=<current feature branch> --copy` for a quick Obsidian preview. Add `--full` when full tests are requested.
-- Release polish: if Frank says `复制到 Obsidian 看整体效果`, `发布前预览`, or asks to publish, use `scripts/refresh-preview.mjs --release --copy` and keep the full validation flow.
-- If any included worktree has uncommitted changes during an integration or release preview, stop and ask Frank whether to commit, stash, or leave those changes out.
-- Release previews also require every included feature branch to contain the latest release tag and preserve its owned acceptance tests. Missing contracts or an unsynchronized base stop the preview before copying.
+## 1. 接手时先确认现状
 
-## Current Baseline
+1. 读根目录及相关工作树的 `AGENTS.md`、本文、发布工作树的 [README](../README.md)、[更新日志](../CHANGELOG.md) 和 [最近的版本说明](../release-notes/)。完整历史查 Git 和版本说明。
+2. 在根目录只读核对下列信息。分别看正式版、测试版、集成分支和功能分支，比较未发布提交及未提交文件。若远端不可用，明确标出未核实项。不要为同步基线直接拉取覆盖本地文件。
+3. 比较本机插件版本及三个安装文件与发布版、最近预览的差异。预览沿用正式版本号，仅看版本号无法确认装的是哪份代码。
+4. 用中文简报当前基线、在途改动和风险。已给具体需求就继续处理。仅要求接手时等下一条需求，咨询或讨论方案时先不改代码。
 
-- Project: DailyFlow Obsidian plugin.
-- 最新正式版和功能分支基线为 `1.6.1`。在发布工作树中使用 `scripts/sync-feature-base.mjs --all --verify` 同步五个功能分支。
-- Do not push to GitHub or create a GitHub Release until Frank explicitly says the feature batch is finished.
-- Local Obsidian plugin directory:
-  `/Users/frank/Library/CloudStorage/OneDrive-个人/5 others/ob/.obsidian/plugins/daily-flow/`
+```bash
+git worktree list --porcelain
+for dir in . .worktrees/*; do
+  [ -e "$dir/.git" ] || continue
+  git -C "$dir" status --short --branch
+  git -C "$dir" log -1 --oneline
+done
+git tag --sort=-version:refname | head -15
+git ls-remote --symref origin HEAD refs/heads/main refs/heads/feature/release-polish
+gh release view --repo Franklittleboy/daily-flow --json tagName,publishedAt,url
+gh release list --repo Franklittleboy/daily-flow --exclude-drafts --limit 100 --json tagName,isPrerelease,publishedAt --jq '[.[] | select(.isPrerelease)] | max_by(.publishedAt)'
+```
 
-## 1.6.1 正式版 · 2026-12-22
+### 上次核对的状态
 
-- 从 1.6.0（`d3929d3`）快进合入五分支发布预览 `73234a2`。保留上轮综合预览 `ce67510` 的改动，加上习惯菜单修复 `6a896ad`。发布预览通过 72 项分支验收检查、219 项自动化测试、语法检查和构建。
-- 习惯 `0af63c3`、`6a896ad` 和专注 `c07a8fb` 共同接入番茄及正计时。桌面习惯详情、列表、打卡圆圈及任务和日历菜单经 `src/habit-page.js` 调用 `habitUI().startFocus`。专注使用 `habit:<id>` 标识，沿用 allocations 保存习惯名，不创建任务或自动打卡。
-- 任务 `4b76616` 在「今日习惯」和右侧详情间联动。日历 `e549eb2` 将右键操作绑定至习惯条对应日期。移动端 `46093b9` 在 `src/habit-mobile.js` 处理滑动打卡、完成页、连续滚动和年度统计。
-- 习惯定义可选字段 `motto` 保存自定义完成寄语，缺省显示「自律给我自由」。无需迁移现有习惯、任务、授权或配置。开始日期和图标选择器见 `src/habit-dialogs.js`。
-- 隔离浏览器模拟验证桌面与手机菜单、专注保护、右滑及上滑、年度统计、日志保留和小屏布局。真实手机手势与多设备同步待实机复核。详见[版本说明](../release-notes/1.6.1.md)。
-- 若根目录的旧预览脚本只包含四个功能分支，继续使用发布分支已提交的五分支脚本从根目录预览，不覆盖 main 的历史修改。
+- 2026-12-22 核对时，[最新正式版](https://github.com/Franklittleboy/daily-flow/releases/latest) 为 `1.6.1`（`4113ecf`）。五个功能分支均已同步至该提交。本机三个安装文件与发布工作树一致。上次发布验证通过 219 项自动化测试和 72 项分支验收检查，后续以实际测试集为准。
+- 最近测试版 `1.4.1-beta.1` 早于正式版。最近发布预览 `73234a2` 与正式版应用代码一致。发布分支此后仅更新 README 和配图（`c993cc0`）。[仓库首页](https://github.com/Franklittleboy/daily-flow) 位于远端 `main`（`d3cf7f4`），应用集成基线在 `feature/release-polish`。
+- 待实机复核的场景有手机右滑打卡与上滑统计、锁屏提醒、跨设备习惯记录冲突，以及新版微软登录和多台设备同时同步。早前 iPhone 提前提醒和勾选回传已实测。不要把浏览器或模拟服务验证写成真机通过。
 
-## 1.6.0 正式版 · 2026-12-21
+## 2. 一个会话怎样处理一批需求
 
-- 从 `1.5.0`（`da253db`）合入五分支发布预览 `17b2c2e`。预览文件树与上次试用的 `1081685` 一致，保留 67 项分支验收检查，213 项自动化测试、语法检查和构建通过。
-- 习惯分支 `c69ef1f`、`a08b887` 新增第四个页面、七天打卡、计量、心情日志、统计与本地提醒。界面入口见 `src/habit-page.js`、`src/habit-dialogs.js` 和 `src/habit-icons.js`，统计及提醒见 `src/habits.js`。任务列表与日历开关分别保存在本机。
-- `src/habit-store.js` 在 `DailyFlow/Habits/<id>.json` 保存习惯，在 `DailyFlow/Habits/<id>/YYYY-MM-DD.json` 保存每日记录。同日写入前检查旧值，发现冲突时拒绝覆盖并重新读取。已有任务、专注、附件和授权文件无需迁移。
-- 日历分支 `3bdc241` 在周视图全天区、月视图、展开列表和手机周览接入习惯条与打卡卡片。习惯不参与定时任务布局或外部日程同步。与习惯分支共同修改 `src/obsidian-plugin.js`、`styles.css`、`main.js`。
-- 桌面及手机尺寸浏览器模拟覆盖日期选择、日志、两个显示开关、周月打卡、手动加量与编辑选区保护。手机后台提醒和真实多设备文件同步仍需实测。详见[版本说明](../release-notes/1.6.0.md)。
-- 预览和同步脚本现已纳入 `feature/habits`。若旧 main 工作树中的脚本只列出四个功能分支，综合预览时须在根目录使用包含习惯分支的已提交脚本，保留 main 的未提交文件。
+- 把用户提出的问题逐条列出，记录所在页面、预期行为和验收方式。后续补充并入同一清单，保留尚未解决的前项。修改前简述理解、工作树、实现和验证方法。明确的小改动直接完成，影响数据或交互且无法确认的细节集中询问。
+- 默认参考滴答清单，优先遵循用户已确认的差异。截图注意 Retina 缩放，必要时取色和量尺寸。可只读查看滴答清单，不操作真实条目。沿用现有导航、组件和样式，不借修补重构框架或引入大型依赖。
+- 新功能先找现有模块可以复用的入口、数据和交互。需要改变存储结构、授权方式或整体框架时，先说明影响并确认。跨页问题在各自工作树处理，明确共享逻辑由哪一处分支修改，统一在综合预览里验证。
 
-## 1.5.0 正式版 · 2026-12-19
+例如，用户反馈「从任务页点习惯开始专注后名称不对」，先沿任务页入口、习惯菜单、计时记录查出名称丢失的位置。只在负责该逻辑的工作树修复，再从任务、习惯和日历三个入口验证，确认专注记录名称正确、打卡量不变。
 
-- 在 `1.4.1-beta.1`（`b31da8f`）上合入四分支预览 `7814efa`，与试用版本 `64f3c71` 的文件树一致。包括自正式版 `1.3.0` 以来的微软待办同步、完成回传和桌面增量检查。
-- 日历分支 `3324472`、`4729deb`、`9460c60` 将微软日历与任务授权合并为一次登录。入口为 `OutlookCalendar.connect()`，由 `OutlookReminders.enable()` 核对账号与专用列表，再启动同步。下方测试版的手动测试、找回、切换与加入步骤已取消。已有授权继续保存在本机。
-- 桌面收到勾选时由 `renderAfterSync()` 局部刷新并保留草稿，桌面提醒只移除已完成项。专注分支 `ef50cb9` 补充弹窗回归测试。节假日默认订阅只在本机尚无订阅配置时生效。
-- 任务分支 `27b51be`、`d8f562f` 增加跨年日期、桌面快速新增的日期与时间选择。成功创建后恢复今天，清单间分别保存草稿。
-- 综合预览通过 52 项跨分支检查、198 项自动化测试、语法检查与构建。浏览器模拟覆盖桌面和手机尺寸，微软服务使用模拟响应。真实账号首次登录、三端并发和端到端延迟仍需实机复核。详见[版本说明](../release-notes/1.5.0.md)。
+下表中的目录相对 `.worktrees/`，源码和测试文件相对各工作树的 `src/`。
 
-## 1.4.1-beta.1 测试版 · 2026-12-18
-
-- 基于 `1.4.0-beta.1`（`7d6204a`），日历分支 `feature/calendar-views` 的 `c770248` 已通过四分支综合预览并快进到发布分支。共享入口为 `src/obsidian-plugin.js`，增量查询在 `src/outlook-reminders.js`，同步更新构建产物 `main.js`。
-- Mac 和 Windows 仅在 DailyFlow 可见时检查微软待办增量，命中关联完成项后由原同步流程核实。查询进度只存内存，原有每分钟同步保留。移动端不注册 10 秒定时器。
-- 回归测试见 `src/calendar-views.test.js` 和 `src/outlook-reminders.test.js`。综合预览 189 项通过。模拟中，微软在第 1 秒返回完成状态时，桌面等待从 59 秒缩短到 9 秒，手机新增增量请求为 0。实际端到端耗时和续航尚未实测。
-
-## 1.4.0-beta.1 测试版 · 2026-12-18
-
-- 正式版保留 `1.3.0`（`c43fe8a`），综合预览 `07af288` 已合入 `feature/release-polish`。
-- 日历分支 `d1e39c9`、`e2f7f0e`、`ef45593` 增加 Outlook 任务授权测试、找回测试、勾选回传与多设备协同，移动端 `6737058` 增加按需任务授权。回归测试见 `src/outlook-reminders.test.js`。
-- 升级不自动切换。先更新各设备或暂停旧版同步。仅首台设备确认提醒与回传后切换，其他设备用同一微软账号加入。不要代用户转换日程。真实 iPhone 测试项已验证提前提醒与勾选回传，三端同时使用仍待实测。
-- 发布前在 Mac 独立 Obsidian 库加载测试版，使用模拟微软服务、内存凭据和模拟测试项时间，验证设置按钮、取消与确认切换、第二设备加入、防重复、完成回写及重新读取。另有 185 项自动化测试和三端并发模拟。未转换真实日程。
-
-## 1.3.0 发布 · 2026-12-17
-
-- 以 `1.2.1` 的 `155f140` 为基线，综合预览 `84098ea` 已合入 `feature/release-polish`。各分支共同修改 `src/obsidian-plugin.js` 和构建产物 `main.js`，日历、任务与移动端另共同修改 `styles.css`。
-- `feature/calendar-views` 的 `3e3196a`、`7f64745` 增加本机只读 ICS 订阅、调休标记及周月连续滚动。回归测试见 `src/ical-subscriptions.test.js`、`src/calendar-views.test.js`。后续更新节气日期表时检查 `src/holiday-labels.js`，当前覆盖 2025 至 2027 年。
-- `feature/mobile-layout` 的 `53cf4d6`、`25e054e` 适配手机订阅日程、角标、触摸滚动和底部导航。手机周览继续按周翻页。`feature/task-detail-popover` 的 `caefe1f` 在日期选择器显示调休。相关测试见 `src/mobile-layout.test.js` 和 `src/task-detail-popover.test.js`。
-- `feature/focus-page` 的 `b0ffc6d` 更新 Mac 菜单栏小月历和 Windows 休息状态配色。相关测试见 `src/focus-page.test.js` 和 `src/desktop-focus-display.test.js`。
-- 综合预览通过 163 项自动化测试、语法检查和构建。浏览器模拟覆盖跨年往返和手机触摸滚动，真实设备仍需检查触控板与触屏惯性。详见[版本说明](../release-notes/1.3.0.md)。
-
-## 1.2.1 发布 · 2026-12-15
-
-- 综合预览 `b1611bf` 合入 `feature/release-polish`。包含任务 `f916317` 和 `4ffb6be`、日历 `bb41378`、移动端 `e36a98a`、Mac 待办提醒 `140cf1d`，以及集成分支的后台加载和导航调整 `d10b1a8`。
-- 跨分支共享文件为 `src/core.js`、`src/obsidian-plugin.js`、`styles.css` 和 `main.js`。主要回归测试见 `src/task-detail-popover.test.js`、`src/calendar-views.test.js`、`src/mobile-layout.test.js`、`src/desktop-task-reminders.test.js`、`src/release-integration.test.js` 和 `src/vault-store.test.js`。
-- 图片大小按图片保存在本机，删除仅移除任务内的图片引用。日历任务条只汇总排期当日的番茄，每日统计保留当天实际完成的番茄。
-- 综合预览通过 155 项自动化测试、语法检查和构建。更新时只替换 `main.js`、`manifest.json` 和 `styles.css`。详见[版本说明](../release-notes/1.2.1.md)。
-
-## 1.2.0 发布 · 2026-12-14
-
-- 综合预览 `d71a3d8` 合入 `feature/release-polish`。本次纳入日历 `8b48b71`、移动端 `8bf10e9`、专注 `4d5f8b3`，任务分支为 `8a0b0c9`。共享文件为 `src/obsidian-plugin.js`、`main.js` 和 `styles.css`。
-- Outlook 连接区沿用移动端分支的共用设置代码，桌面和手机均只显示直接连接按钮。测试覆盖首次连接和已有配置。相关测试见 `src/mobile-layout.test.js`、`src/calendar-views.test.js` 和 `src/focus-page.test.js`。详见[版本说明](../release-notes/1.2.0.md)。
-
-## 1.1.0 后的本地预览 · 2026-12-14
-
-- `feature/focus-page` 本次提交移除独立 Tauri 桌面程序、通信模块、旧设置和专属依赖。Windows 专注小窗和 Mac 菜单栏继续由 Obsidian 插件管理。共享文件涉及 `src/core.js`、`src/obsidian-plugin.js`、`main.js` 和包配置。验证使用 `src/focus-page.test.js`、`src/desktop-focus-display.test.js` 和 `src/store.test.js`。全套测试使用 `node --test src/*.test.js`。
-- `feature/mobile-layout` 的 `425c24f` 更新 `src/feishu-mobile.js` 和 `main.js`。微软设备授权接口返回的 `https://login.microsoft.com/device` 已加入精确匹配列表。测试见 `src/mobile-layout.test.js`。真实账号授权和 iPhone 日历写入待实机验证。
-
-## 1.1.0 发布 · 2026-12-14
-
-发布版合入四个功能分支，包含任务拖动、周月日历和番茄统计、手机 Outlook，以及 Windows 专注小窗位置修复。相关测试与共享文件见下面两节。详见[版本说明](../release-notes/1.1.0.md)。
-
-## 手机周览与任务标题 · 2026-12-14
-
-- 基于 `feature/release-polish` 的 `8a0b0c9`。日历与移动端共同改动 `src/obsidian-plugin.js`、`styles.css` 和构建产物 `main.js`。
-- `feature/calendar-views` 本次提交新增两列周览和时间轴切换。布局保存在本机，点小月历的一行选周，横滑一次移动七天，长按后仍可拖动。测试见 `src/calendar-views.test.js`。
-- `feature/mobile-layout` 的 `068722a` 隐藏手机 Outlook 自定义 ID，移除待办和月历日程的标题灰底，保留拖动卡片外阴影。测试见 `src/mobile-layout.test.js`。
-- 触摸模拟覆盖选周、切换、横滑、拖动、跨月和周日起始。iOS 和 Android 仍需实机检查系统手势和主题样式。
-
-## 长按拖动和番茄明细 · 2026-12-14
-
-- 以 `feature/release-polish` 的 `73b1576` 为基线。任务、日历、专注共同改动 `src/obsidian-plugin.js` 和构建产物 `main.js`，四个分支均改动 `styles.css`。
-- `feature/task-detail-popover` 的 `2c60eff` 与 `feature/calendar-views` 本次提交共用同一份 `src/task-drag.js`。触摸长按 380 ms 后复制整行并跟随触点，提前滑动则取消。测试见 `src/task-detail-popover.test.js`。
-- `feature/calendar-views` 在本次提交的 `src/calendar-layout.js` 按开始日合并自由专注，按关联待办状态配色。周视图把次数放在全天区，点击次数可查看明细。测试见 `src/calendar-views.test.js`。
-- `feature/focus-page` 的 `ed49ade` 在 `src/core.js` 按本地开始日整理专注明细，小月历悬停与展开视图共用。完整番茄仍按结束日统计。测试见 `src/focus-page.test.js`。
-- `feature/mobile-layout` 的 `07cbf39` 负责拖动卡片边距、窄格次数与放大统计的导航留白。测试见 `src/mobile-layout.test.js`。iOS、Android 仍需实测长按与滚动。
-
-## 1.0.2 后的本地综合预览 · 2026-12-14
-
-- 基线为 `73b1576`。任务和日历共用 `src/task-drag.js`，两个分支都带有相同的鼠标和长按处理。任务、日历和移动端共同修改 `src/obsidian-plugin.js`、`styles.css`，四个分支均构建 `main.js`。综合预览使用四个分支。
-- `feature/task-detail-popover` 在 `src/core.js` 保存手动顺序。最近七天按日期分组。跨到具体日期保留时间，组内拖动只排序。检查事项支持换行和排序。测试见 `src/task-detail-popover.test.js` 和 `src/vault-store.test.js`。
-- `feature/calendar-views` 在 `src/calendar-layout.js` 计算重叠时间块和 15 分钟落点。月视图保留时间，周视图全天区清除时间。周月加入专注记录并保留番茄数。`src/google-calendar.js` 提供 Outlook 默认客户端。测试见 `src/calendar-views.test.js`、`src/layout-and-add.test.js`、`src/outlook-calendar.test.js`。
-- `feature/mobile-layout` 的 `src/feishu-mobile.js` 复用设备授权和本机加密，手机 Outlook 用微软设备码登录。应用注册需要允许公共客户端流和日历读写委托权限。测试见 `src/mobile-layout.test.js`。微软登录、真实日程与通知及 iOS 和 Android 手势待实机确认。
-- `feature/focus-page` 在 `src/desktop-focus-display.js` 复用已打开的 Windows 专注小窗。测试见 `src/desktop-focus-display.test.js`，Windows 多显示器移动待实测。
-
-## 1.0.2 手机端新增和飞书同步修复 · 2026-12-13
-
-- `feature/mobile-layout` 的 `c4049be` 在 `src/obsidian-plugin.js`、`styles.css` 和构建产物 `main.js` 中调整手机端新增入口。任务页默认今天，日历默认明天。展开某天的日程后使用所选日期，收起或翻月后恢复默认。
-- 测试见 `src/mobile-layout.test.js`。在 Chromium 模拟手机上验证了滚动、日期选择、保存、正文和检查事项。iPhone 和 Android 仍需实机检查软键盘与 Obsidian 底栏避让。
-- `feature/calendar-views` 的 `ce3bbd6` 在 `src/feishu-calendar.js`、`src/feishu-links.js` 和构建产物 `main.js` 中修复飞书日程被删除后的同步及跨设备更新。测试见 `src/feishu-calendar.test.js` 和 `src/feishu-mobile.test.js`。真实飞书账号仍需复测。
-
-## 1.0.1 手机端飞书同步
-
-- `feature/calendar-views` 的 `6131783` 增加手机设备授权和加密日程对应文件。测试见 `src/feishu-mobile.test.js`、`src/feishu-calendar.test.js`、`src/calendar-views.test.js`。共享改动涉及 `src/obsidian-plugin.js`、`src/google-calendar.js` 及构建产物 `main.js`。
-- `feature/mobile-layout` 的 `c0b5489` 调整 `styles.css` 的窄屏设置和授权按钮，测试见 `src/mobile-layout.test.js`。综合预览为 `4edffb9`。
-- 使用同一飞书自建应用和团队账号，分别在各设备授权。凭证只在设备端保存。同步整个 `DailyFlow/`，包括 `Calendar/Feishu/`。先在原电脑加载新版并同步，再连接手机。
-- 设备授权、令牌续期和跨设备日程更新使用模拟响应验证。仍需确认真实团队账号授权、手机回到前台、跨设备同步和锁屏通知。详见[发布说明](../release-notes/1.0.1.md)。
-
-## 1.0.0 Changes
-
-- `feature/calendar-views` adds Feishu primary calendar sync on Windows and macOS. In Feishu, grant user scopes `calendar:calendar:read`, `calendar:calendar.event:create`, `calendar:calendar.event:update`, `calendar:calendar.event:delete` and `offline_access`. Register `http://127.0.0.1:47653/callback` and publish the app version. Enter App ID and App Secret in DailyFlow settings on each desktop, then sign in through the browser.
-- Feishu S256 login uses the v2 JSON code exchange to address error 20049. Refresh uses v3, which accepts both v2 and v3 refresh tokens.
-- Optional iPhone setup under Apple 日历同步 requests `calendar:settings.caldav:create` on first use. Publish the additional user scope in Feishu before generating credentials. The plugin verifies the same primary calendar during consent and only displays the CalDAV password in the current dialog.
-- See the [1.0.0 release notes](../release-notes/1.0.0.md) for setup. Timed tasks use a five-minute reminder. Event IDs are local to each primary calendar. Feishu team sign-in was confirmed on macOS. Tests use a loopback callback and simulated API responses. Windows sign-in, live CalDAV generation and iPhone notifications still need device verification.
-
-## 0.10.1 Changes
-
-See the [0.10.1 release notes](../release-notes/0.10.1.md) for the daily and weekly focus chart, history navigation, zoom, and expanded view. macOS Obsidian verified dragging, zoom buttons, and expanding and collapsing with the selected range preserved. Touch gestures were tested in Chromium. iPhone and Windows device testing remains pending.
-
-## 0.10.0 Changes
-
-See the [0.10.0 release notes](../release-notes/0.10.0.md) for vault storage, readable filenames, calendar counts, and the seven-day focus overview. Existing single-file data requires separate conversion. macOS Obsidian verified the renamed records, the default monthly overview, and switching to history. Windows, iPhone, and multi-device sync still need verification.
-
-## 0.9.6 Changes
-
-See [the 0.9.6 release notes](../release-notes/0.9.6.md) for task time autosave and the list date entry point. Verified in macOS Obsidian that the picker keeps focus during time edits, updates the task detail, preserves the calendar event key, and opens from both today's and overdue date labels. Native time controls on Windows and iPhone still need device verification.
-
-## 0.9.5 Changes
-
-See [the 0.9.5 release notes](../release-notes/0.9.5.md) for persistent desktop task reminders and Google Calendar request fixes. macOS Obsidian verified showing a reminder, opening the task, completing it from the checkbox, saving its status, and dismissing a reminder without completing the task. Windows desktop reminder behavior and live Google Calendar writes still need verification.
-
-## 0.9.4 Changes
-
-See [the 0.9.4 release notes](../release-notes/0.9.4.md) for Outlook primary calendar sync and independent provider switches. Automated tests cover the localhost authorization callback and simulated calendar writes. Live Microsoft authorization, Windows sync, and iPhone lock-screen notifications still need verification.
-
-## 0.9.3 Changes
-
-See [the 0.9.3 release notes](../release-notes/0.9.3.md) for task times and Google primary calendar sync. The authorization callback and event writes were verified with simulated responses. Live Google authorization on Windows and iPhone lock-screen notifications remain to be verified.
-
-Personal preview builds can use `DAILYFLOW_GOOGLE_CLIENT_JSON=<absolute path to Google desktop client JSON>` when running `scripts/refresh-preview.mjs --full --copy`. This bundles the client configuration for direct desktop sign-in. Keep the source JSON and the personalized `main.js` out of Git, and rebuild the preview worktree without that variable after copying.
-
-## 0.9.2 Changes
-
-See [the 0.9.2 release notes](../release-notes/0.9.2.md) for date shortcuts, collapsible mobile navigation, and the mobile day agenda.
-
-## 0.9.1 Changes
-
-See [the 0.9.1 release notes](../release-notes/0.9.1.md) for the mobile pages and the borderless inline task editor.
-
-## 0.9.0 Changes
-
-See [the 0.9.0 release notes](../release-notes/0.9.0.md) for the macOS menu bar, in-place task focus, checklist deletion, and calendar and popup fixes.
-
-- `feature/focus-page` added the macOS menu bar pages in `ff56238`. Its acceptance tests are in `src/focus-page.test.js`.
-- `feature/task-detail-popover` fixed the five task and calendar interactions in `32155f9`. Its acceptance tests are in `src/task-detail-popover.test.js`.
-- The two branches shared `src/obsidian-plugin.js` and the generated `main.js`. The integrated plugin uses both changes.
-
-## 0.8.1 Changes
-
-See [the 0.8.1 release notes](../release-notes/0.8.1.md) for task sidebar, inline autosave, and shared description and checklist editing.
-
-The included task branch is `feature/task-detail-popover` at `543d73a`. It updates `src/obsidian-plugin.js`, `src/core.js`, and `styles.css`. Its acceptance tests are in `src/task-detail-popover.test.js`.
-
-## 0.8.0 Changes
-
-See [the 0.8.0 release notes](../release-notes/0.8.0.md) for the desktop UI changes and Windows break flow.
-
-## Historical Draft State
-
-The `0.5.0` release candidate included:
-
-- Navigation uses the narrow right icon rail from the latest task-detail polish.
-- Focus page was redesigned toward the TickTick pomodoro page:
-  - title `番茄专注`
-  - tabs `番茄计时` and `正计时`
-  - large central circular timer
-  - blue start button
-  - right-side overview cards
-  - focus history section
-- Calendar task bars use status color:
-  - incomplete tasks: deeper blue
-  - completed tasks: lighter blue-gray
-- Calendar views branch update:
-  - incomplete month/week task bars now use an explicit TickTick-like blue todo state
-  - month/week task rows are more compact for dense daily schedules
-  - month cells show up to 6 tasks before the `+N` overflow marker
-  - calendar top spacing and right sidebar width are reduced to leave more room for month/week grids
-  - month day cells show a faint Chinese lunar date next to the solar day number when supported by the runtime
-  - month weekday headers use a fixed thin grid row, and calendar task buttons override Obsidian's default button height for denser TickTick-like rows
-  - calendar task text is left-aligned, and the month grid stretches to fill available vertical space to reduce bottom whitespace
-  - week view now follows the TickTick-like structure: week-number/day header, all-day task area, draggable horizontal divider, and an 8 AM based time grid
-  - week view keeps the all-day task area fixed while only the time grid scrolls; the time grid covers 0-24 and defaults to 8 AM
-- Month/week task detail popover exists with completion toggle and date picker.
-- Task detail popover branch update:
-  - the latest `feature/task-detail-popover` task sidebar and detail editor are merged into `feature/release-polish`
-  - new task and existing-task cards use compact DailyFlow floating cards instead of Obsidian's default modal
-  - title, note, date, completion state, subtasks, local attachment records, and task actions are available from the card
-  - start-focus binding and conversion to a note-style detail view are exposed from the task action flow
-  - task-list pages can open an existing task in a right-side detail panel while calendar pages keep the floating detail card
-  - the task list/detail split is draggable and persisted in settings
-  - the task body uses a CodeMirror Markdown editor with a DailyFlow slash menu for todos, lists, dividers, and strikethrough
-  - image attachments can render preview images and open in an in-plugin zoomable preview
-- Combined local preview workflow exists for merging feature branches into `.worktrees/preview-local`, testing, building, and optionally copying to Obsidian.
-
-## Parallel Worktrees
-
-Use these isolated worktrees for new sessions:
-
-| Area | Branch | Path |
+| 工作树与分支 | 主要职责和入口 | 保留的验收测试 |
 | --- | --- | --- |
-| Focus page | `feature/focus-page` | `.worktrees/focus-page` |
-| Calendar views | `feature/calendar-views` | `.worktrees/calendar-views` |
-| Task detail popover | `feature/task-detail-popover` | `.worktrees/task-detail-popover` |
-| Mobile layout | `feature/mobile-layout` | `.worktrees/mobile-layout` |
-| Habits | `feature/habits` | `.worktrees/habits` |
-| Release polish | `feature/release-polish` | `.worktrees/release-polish` |
+| `task-detail-popover` · `feature/task-detail-popover` | 清单、快速新增、详情、正文图片、子任务、拖动，见 `obsidian-plugin.js`、`task-drag.js` | `task-detail-popover.test.js` |
+| `calendar-views` · `feature/calendar-views` | 周月视图、节假日、订阅和外部同步，见 `calendar-layout.js`、`holiday-labels.js`、`ical-subscriptions.js`、`google-calendar.js`、`outlook-reminders.js`、`feishu-calendar.js` | `calendar-views.test.js` |
+| `focus-page` · `feature/focus-page` | 计时、统计、桌面小窗和提醒，见 `focus-timer-controller.js`、`focus-trend.js`、`desktop-focus-display.js`、`desktop-task-reminders.js` | `focus-page.test.js` |
+| `habits` · `feature/habits` | 习惯、打卡、日志、统计和提醒，见 `habit-page.js`、`habit-dialogs.js`、`habit-icons.js`、`habits.js`、`habit-store.js` | `habits.test.js` |
+| `mobile-layout` · `feature/mobile-layout` | iPhone 和 Android 布局、触摸、导航和手机习惯页，见 `obsidian-plugin.js`、`habit-mobile.js` 及工作树根目录的 `styles.css` | `mobile-layout.test.js` |
+| `release-polish` · `feature/release-polish` | 集成、发布、文档、脚本和跨页验证 | `release-integration.test.js` |
+| `preview-local` · `preview/local-obsidian` | 脚本生成，随预览重建。禁止在此长期开发或直接推送 | 验证全部分支 |
 
-Each feature session should work only in its assigned worktree.
+`src/obsidian-plugin.js`、`src/core.js`、`src/vault-store.js` 和 `styles.css` 涉及多个模块，只改相关部分。不要在功能分支之间互相合并或整文件覆盖。`main.js` 是受 Git 跟踪的构建产物，由 `scripts/build.mjs` 生成。遇到冲突先核对源文件，再重新构建并复验。
 
-## Multi-Session Integration Contracts
+## 3. 按改动范围检查回归
 
-Each normal feature branch owns one acceptance test file:
-
-| Branch | Acceptance test |
+| 改动区域 | 重点检查 |
 | --- | --- |
-| `feature/focus-page` | `src/focus-page.test.js` |
-| `feature/calendar-views` | `src/calendar-views.test.js` |
-| `feature/task-detail-popover` | `src/task-detail-popover.test.js` |
-| `feature/mobile-layout` | `src/mobile-layout.test.js` |
-| `feature/habits` | `src/habits.test.js` |
+| 任务 | 保留收集箱分组及按需显示的无日期组。今天只显示开始时间，非今天不显示时间，跨年显示年份。快速新增可清空日期，成功后恢复今天。保留拖动、自动保存、正文光标处粘图和本机图片尺寸记忆，移除引用要保护原附件。 |
+| 日历 | 周视图横向、月视图纵向连续滚动，右键条目与空白格分开处理。手机保留两列周览、时间轴、小月历选周和滑动翻周。任务条合并同一任务排期当天的番茄，顶部按实际完成日汇总。保留农历、节气、休班标记和只读 ICS 缓存。仅首次初始化默认订阅中国节假日，尊重退订。 |
+| 专注与提醒 | 番茄按完整倒计时结束日统计，时长按开始日计算并扣除暂停。保留自由、任务和习惯专注。Mac 菜单栏和 Windows 置顶小窗依赖 Obsidian。Windows 休息色为 `#0CCE9B`。定时待办提前 5 分钟提醒，Mac 全屏时提醒保持右上角小窗。 |
+| 习惯 | 日期再次点击恢复七天。任务页与周月日历的显示开关独立。重置打卡保留日志，日历菜单按所点日期操作。各入口启动专注沿用 `habit:<id>` 和习惯名，不创建任务、不自动打卡。手机支持右滑分次打卡、可编辑完成寄语、上滑连续统计和年度热力图。 |
+| 外部同步 | 保留 Google、Outlook、飞书和手机端独立授权。微软每台设备一次登录，自动创建或复用专用列表，只同步有日期与开始时间的待办。保护已有授权、日程、关联标识、去重和离线重试。桌面有相关关联待办且页面可见或提醒打开时，每 10 秒增量检查，手机不增加轮询。完成回传应刷新列表、详情和日历，关闭对应提醒且保留草稿、光标和选区。 |
 
-`feature/release-polish` owns `src/release-integration.test.js` for behavior that must survive the final combination.
+## 4. 数据与验证
 
-Normal feature sessions do not merge sibling feature branches and do not resolve cross-feature overlap by choosing a whole file. When handing a feature to release-polish, record:
-
-```text
-Branch: feature/focus-page
-Commit: <latest commit>
-Acceptance test: src/focus-page.test.js
-Shared production files: src/obsidian-plugin.js, styles.css
-```
-
-After publishing a version and before starting the next feature cycle, synchronize all normal feature branches:
+- 笔记库内 `DailyFlow/` 通过 Remotely Save 等工具同步。保护 `Tasks/`、`Focus/`、`Attachments/`、`Calendar/`、`Habits/` 和 `storage.json`。习惯定义在 `Habits/<id>.json`，每日记录在 `Habits/<id>/YYYY-MM-DD.json`。发现并发冲突时重新读取，避免覆盖。保留后台分批加载和无内容变化不重复写入。
+- 未经明确授权，不迁移、改名、删除、重建或重置真实数据，不清除授权，不改真实第三方日程和提醒。使用临时库、样例数据和模拟服务。凭证不得进入日志、截图、普通同步文件、Git 或发布包，构建前检查私有客户端配置。
+- 尽量先复现，再修复并补回归测试。每个受影响工作树分别执行以下命令。保留已有验收测试及名称。界面调整对比截图，触摸交互检查滚动、长按、键盘和安全区域。同步改动模拟多端并发、断网重试、重复创建和状态冲突。
 
 ```bash
-/Users/frank/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node scripts/sync-feature-base.mjs --all --verify
+NODE=/Users/frank/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node
+"$NODE" --test src/*.test.js &&
+"$NODE" --check src/obsidian-plugin.js &&
+"$NODE" scripts/build.mjs &&
+git diff --check
 ```
 
-The release preview prints exact branch commits, verifies the acceptance-test union, and reports production files changed by multiple feature branches. A missing contract, old feature base, dirty included worktree, failed test, syntax error, or failed build stops the run before Obsidian is overwritten.
+## 5. 本地试用和发布的边界
 
-If the tested integrated result must be pushed to GitHub, first incorporate `preview/local-obsidian` into `feature/release-polish`, verify that branch again, and push `feature/release-polish`. Do not push the disposable preview branch.
+**日常修改**完成验证后汇报。用户要求本地提交时只提交本轮相关文件。未要求复制或推送时，不改真实安装、不推送、不打标签、不创建 Release。
 
-## Combined Local Preview
+**「复制到 Obsidian」「复制到本地」「让我看看效果」「综合预览」**允许将本轮已确认且验证通过的修改按工作树本地提交，随后做五分支完整预览。只有明确指定单分支时才单独预览。预览不改版本号。
 
-When Frank wants to copy the plugin into Obsidian and see the latest work from multiple feature sessions together, do not copy from a single feature worktree.
-
-Use the generated preview worktree instead:
-
-- Preview branch: `preview/local-obsidian`
-- Preview path: `.worktrees/preview-local`
-- Included feature branches by default:
-  - `feature/focus-page`
-  - `feature/calendar-views`
-  - `feature/task-detail-popover`
-  - `feature/mobile-layout`
-  - `feature/habits`
-
-Before refreshing the combined preview, each included feature worktree must have its changes committed locally. The preview script intentionally refuses to include dirty worktrees, because uncommitted edits are easy to lose, conflict, or accidentally mix into another feature.
-
-Refresh, test, build, and copy the combined preview into Obsidian:
+1. 检查发布、五个功能和预览工作树。预览脚本会重置预览工作树，先确认没有需保留的修改。发现不属于本轮的未提交内容，先问用户如何处理。不得跳过检查、擅自暂存或丢弃。核对五分支均包含最新正式标签，保留各自未发布的工作。
+2. 安装目录为 `/Users/frank/Library/CloudStorage/OneDrive-个人/5 others/ob/.obsidian/plugins/daily-flow/`。每次复制前后，核对笔记库 `DailyFlow/` 和插件配置（含 `data.json`）的文件清单、哈希、大小和修改时间。只更新 `main.js`、`manifest.json`、`styles.css`，逐一与构建产物比对。遇到异常先查原因，不回写真实数据。
+3. **执行前先检查脚本。** 当前根目录脚本只含四个分支，会漏掉习惯。先对照发布分支的 `scripts/refresh-preview.mjs` 和 `scripts/preview-guard.mjs`。若仍过时，从**项目根目录**运行下方命令。它将已提交脚本放在根目录的临时子目录，保持脚本按父目录定位项目的行为。不要覆盖旧文件，也不要直接从发布工作树启动预览去创建嵌套工作树。
+4. 仅当根目录脚本已与发布分支一致时，才从根目录直接用 `"$NODE" scripts/refresh-preview.mjs --copy --full`。发布前参数换成 `--release --copy`，只验证不复制用 `--release`。明确要求单分支时用 `--branch=feature/分支名 --copy --full`，默认基线为最新正式标签。
+5. 综合预览核对输出的基线为本地 `feature/release-polish` 最新提交、五个分支全部在列，核对共享文件、验收测试、语法和构建。记录预览提交与复制后的比对结果。
 
 ```bash
-/Users/frank/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node scripts/refresh-preview.mjs --copy
+# 在项目根目录执行。仅在用户已要求复制且完成复制前检查后运行。
+(
+  set -e
+  NODE=/Users/frank/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node
+  runner=$(mktemp -d .dailyflow-preview.XXXXXX)
+  trap 'rm -f "$runner/refresh-preview.mjs" "$runner/preview-guard.mjs" && rmdir "$runner"' EXIT
+  for file in refresh-preview.mjs preview-guard.mjs; do
+    git show "feature/release-polish:scripts/$file" > "$runner/$file"
+  done
+  # 发布前把最后一行参数替换为 --release --copy
+  "$NODE" "$runner/refresh-preview.mjs" --copy --full
+)
 ```
 
-Refresh, test, and build without copying to Obsidian:
+**明确要求发布版本**时，执行完整流程。
 
-```bash
-/Users/frank/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node scripts/refresh-preview.mjs
-```
+1. 以上一正式版为起点，核对所有功能提交、期间测试版和未发布改动。按上节完成发布前预览，记录通过验证的预览提交，与最后确认的试用版本对比。若有额外功能差异，先查明原因。
+2. 在发布工作树将验证过的 `preview/local-obsidian` 快进合入 `feature/release-polish`。更新 `manifest.json`、`package.json`、`versions.json`、`CHANGELOG.md`、中文 README、本文状态和 `release-notes/<版本>.md`。重新全测、语法检查和构建，确认应用代码与预览一致，按相同保护流程复制并核对最终安装。
+3. 提交发布分支，推送分支和对应版本标签，创建 GitHub Release，上传上述三个附件。正式版设为最新，测试版标记 Pre-release 并保留当前正式版。核对远程提交、标签、说明和附件，实际下载附件并与构建及安装文件逐一比对。
+4. 在发布工作树运行 `"$NODE" scripts/sync-feature-base.mjs --all --verify`，确认五分支分别验证通过。测试版追加 `--base=<实际测试版标签>`，避免脚本默认选中旧正式版。
 
-To preview only selected branches:
+**只更新 GitHub 首页**时，确认远端默认分支，基于其最新提交用独立临时工作树同步指定文档和图片，同时保持发布分支的文档一致。不推送旧本地 `main`。首页下载入口使用 `releases/latest`，保留 BRAT 和手动安装两种方案，不固定版本号。文档更新不触发插件发版。
 
-```bash
-/Users/frank/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node scripts/refresh-preview.mjs --branches=feature/focus-page,feature/calendar-views --copy
-```
+## 6. 下一次交接
 
-The script resets only `.worktrees/preview-local`, then merges the selected feature branches into that generated preview worktree. Do not do feature development inside `.worktrees/preview-local`.
+完成后按用户问题逐项说明改动、试用入口、自动化与模拟结果、实机已测及待测项。列出本地提交、是否复制、是否推送或发布。只更新上方状态和仍需跟进的事项，历史版本留在更新日志。跨会话未完成的工作按下表记录，完成后移除。
 
-## Verification Commands
-
-Run these from the active worktree:
-
-```bash
-/Users/frank/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node --test src/*.test.js
-/Users/frank/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node --check src/obsidian-plugin.js
-/Users/frank/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node scripts/build.mjs
-```
-
-To copy a tested single-worktree build into Obsidian for manual review:
-
-```bash
-cp manifest.json main.js styles.css '/Users/frank/Library/CloudStorage/OneDrive-个人/5 others/ob/.obsidian/plugins/daily-flow/'
-```
-
-Prefer the combined local preview workflow above when Frank wants to see multiple feature branches together. Copying to the Obsidian directory may require elevated filesystem permission in Codex.
-
-## New Session Prompt Template
-
-Use this as the first message in a new Codex session:
-
-```text
-请先阅读 /Users/frank/Library/CloudStorage/OneDrive-个人/coding/codex/obsidian/docs/DAILYFLOW_HANDOFF.md。
-本次只处理 [替换成功能名称]，工作目录使用 [替换成对应 worktree 路径]。
-不要提交 GitHub，不要创建 Release，不要打 tag，除非我明确授权。
-普通功能分支复制到 Obsidian 默认走最轻量预览；release-polish 复制、发布前预览或准备发布时，使用 scripts/refresh-preview.mjs --release --copy 并完整验证。
-```
-
-## Feature Scope Guide
-
-- Focus page:
-  Status 2026-06-13: ready for local review in `.worktrees/focus-page`. Focus task binding is now visible/selectable from the pomodoro page, and paused time is excluded from saved focus-session duration.
-  Improve the TickTick-like pomodoro page, timer controls, focus history, overview cards, and focus task binding.
-- Calendar views:
-  Improve month/week layout, colors, spacing, direct creation, and task display density.
-- Task detail popover:
-  Status: implemented in `feature/task-detail-popover`.
-  Improved the TickTick-like new task card and task detail views with title/note editing, date picker, completion state, subtasks, local attachment records, image attachment previews, a three-dot action menu, start-focus binding, and conversion to a note-style detail view. Existing tasks now open in a right-side detail panel on task-list pages and in a matching floating detail card on calendar pages, with overdue dates, description text, checklist rows, attachments, and footer tools aligned to the TickTick-style reference. Latest polish stores uploaded image attachments with previewable data, removes excess input boxes/dividers from the detail panel, keeps the list selector at the bottom, widens the task list so rows are complete by default, adds a persisted draggable task/detail split, removes remaining detail panel borders, and opens image attachments in an in-plugin zoomable preview. Remaining follow-up: design and implement the special option that creates a real `.md` note file from a task.
-- Mobile layout:
-  Make DailyFlow usable on Obsidian mobile, including navigation, task lists, calendar, and focus page.
-- Release polish:
-  Status 2026-12-07: `0.7.0` packages the integrated calendar, focus, task detail, and mobile code from `92dd555`. Release assets are the three Obsidian plugin files only; the desktop companion installer is not included.
-  Status 2026-06-18: the verified integrated tree was fast-forwarded into `feature/release-polish` at `9dcbc6e` and pushed to GitHub. The guarded release preview recorded exact branch tips, verified all four feature contracts, reported shared production files, passed 47 tests plus syntax/build checks, and copied matching artifacts to Obsidian. No tag was moved and no new GitHub Release was created.
-  Status 2026-06-17: published `0.5.0` from `.worktrees/release-polish` to GitHub after the full release preview passed and copied to Obsidian. The release includes the latest `feature/task-detail-popover` task sidebar and Markdown detail editor, preserves the release preview workflow, and updates `CHANGELOG.md`, `release-notes/0.5.0.md`, `manifest.json`, `package.json`, and `versions.json`.
-  GitHub Release: `0.5.0`.
-
-## Rules For Feature Sessions
-
-- Keep changes scoped to the assigned feature.
-- Do not edit unrelated behavior.
-- Do not push to GitHub.
-- Do not create tags.
-- If the local Obsidian plugin directory is updated, mention that in the final response.
-- If a feature branch is ready, leave it committed locally on its branch and report the commit hash.
+| 需求与复现步骤 | 工作树、提交或未提交文件 | 已验证结果 | 剩余问题和下一步 |
+| --- | --- | --- | --- |
+| 暂无未完成功能需求 | — | 见上次核对状态 | 依后续需求选择相关实机复核项 |
