@@ -5,6 +5,7 @@ const { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } = r
 const { Decoration, EditorView, ViewPlugin, WidgetType, keymap, placeholder } = require("@codemirror/view");
 const core = require("./core");
 const { HabitStore } = require("./habit-store");
+const { timeField } = require("./time-picker");
 const { renderHabits, renderHabitTasks, calendarHabits } = require("./habit-page");
 const { reminders: habitReminders, today: habitToday } = require("./habits");
 const { bindTaskDrag } = require("./task-drag");
@@ -1498,6 +1499,7 @@ class DailyFlowView extends ItemView {
     };
     const escape = event => {
       if (event.key !== "Escape") return;
+      if (event.target.closest?.(".daily-flow-time-field")) return;
       event.preventDefault();
       event.stopPropagation();
       close();
@@ -1509,9 +1511,10 @@ class DailyFlowView extends ItemView {
       doc.removeEventListener("pointerdown", outside, true);
       doc.removeEventListener("keydown", escape, true);
       doc.removeEventListener("scroll", place, true);
-      panel.remove();
       this.popupAnchor = null;
       this.closeFloatingPopup = null;
+      panel.querySelector(".daily-flow-time-field :focus")?.blur();
+      panel.remove();
       onClose?.();
     };
     this.popupAnchor = anchor;
@@ -3327,16 +3330,19 @@ class DailyFlowView extends ItemView {
       for (const [label, value, change] of [
         ["开始", start, value => { start = value; }], ["结束", end, value => { end = value; }]
       ]) {
-        const field = createEl("label", "", label);
-        const input = createEl("input");
-        input.type = "time";
-        input.value = value;
-        input.addEventListener("change", () => {
-          if (input.validity.badInput) return;
-          change(input.value);
-          if (dueDate || start) select(dueDate || core.formatLocalDate(new Date()), Boolean(dueDate));
-        });
-        field.appendChild(input);
+        const field = createEl("div", "daily-flow-date-time", label);
+        field.appendChild(timeField(label + "时间", value, {
+          getIcon, mobile: Platform.isMobile,
+          initial: () => {
+            if (label !== "结束" || !start) return;
+            const [hour, minute] = start.split(":").map(Number);
+            return clock(Math.min(1439, hour * 60 + minute + 30));
+          },
+          onChange: time => {
+            change(time);
+            if (dueDate || start) select(dueDate || core.formatLocalDate(new Date()), Boolean(dueDate));
+          }
+        }));
         times.appendChild(field);
       }
       picker.append(shortcuts, header, grid, times, actions);
