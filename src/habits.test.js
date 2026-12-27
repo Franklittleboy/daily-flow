@@ -229,7 +229,11 @@ test("selecting the same habit day twice restores seven check-ins and keeps them
       iconButton: (_, icon, label, click) => ({ ...element(), click })
     } : require(name)
   });
-  const ui = { now: "2026-01-03", getIcon: element };
+  const settings = new Map();
+  const app = { loadLocalStorage: key => settings.get(key), saveLocalStorage: (key, value) => settings.set(key, value) };
+  const ui = { now: "2026-01-03", getIcon: element, app };
+  const reopen = selected => require("./habit-page").initialState({ app }, selected);
+  assert.equal(reopen().day, reopen().last);
   const state = { day: null, last: ui.now };
   const h = habit({ start: "2026-01-01" });
   const item = { habit: h, records: {}, stats: summary(h, {}, ui.now) };
@@ -243,9 +247,18 @@ test("selecting the same habit day twice restores seven check-ins and keeps them
   assert.equal(checks().children.length, 7);
   assert.equal(checks().children[0].label, "2025-12-28 打卡");
   assert.equal(checks().children.filter(b => b.disabled).length, 4);
+  assert.equal(reopen().day, null);
+  assert.equal(reopen(h.id).day, reopen().last);
   strip()[0].click();
   assert.equal(state.day, null);
   assert.equal(checks().children.at(-1).label, "2025-12-27 打卡");
+  assert.equal(reopen().day, null);
+  strip()[2].click();
+  assert.equal(state.day, "2025-12-21");
+  const restored = reopen();
+  assert.equal(restored.day, require("./habits").today());
+  assert.equal(restored.last, restored.day);
+  assert.equal(settings.size, 1);
 });
 
 test("a custom completion message belongs to one habit and does not rewrite other definitions or logs", async () => {

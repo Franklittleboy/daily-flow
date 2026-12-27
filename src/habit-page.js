@@ -262,6 +262,18 @@ function reorder(ui, row, item, items) {
   });
 }
 
+const listModeKey = "daily-flow-habit-list-mode";
+
+function preferredDay(ui, now) {
+  return ui.app.loadLocalStorage(listModeKey) === "week" ? null : now;
+}
+
+function selectDay(ui, state, day, draw) {
+  if (Boolean(state.day) !== Boolean(day)) ui.app.saveLocalStorage(listModeKey, day ? "day" : "week");
+  state.day = day;
+  draw();
+}
+
 function dateStrip(ui, state, items, draw) {
   const strip = el("div", "dfh-strip");
   const move = delta => {
@@ -286,7 +298,7 @@ function dateStrip(ui, state, items, draw) {
     const day = shift(state.last, i);
     const due = items.filter(item => item.stats.due(day) && item.records[day]?.status !== "skip");
     const count = due.filter(item => checked(item.records[day])).length;
-    const b = button(day, () => { state.day = state.day === day ? null : day; draw(); }, "dfh-day", "");
+    const b = button(day, () => selectDay(ui, state, state.day === day ? null : day, draw), "dfh-day", "");
     b.classList.toggle("is-today", day === ui.now);
     b.setAttribute("aria-pressed", day === state.day);
     const ring = el("span", "dfh-circle");
@@ -326,7 +338,7 @@ function renderList(ui, state, draw) {
       state.archive = Boolean(i);
       state.selected = null;
       state.detail = false;
-      state.day = i ? null : ui.now;
+      state.day = i ? null : preferredDay(ui, ui.now);
       state.last = ui.now;
       draw();
     }, Boolean(i) === state.archive])), "dfh-title");
@@ -338,7 +350,9 @@ function renderList(ui, state, draw) {
   }));
   const add = () => edit(ui, null, async h => {
     await ui.store.save(h);
-    state.day = h.start <= ui.now && ui.store.overview(ui.now, ui.weekStart).find(i => i.habit.id === h.id)?.stats.due(ui.now) ? ui.now : null;
+    const dueToday = h.start <= ui.now && ui.store.overview(ui.now, ui.weekStart)
+      .find(i => i.habit.id === h.id)?.stats.due(ui.now);
+    state.day = dueToday ? preferredDay(ui, ui.now) : null;
     state.last = ui.now;
     state.selected = h.id;
     state.center = ui.now;
@@ -357,9 +371,12 @@ function renderList(ui, state, draw) {
       const d = date(state.day);
       filter.append(ui.getIcon("list-filter"), (state.day.slice(0, 4) === ui.now.slice(0, 4) ? "" : d.getFullYear() + "年") +
         (d.getMonth() + 1) + "月" + d.getDate() + "日",
-        iconButton(ui.getIcon, "x", "清除日期筛选", () => { state.day = null; draw(); }));
+        iconButton(ui.getIcon, "x", "清除日期筛选", () => selectDay(ui, state, null, draw)));
     }
-    if (state.last !== ui.now) filter.append(button("今天", () => { state.day = state.last = ui.now; draw(); }));
+    if (state.last !== ui.now) filter.append(button("今天", () => {
+      state.last = ui.now;
+      selectDay(ui, state, ui.now, draw);
+    }));
     left.append(filter);
   }
   const visible = items.filter(i => !state.day || i.stats.due(state.day));
@@ -403,7 +420,7 @@ function renderList(ui, state, draw) {
   }
   if (!visible.length) {
     const empty = el("div", "dfh-empty", state.archive ? "暂无已归档习惯" : items.length ? "当天没有需要打卡的习惯" : "还没有习惯");
-    if (!state.archive) empty.append(items.length ? button("查看全部习惯", () => { state.day = null; draw(); }) : button("添加习惯", add));
+    if (!state.archive) empty.append(items.length ? button("查看全部习惯", () => selectDay(ui, state, null, draw)) : button("添加习惯", add));
     list.append(empty);
   }
   left.append(list);
@@ -574,7 +591,7 @@ function renderDetail(ui, item, state, draw) {
 function initialState(ui, selected) {
   const day = today();
   return {
-    day, last: day, month: day.slice(0, 7), center: day, archive: false,
+    day: selected ? day : preferredDay(ui, day), last: day, month: day.slice(0, 7), center: day, archive: false,
     selected, detail: Boolean(selected), fold: new Set(),
     grid: ui.app.loadLocalStorage("daily-flow-habit-grid") === true
   };

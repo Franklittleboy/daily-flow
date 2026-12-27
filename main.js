@@ -31789,8 +31789,7 @@ var require_habit_dialogs = __commonJS({
       const add = iconButton(ui.getIcon, "plus", "\u6DFB\u52A0\u63D0\u9192", () => addTime("09:00"));
       function addTime(value) {
         const wrap = element("div", "dfh-time");
-        const input = field("time", value, "\u63D0\u9192\u65F6\u95F4");
-        input.required = true;
+        const input = ui.timeField("\u63D0\u9192\u65F6\u95F4", value, ui);
         wrap.append(input, iconButton(ui.getIcon, "x", "\u5220\u9664\u63D0\u9192", () => wrap.remove()));
         times.insertBefore(wrap, add);
       }
@@ -32539,6 +32538,15 @@ var require_habit_page = __commonJS({
         ui.run(() => ui.store.save({ ...h, order, group }, h));
       });
     }
+    var listModeKey = "daily-flow-habit-list-mode";
+    function preferredDay(ui, now) {
+      return ui.app.loadLocalStorage(listModeKey) === "week" ? null : now;
+    }
+    function selectDay(ui, state, day, draw) {
+      if (Boolean(state.day) !== Boolean(day)) ui.app.saveLocalStorage(listModeKey, day ? "day" : "week");
+      state.day = day;
+      draw();
+    }
     function dateStrip(ui, state, items, draw) {
       const strip = el("div", "dfh-strip");
       const move = (delta) => {
@@ -32565,10 +32573,7 @@ var require_habit_page = __commonJS({
         const day = shift(state.last, i);
         const due = items.filter((item) => item.stats.due(day) && item.records[day]?.status !== "skip");
         const count = due.filter((item) => checked(item.records[day])).length;
-        const b = button(day, () => {
-          state.day = state.day === day ? null : day;
-          draw();
-        }, "dfh-day", "");
+        const b = button(day, () => selectDay(ui, state, state.day === day ? null : day, draw), "dfh-day", "");
         b.classList.toggle("is-today", day === ui.now);
         b.setAttribute("aria-pressed", day === state.day);
         const ring = el("span", "dfh-circle");
@@ -32608,7 +32613,7 @@ var require_habit_page = __commonJS({
           state.archive = Boolean(i);
           state.selected = null;
           state.detail = false;
-          state.day = i ? null : ui.now;
+          state.day = i ? null : preferredDay(ui, ui.now);
           state.last = ui.now;
           draw();
         }, Boolean(i) === state.archive])
@@ -32621,7 +32626,8 @@ var require_habit_page = __commonJS({
       }));
       const add = () => edit(ui, null, async (h) => {
         await ui.store.save(h);
-        state.day = h.start <= ui.now && ui.store.overview(ui.now, ui.weekStart).find((i) => i.habit.id === h.id)?.stats.due(ui.now) ? ui.now : null;
+        const dueToday = h.start <= ui.now && ui.store.overview(ui.now, ui.weekStart).find((i) => i.habit.id === h.id)?.stats.due(ui.now);
+        state.day = dueToday ? preferredDay(ui, ui.now) : null;
         state.last = ui.now;
         state.selected = h.id;
         state.center = ui.now;
@@ -32641,15 +32647,12 @@ var require_habit_page = __commonJS({
           filter.append(
             ui.getIcon("list-filter"),
             (state.day.slice(0, 4) === ui.now.slice(0, 4) ? "" : d.getFullYear() + "\u5E74") + (d.getMonth() + 1) + "\u6708" + d.getDate() + "\u65E5",
-            iconButton(ui.getIcon, "x", "\u6E05\u9664\u65E5\u671F\u7B5B\u9009", () => {
-              state.day = null;
-              draw();
-            })
+            iconButton(ui.getIcon, "x", "\u6E05\u9664\u65E5\u671F\u7B5B\u9009", () => selectDay(ui, state, null, draw))
           );
         }
         if (state.last !== ui.now) filter.append(button("\u4ECA\u5929", () => {
-          state.day = state.last = ui.now;
-          draw();
+          state.last = ui.now;
+          selectDay(ui, state, ui.now, draw);
         }));
         left.append(filter);
       }
@@ -32694,10 +32697,7 @@ var require_habit_page = __commonJS({
       }
       if (!visible.length) {
         const empty = el("div", "dfh-empty", state.archive ? "\u6682\u65E0\u5DF2\u5F52\u6863\u4E60\u60EF" : items.length ? "\u5F53\u5929\u6CA1\u6709\u9700\u8981\u6253\u5361\u7684\u4E60\u60EF" : "\u8FD8\u6CA1\u6709\u4E60\u60EF");
-        if (!state.archive) empty.append(items.length ? button("\u67E5\u770B\u5168\u90E8\u4E60\u60EF", () => {
-          state.day = null;
-          draw();
-        }) : button("\u6DFB\u52A0\u4E60\u60EF", add));
+        if (!state.archive) empty.append(items.length ? button("\u67E5\u770B\u5168\u90E8\u4E60\u60EF", () => selectDay(ui, state, null, draw)) : button("\u6DFB\u52A0\u4E60\u60EF", add));
         list.append(empty);
       }
       left.append(list);
@@ -32872,7 +32872,7 @@ var require_habit_page = __commonJS({
     function initialState(ui, selected) {
       const day = today();
       return {
-        day,
+        day: selected ? day : preferredDay(ui, day),
         last: day,
         month: day.slice(0, 7),
         center: day,
@@ -37631,6 +37631,7 @@ var DailyFlowView = class extends ItemView {
       getIcon,
       Modal,
       Menu,
+      timeField,
       view: this,
       mobile: Platform.isMobile,
       subscriptions: this.plugin.subscriptions,

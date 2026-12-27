@@ -4142,6 +4142,7 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   color: var(--habit-soft);
   background-color: var(--habit-line);
 }
+.dfh-row button.dfh-circle, .dfh-cell button.dfh-circle { corner-shape: round; }
 .dfh button.dfh-circle:hover:enabled { outline: 2px solid #4772fb44; }
 .dfh .dfh-circle.is-done { background: var(--habit-blue); color: white; }
 .dfh .dfh-circle.is-partial { background: conic-gradient(var(--habit-blue) var(--progress), var(--habit-line) 0); }
@@ -4533,7 +4534,9 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
 .dfh-palette { display: grid; grid-template-columns: repeat(auto-fit, minmax(36px, 1fr)); gap: 4px; max-height: 185px; overflow: auto; }
 .dfh-palette button:hover { outline: 2px solid var(--habit-blue); }
 .dfh-times { flex-wrap: wrap; }
-.dfh-times button, .dfh-time input { background-color: var(--habit-idle) !important; }
+.dfh-times button.dfh-icon, .dfh-time input { background-color: var(--habit-idle) !important; }
+.dfh-time .daily-flow-time-field { width: 88px; }
+.dfh-time input.daily-flow-time-input { padding-right: 26px; }
 .dfh-times > button.dfh-icon { width: 46px; height: 32px; color: var(--habit-ink); }
 .dfh-days { width: 100%; justify-content: space-between; gap: 2px; }
 .dfh-days button { width: 27px; height: 27px !important; border-radius: 50%; }

@@ -563,7 +563,7 @@ class DailyFlowView extends ItemView {
 
   habitUI() {
     return {
-      app: this.plugin.app, store: this.plugin.habits, getIcon, Modal, Menu,
+      app: this.plugin.app, store: this.plugin.habits, getIcon, Modal, Menu, timeField,
       view: this, mobile: Platform.isMobile, subscriptions: this.plugin.subscriptions,
       startFocus: async (habit, mode) => {
         const timer = this.plugin.focusTimer;

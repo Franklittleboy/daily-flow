@@ -371,8 +371,7 @@ function edit(ui, original, onSave) {
   const add = iconButton(ui.getIcon, "plus", "添加提醒", () => addTime("09:00"));
   function addTime(value) {
     const wrap = element("div", "dfh-time");
-    const input = field("time", value, "提醒时间");
-    input.required = true;
+    const input = ui.timeField("提醒时间", value, ui);
     wrap.append(input, iconButton(ui.getIcon, "x", "删除提醒", () => wrap.remove()));
     times.insertBefore(wrap, add);
   }
