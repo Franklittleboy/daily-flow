@@ -5,6 +5,7 @@ const { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } = r
 const { Decoration, EditorView, ViewPlugin, WidgetType, keymap, placeholder } = require("@codemirror/view");
 const core = require("./core");
 const { HabitStore } = require("./habit-store");
+const { timeField } = require("./time-picker");
 const { renderHabits, renderHabitTasks, calendarHabits } = require("./habit-page");
 const { reminders: habitReminders, today: habitToday } = require("./habits");
 const { bindTaskDrag } = require("./task-drag");
@@ -562,7 +563,7 @@ class DailyFlowView extends ItemView {
 
   habitUI() {
     return {
-      app: this.plugin.app, store: this.plugin.habits, getIcon, Modal, Menu,
+      app: this.plugin.app, store: this.plugin.habits, getIcon, Modal, Menu, timeField,
       view: this, mobile: Platform.isMobile, subscriptions: this.plugin.subscriptions,
       startFocus: async (habit, mode) => {
         const timer = this.plugin.focusTimer;

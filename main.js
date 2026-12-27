@@ -31138,6 +31138,178 @@ var require_habit_store = __commonJS({
   }
 });
 
+// src/time-picker.js
+var require_time_picker = __commonJS({
+  "src/time-picker.js"(exports2, module2) {
+    var pad = (value) => String(value).padStart(2, "0");
+    function parseTime(text) {
+      const parts = /^(\d{1,2})[:：]?(\d{2})$/.exec(text.trim());
+      if (!parts || +parts[1] > 23 || +parts[2] > 59) return null;
+      return pad(parts[1]) + ":" + parts[2];
+    }
+    function wheelValue(index, count) {
+      return (index % count + count) % count;
+    }
+    function element(tag, cls, text) {
+      const node = document.createElement(tag);
+      node.className = cls;
+      if (text !== void 0) node.textContent = text;
+      return node;
+    }
+    function timeWheel(label, count, value, change) {
+      const column = element("div", "daily-flow-time-wheel");
+      column.tabIndex = 0;
+      column.setAttribute("role", "spinbutton");
+      column.setAttribute("aria-label", label);
+      column.setAttribute("aria-valuemin", 0);
+      column.setAttribute("aria-valuemax", count - 1);
+      for (let i = 0; i < count * 3; i++) {
+        const row = element("span", "", pad(i % count));
+        row.setAttribute("aria-hidden", "true");
+        column.append(row);
+      }
+      let index, height, settle;
+      const select = (next, notify = true) => {
+        if (next === index) return;
+        column.children[index]?.classList.remove("is-current");
+        index = next;
+        column.children[index].classList.add("is-current");
+        column.setAttribute("aria-valuenow", index % count);
+        if (notify) change(index % count);
+      };
+      const place = (number, notify) => {
+        select(count + wheelValue(number, count), notify);
+        column.scrollTop = index * height;
+      };
+      column.onclick = (event) => {
+        if (event.target.parentNode === column) place(Number(event.target.textContent));
+      };
+      column.onkeydown = (event) => {
+        const steps = { ArrowDown: 1, ArrowUp: -1, PageDown: 5, PageUp: -5, Home: -index, End: count - 1 - index };
+        if (!Object.hasOwn(steps, event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        place(index + steps[event.key]);
+      };
+      column.onscroll = () => {
+        if (!column.isConnected) return;
+        const next = Math.max(0, Math.min(count * 3 - 1, Math.round(column.scrollTop / height)));
+        select(next);
+        clearTimeout(settle);
+        if (index < 3 || index >= count * 3 - 3) {
+          place(index, false);
+        } else if (index < count || index >= count * 2) {
+          settle = setTimeout(() => {
+            if (column.isConnected) place(index, false);
+          }, 150);
+        }
+      };
+      return { column, init() {
+        height = column.firstChild.offsetHeight;
+        place(value, false);
+      } };
+    }
+    function timeField2(label, value, { getIcon: getIcon2, mobile, onChange, initial }) {
+      const field = element("div", "daily-flow-time-field");
+      const input = element("input", "daily-flow-time-input");
+      input.type = "text";
+      input.placeholder = "--:--";
+      input.value = value;
+      input.readOnly = mobile;
+      input.autocomplete = "off";
+      input.setAttribute("aria-label", label);
+      input.setAttribute("aria-haspopup", "dialog");
+      input.setAttribute("aria-expanded", "false");
+      field.append(input, getIcon2("clock"));
+      let panel;
+      const hide = () => {
+        const current = panel;
+        panel = null;
+        current?.remove();
+        input.setAttribute("aria-expanded", "false");
+      };
+      const close = (accept = true) => {
+        hide();
+        const next = !input.value && onChange ? "" : parseTime(input.value);
+        input.value = accept && next !== null ? next : value;
+        if (input.value === value) return;
+        value = input.value;
+        onChange?.(value);
+      };
+      const open = () => {
+        if (panel) return;
+        input.focus({ preventScroll: true });
+        const now = /* @__PURE__ */ new Date();
+        const start = parseTime(input.value) || initial?.() || pad(now.getHours()) + ":" + pad(now.getMinutes());
+        const parts = start.split(":").map(Number);
+        panel = element("div", "daily-flow-time-panel");
+        panel.setAttribute("role", "dialog");
+        panel.setAttribute("aria-label", label);
+        const wheels = element("div", "daily-flow-time-wheels");
+        const columns = [24, 60].map((count, i) => timeWheel(i ? "\u5206\u949F" : "\u5C0F\u65F6", count, parts[i], (number) => {
+          parts[i] = number;
+          input.value = parts.map(pad).join(":");
+        }));
+        wheels.append(columns[0].column, element("span", "", ":"), columns[1].column);
+        const actions = element("div", "daily-flow-time-actions");
+        const action = (title, handler) => {
+          const button = element("button", "", title);
+          button.type = "button";
+          button.onclick = handler;
+          actions.append(button);
+        };
+        if (onChange) action("\u6E05\u9664", () => {
+          input.value = "";
+          close();
+        });
+        action("\u786E\u5B9A", () => {
+          input.value = parts.map(pad).join(":");
+          close();
+        });
+        panel.append(wheels, actions);
+        panel.onmousedown = (event) => event.preventDefault();
+        field.append(panel);
+        input.setAttribute("aria-expanded", "true");
+        if (panel.showPopover) {
+          panel.popover = "manual";
+          panel.showPopover();
+        }
+        const rect = input.getBoundingClientRect();
+        const win = input.ownerDocument.defaultView;
+        const above = rect.top - panel.offsetHeight - 4;
+        const below = rect.bottom + 4;
+        panel.style.left = Math.max(6, Math.min(rect.left, win.innerWidth - panel.offsetWidth - 6)) + "px";
+        panel.style.top = Math.max(6, below + panel.offsetHeight <= win.innerHeight - 6 ? below : above) + "px";
+        columns.forEach((wheel) => wheel.init());
+      };
+      input.onclick = () => {
+        open();
+        if (!mobile) input.select();
+      };
+      input.oninput = hide;
+      field.addEventListener("focusout", (event) => {
+        if ((panel || event.target === input) && !field.contains(event.relatedTarget)) close();
+      });
+      field.onkeydown = (event) => {
+        if (event.target.tagName === "BUTTON" && event.key === "Enter") return;
+        if (event.key === "ArrowDown" && event.target === input) {
+          open();
+          panel.querySelector(".daily-flow-time-wheel").focus({ preventScroll: true });
+        } else if (event.key === "Escape" || event.key === "Enter") {
+          if (event.key === "Enter" && panel) panel.querySelector(".daily-flow-time-actions button:last-child").click();
+          else close(event.key === "Enter");
+          if (event.key === "Escape") input.blur();
+          else input.focus({ preventScroll: true });
+        } else return;
+        event.preventDefault();
+        event.stopPropagation();
+      };
+      return field;
+    }
+    module2.exports = { timeField: timeField2, parseTime, wheelValue };
+  }
+});
+
 // src/habit-icons.js
 var require_habit_icons = __commonJS({
   "src/habit-icons.js"(exports2, module2) {
@@ -31617,8 +31789,7 @@ var require_habit_dialogs = __commonJS({
       const add = iconButton(ui.getIcon, "plus", "\u6DFB\u52A0\u63D0\u9192", () => addTime("09:00"));
       function addTime(value) {
         const wrap = element("div", "dfh-time");
-        const input = field("time", value, "\u63D0\u9192\u65F6\u95F4");
-        input.required = true;
+        const input = ui.timeField("\u63D0\u9192\u65F6\u95F4", value, ui);
         wrap.append(input, iconButton(ui.getIcon, "x", "\u5220\u9664\u63D0\u9192", () => wrap.remove()));
         times.insertBefore(wrap, add);
       }
@@ -36924,6 +37095,7 @@ var { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } = req
 var { Decoration, EditorView, ViewPlugin, WidgetType, keymap, placeholder } = require_dist4();
 var core = require_core();
 var { HabitStore } = require_habit_store();
+var { timeField } = require_time_picker();
 var { renderHabits, renderHabitTasks, calendarHabits } = require_habit_page();
 var { reminders: habitReminders, today: habitToday } = require_habits();
 var { bindTaskDrag } = require_task_drag();
@@ -37459,6 +37631,7 @@ var DailyFlowView = class extends ItemView {
       getIcon,
       Modal,
       Menu,
+      timeField,
       view: this,
       mobile: Platform.isMobile,
       subscriptions: this.plugin.subscriptions,
