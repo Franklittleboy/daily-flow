@@ -4051,6 +4051,7 @@ body.daily-flow-hide-data .workspace-leaf-content[data-type="file-explorer"] :is
   color: var(--habit-soft);
   background-color: var(--habit-line);
 }
+.dfh-row button.dfh-circle, .dfh-cell button.dfh-circle { corner-shape: round; }
 .dfh button.dfh-circle:hover:enabled { outline: 2px solid #4772fb44; }
 .dfh .dfh-circle.is-done { background: var(--habit-blue); color: white; }
 .dfh .dfh-circle.is-partial { background: conic-gradient(var(--habit-blue) var(--progress), var(--habit-line) 0); }
