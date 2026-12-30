@@ -165,13 +165,24 @@ function createId(prefix) {
   return `${prefix}-${Date.now().toString(36)}-${random}`;
 }
 
+const normalizedSnapshots = new WeakSet();
+
+function snapshot(data) {
+  normalizedSnapshots.add(data);
+  return data;
+}
+
+function editable(data) {
+  return normalizedSnapshots.has(data) ? data : normalizeData(data);
+}
+
 function createEmptyData() {
-  return {
+  return snapshot({
     tasks: [],
     focusSessions: [],
     activeFocus: null,
     settings: cloneSettings(DEFAULT_SETTINGS)
-  };
+  });
 }
 
 function normalizeSlashCommand(command) {
@@ -386,35 +397,32 @@ function normalizeActiveFocus(activeFocus) {
   };
 }
 
-function normalizeData(raw) {
+// Updates share untouched records. Imports and cold loads still validate every row.
+function normalizeData(raw, previous) {
   const source = raw && typeof raw === "object" ? raw : {};
-  return {
-    tasks: Array.isArray(source.tasks) ? source.tasks.map(normalizeTask).filter(Boolean) : [],
-    focusSessions: Array.isArray(source.focusSessions)
-      ? source.focusSessions.map(normalizeFocusSession).filter(Boolean)
-      : [],
+  function rows(key, normalize) {
+    const input = source[key];
+    if (!Array.isArray(input)) return [];
+    const before = previous?.[key];
+    if (input === before) return input;
+    return input.map((row, i) => row && row === before?.[i] ? row : normalize(row)).filter(Boolean);
+  }
+  return snapshot({
+    tasks: rows("tasks", normalizeTask),
+    focusSessions: rows("focusSessions", normalizeFocusSession),
     activeFocus: normalizeActiveFocus(source.activeFocus),
     settings: normalizeSettings(source.settings)
-  };
-}
-
-function cloneData(data) {
-  const normalized = normalizeData(data);
-  return {
-    tasks: normalized.tasks.map((task) => ({ ...task })),
-    focusSessions: normalized.focusSessions.map((session) => ({ ...session })),
-    activeFocus: normalized.activeFocus ? { ...normalized.activeFocus } : null,
-    settings: cloneSettings(normalized.settings)
-  };
+  });
 }
 
 function createTask(data, input) {
+  data = editable(data);
   const title = typeof input?.title === "string" ? input.title.trim() : "";
   if (!title) {
     throw new Error("Task title is required");
   }
   const now = input?.now instanceof Date ? input.now.toISOString() : new Date().toISOString();
-  const next = cloneData(data);
+  const next = { ...data, tasks: data.tasks.slice() };
   const task = {
     id: createId("task"),
     title,
@@ -437,14 +445,15 @@ function createTask(data, input) {
   } else {
     next.tasks.push(task);
   }
-  return next;
+  return snapshot(next);
 }
 
 function updateTask(data, taskId, changes) {
-  const next = cloneData(data);
+  data = editable(data);
+  const next = { ...data, tasks: data.tasks.slice() };
   const index = next.tasks.findIndex((task) => task.id === taskId);
   if (index === -1) {
-    return next;
+    return snapshot(next);
   }
   const title = Object.hasOwn(changes, "title") ? String(changes.title).trim() : next.tasks[index].title;
   if (!title) {
@@ -473,28 +482,30 @@ function updateTask(data, taskId, changes) {
     else delete edited.schedule;
   }
   if (JSON.stringify(previous) !== JSON.stringify(edited)) edited.updatedAt = new Date().toISOString();
-  return next;
+  return snapshot(next);
 }
 
 function completeTask(data, taskId, completed = true) {
-  const next = cloneData(data);
-  const task = next.tasks.find((item) => item.id === taskId);
-  if (task && task.completed !== Boolean(completed)) {
-    if (task.completed && !completed && task.schedule) task.schedule.key = createId("schedule");
+  data = editable(data);
+  const next = { ...data, tasks: data.tasks.slice() };
+  const index = next.tasks.findIndex(item => item.id === taskId);
+  if (index >= 0 && next.tasks[index].completed !== Boolean(completed)) {
+    const task = next.tasks[index] = { ...next.tasks[index] };
+    if (task.completed && !completed && task.schedule) task.schedule = { ...task.schedule, key: createId("schedule") };
     delete task.listRank;
     task.completed = Boolean(completed);
     task.updatedAt = new Date().toISOString();
   }
-  return next;
+  return snapshot(next);
 }
 
 function deleteTask(data, taskId) {
-  const next = cloneData(data);
-  next.tasks = next.tasks.filter((task) => task.id !== taskId);
-  next.focusSessions = next.focusSessions.map((session) => (
+  data = editable(data);
+  const next = { ...data, tasks: data.tasks.filter(task => task.id !== taskId) };
+  next.focusSessions = data.focusSessions.map((session) => (
     session.taskId === taskId ? { ...session, taskId: null } : session
   ));
-  return next;
+  return snapshot(next);
 }
 
 // Default positions occupy one day per due date, with creation order inside that day.
@@ -525,7 +536,8 @@ function moveTask(data, id, ids, index, dueDate) {
       while (first > 0 && listRank(group[first - 1]) === left) first--;
       const lower = first ? listRank(group[first - 1]) : left - 1;
       const step = (right - lower) / (index - first + 2);
-      for (let i = first; i < index; i++) group[i].listRank = lower + step * (i - first + 1);
+      const ranks = new Map(group.slice(first, index).map((task, i) => [task, lower + step * (i + 1)]));
+      next.tasks = next.tasks.map(task => ranks.has(task) ? { ...task, listRank: ranks.get(task) } : task);
       moved.listRank = lower + step * (index - first + 1);
     }
   }
@@ -627,7 +639,8 @@ function focusOverview(sessions, now = new Date()) {
 }
 
 function createFocusSession(data, input) {
-  const next = cloneData(data);
+  data = editable(data);
+  const next = { ...data, focusSessions: data.focusSessions.slice() };
   next.focusSessions.push({
     id: createId("focus"),
     taskId: typeof input.taskId === "string" ? input.taskId : null,
@@ -639,7 +652,7 @@ function createFocusSession(data, input) {
     actualMinutes: Math.max(0, Math.round(input.actualMinutes)),
     completed: Boolean(input.completed)
   });
-  return next;
+  return snapshot(next);
 }
 
 function focusTaskId(session) {
@@ -672,9 +685,10 @@ function countPomodoros(sessions, tasks = []) {
 }
 
 function updateSettings(data, changes) {
-  const next = cloneData(data);
+  data = editable(data);
+  const next = { ...data };
   next.settings = normalizeSettings({ ...next.settings, ...changes });
-  return next;
+  return snapshot(next);
 }
 
 module.exports = {
@@ -693,6 +707,7 @@ module.exports = {
   createLunarFormatter,
   createEmptyData,
   normalizeData,
+  normalizeTask,
   createTask,
   updateTask,
   completeTask,

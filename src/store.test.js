@@ -289,3 +289,19 @@ test("consecutive inline tasks keep their position after reload without changing
   assert.deepEqual(tasks.map(task => task.title), ["原任务", "新任务", "再新增", "后一项"]);
   assert.equal(tasks[1].createdAt, "2026-12-03T00:00:00.000Z");
 });
+
+test("edits share immutable history and do not mutate the previous schedule or tied ranks", () => {
+  const core = require("./core");
+  const data = core.normalizeData({ tasks: [{ title: "A", id: "a", completed: true, dueDate: "2026-01-01",
+    schedule: { key: "old", start: "09:00" } }, { title: "B", id: "b" }] });
+  const reopened = core.completeTask(data, "a", false);
+  assert.equal(data.tasks[0].schedule.key, "old");
+  assert.notEqual(reopened.tasks[0].schedule.key, "old");
+  const edit = core.normalizeData(core.updateTask(reopened, "a", { note: "abc" }), reopened);
+  assert.equal(edit.focusSessions, data.focusSessions);
+  assert.equal(edit.tasks[1], data.tasks[1]);
+  const tied = core.normalizeData({ tasks: ["a", "b", "c"].map(id => ({ id, title: id, listRank: 1 })) });
+  const moved = core.moveTask(tied, "c", ["a", "b"], 1);
+  assert.equal(tied.tasks[0].listRank, 1);
+  assert.ok(moved.tasks[0].listRank < moved.tasks[2].listRank);
+});

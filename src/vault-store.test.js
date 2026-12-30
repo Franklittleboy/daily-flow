@@ -198,3 +198,103 @@ test("opening and reloading synced records are read-only and a note edit writes 
   await cold.save(refreshed, core.updateTask(refreshed, "first", { note: "仅修改这一条" }));
   assert.deepEqual(writes, [path]);
 });
+
+test("echo notifications reuse the current snapshot but same-size remote edits are never ignored", async t => {
+  const { raw, store, adapter } = await fixture(t);
+  await store.save(await store.open(null), raw);
+  const path = store.paths.tasks.get("first");
+  assert.equal(await store.read(raw, new Set([path])), raw);
+  await adapter.write(path, (await adapter.read(path)).replace("图片", "阅读"));
+  const next = await store.read(raw, new Set([path]));
+  assert.equal(next.tasks[0].title, "阅读");
+  assert.equal(next.tasks[1], raw.tasks[1]);
+  assert.equal(next.focusSessions, raw.focusSessions);
+  assert.equal(raw.tasks[0].title, "图片");
+});
+
+test("opt-in focus writer partitions by device and month and blocks stale offline writes", async t => {
+  const { plugin, raw, store, newStore, adapter } = await fixture(t);
+  const app = plugin.app;
+  app.saveLocalStorage("daily-flow-monthly-focus", true);
+  const empty = await store.open(null);
+  await store.save(empty, raw);
+  const path = store.paths.focusSessions.get("focus1");
+  assert.match(path, /^DailyFlow\/Archive\/focus-2026-12-[a-f0-9-]+\.json$/);
+  const config = await plugin.loadData();
+  const b = newStore(), stale = newStore();
+  const snapshot = await stale.open(config);
+  const current = await b.open(config);
+  const append = (data, id, when = "2026-12-21T00:00:00Z") => ({ ...data,
+    focusSessions: [...data.focusSessions, { ...raw.focusSessions[0], id, startedAt: when }] });
+  const two = append(raw, "second");
+  await store.save(raw, two);
+  await assert.rejects(stale.save(snapshot, append(snapshot, "conflict")), /Conflicts/);
+  assert.equal(JSON.parse(await adapter.read(path)).focus.length, 2);
+  app.saveLocalStorage("daily-flow-focus-writer", null);
+  const after = append(current, "phone");
+  await b.save(current, after);
+  assert.notEqual(b.paths.focusSessions.get("phone"), path);
+  await b.save(after, append(after, "next", "2027-01-12T12:00:00Z"));
+  assert.match(b.paths.focusSessions.get("next"), /2027-01/);
+  const merged = await newStore().open(config);
+  assert.deepEqual(merged.focusSessions.map(s => s.id).sort(), ["focus1", "next", "phone", "second"]);
+});
+
+test("old and monthly focus records deduplicate in either delivery order and never overwrite conflicts", async t => {
+  const { raw, store, vault, adapter, newStore, plugin } = await fixture(t);
+  raw.focusSessions[0].taskId = "first";
+  await store.save(await store.open(null), raw);
+  const path = "DailyFlow/Archive/focus-2026-12-history.json";
+  const packed = { version: 1, month: "2026-12", focus: raw.focusSessions };
+  await vault.createFolder("DailyFlow/Archive");
+  await vault.create(path, JSON.stringify(packed));
+  const config = await plugin.loadData();
+  assert.equal((await newStore().open(config)).focusSessions.length, 1);
+  await adapter.write(path, JSON.stringify({ ...packed, focus: [{ ...raw.focusSessions[0], completed: false }] }));
+  await assert.rejects(newStore().open(config), /冲突/);
+  await adapter.write(path, JSON.stringify(packed));
+  const original = store.paths.focusSessions.get("focus1");
+  const list = adapter.list;
+  adapter.list = async dir => {
+    const x = await list(dir);
+    return { ...x, files: x.files.filter(file => file !== original) };
+  };
+  const archived = newStore();
+  const loaded = await archived.open(config);
+  await archived.save(loaded, core.deleteTask(loaded, "first"));
+  assert.equal((await newStore().open(config)).focusSessions[0].taskId, null);
+  assert.equal(await adapter.read(path), JSON.stringify(packed));
+  await adapter.write(path, "{}");
+  await assert.rejects(newStore().open(config), /格式错误/);
+});
+
+test("monthly deletion markers identify real deletions but never infer missing files are deleted", async t => {
+  const { raw, store, vault, adapter, newStore, plugin } = await fixture(t);
+  await store.save(await store.open(null), raw);
+  const path = "DailyFlow/Archive/deleted-2026-11.json";
+  const packed = { version: 1, month: "2026-11", deleted: ["retired"] };
+  await vault.createFolder("DailyFlow/Archive");
+  await vault.create(path, JSON.stringify(packed));
+  const config = await plugin.loadData();
+  const current = newStore();
+  assert.equal((await current.open(config)).tasks.length, 2);
+  assert.equal(current.hasTaskRecord("retired"), true);
+  assert.equal(current.hasTaskRecord("in-transit"), false);
+  await adapter.write(path, JSON.stringify({ ...packed, deleted: ["first"] }));
+  await assert.rejects(current.read(config, new Set([path])), /冲突/);
+  assert.equal(current.hasTaskRecord("retired"), true);
+});
+
+test("blocked or unavailable local caches fall back to the vault without creating sync files", async t => {
+  const { openHeaders } = require("./task-header-cache");
+  const prior = global.indexedDB;
+  t.after(() => { if (prior) global.indexedDB = prior; else delete global.indexedDB; });
+  global.indexedDB = { open() { throw Error("denied"); } };
+  assert.equal(await openHeaders({ appId: "test" }), null);
+  global.indexedDB = { open: () => ({}) };
+  const { plugin, raw, store, newStore, adapter } = await fixture(t);
+  plugin.app.appId = "temporary";
+  await store.save(await store.open(null), raw);
+  assert.deepEqual(await newStore().open(await plugin.loadData()), raw);
+  assert.deepEqual((await adapter.list("DailyFlow")).files, [MARKER]);
+});

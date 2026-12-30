@@ -352,6 +352,8 @@ class DailyFlowPlugin extends Plugin {
       const reload = this.pendingSave.then(async () => {
         const fresh = new VaultStore(this, { parseYaml, stringifyYaml });
         fresh.records = this.store.records;
+        fresh.paths = this.store.paths;
+        fresh.loaded = this.store.loaded;
         const data = await fresh.read(this.saved, changed.size ? changed : null);
         if (this.stopped || this.pendingSave !== reload || this.editingChangedContent(data)) {
           for (const path of changed) this.changedPaths.add(path);
@@ -359,7 +361,13 @@ class DailyFlowPlugin extends Plugin {
           return;
         }
         this.store = fresh;
-        if (JSON.stringify(data) === JSON.stringify(this.data) && ![...changed].some(p => p.startsWith(ATTACHMENTS))) return;
+        if (![...changed].some(p => p.startsWith(ATTACHMENTS))) {
+          if (data === this.data) return;
+          if (data.focusSessions !== this.data.focusSessions && JSON.stringify(data) === JSON.stringify(this.data)) {
+            fresh.loaded = this.data;
+            return;
+          }
+        }
         this.data = this.saved = data;
         this.desktopReminders?.check(data.tasks);
         this.refreshDataViews();

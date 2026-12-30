@@ -1,4 +1,6 @@
 const core = require("./core");
+const monthly = require("./monthly-records");
+const { openHeaders } = require("./task-header-cache");
 
 const ROOT = "DailyFlow";
 const MARKER = ROOT + "/storage.json";
@@ -24,12 +26,12 @@ function recordName(key, item, tasks) {
 }
 
 function isRecord(path) {
-  return (path.startsWith(TASKS) && path.endsWith(".md")) ||
+  return monthly.pattern.test(path) || (path.startsWith(TASKS) && path.endsWith(".md")) ||
     (path.startsWith(FOCUS) && path.endsWith(".json"));
 }
 
 function same(a, b) {
-  return JSON.stringify(a) === JSON.stringify(b);
+  return a === b || JSON.stringify(a) === JSON.stringify(b);
 }
 
 function splitConfig(settings) {
@@ -93,22 +95,22 @@ class VaultStore {
     return "---\n" + this.yaml.stringifyYaml(metadata).trimEnd() + "\n---\n" + note;
   }
 
-  parse(path, text) {
+  parse(path, text, headers) {
+    if (monthly.pattern.test(path)) return monthly.parseMonth(path, text);
     if (path.startsWith(FOCUS)) {
       const session = JSON.parse(text);
-      if (typeof session?.id !== "string" || !session.id || !Number.isFinite(Date.parse(session.startedAt)) ||
-          !Number.isFinite(Date.parse(session.endedAt))) throw Error("专注文件格式错误 " + path);
+      if (!monthly.validSession(session)) throw Error("专注文件格式错误 " + path);
       return { text, session };
     }
     const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
-    const fields = match && this.yaml.parseYaml(match[1]);
+    const fields = match && (headers ? headers.parse(path, match[1], this.yaml.parseYaml) : this.yaml.parseYaml(match[1]));
     if (typeof fields?.id !== "string" || !fields.id) throw Error("待办文件缺少 ID " + path);
     if (fields.dailyFlowDeleted === true) return { text, deleted: fields.id };
     const { dailyFlowOrder: order, ...task } = fields;
     if (typeof task.title !== "string") throw Error("待办缺少标题 " + path);
     task.note = text.slice(match[0].length);
     const extra = { ...fields };
-    for (const key of Object.keys(core.normalizeData({ tasks: [task] }).tasks[0])) delete extra[key];
+    for (const key of Object.keys(core.normalizeTask(task))) delete extra[key];
     delete extra.dailyFlowOrder;
     return { text, task, order, extra };
   }
@@ -117,7 +119,7 @@ class VaultStore {
   async recordPaths() {
     const adapter = this.vault.adapter;
     const paths = [];
-    const pending = [TASKS.slice(0, -1), FOCUS.slice(0, -1)];
+    const pending = [TASKS.slice(0, -1), FOCUS.slice(0, -1), monthly.directory];
     while (pending.length) {
       const batch = pending.splice(0, 8);
       await Promise.all(batch.map(async folder => {
@@ -148,31 +150,91 @@ class VaultStore {
     if (!await adapter.exists(MARKER) || JSON.parse(await adapter.read(MARKER)).version !== 1) {
       throw Error("请等待 DailyFlow 文件夹同步完成后重新加载插件。");
     }
-    const records = new Map();
-    const tasks = [];
-    const focusSessions = [];
     const paths = changed ? [...changed].filter(isRecord) : await this.recordPaths();
-    if (changed) {
-      for (const [path, record] of this.records) {
-        if (!changed.has(path)) records.set(path, record);
+    const headers = !changed && paths.some(path => path.startsWith(TASKS)) ? await openHeaders(this.app) : null;
+    const updates = new Map();
+    let success = false;
+    try {
+      for (let start = 0; start < paths.length; start += 16) {
+        await Promise.all(paths.slice(start, start + 16).map(async path => {
+          if (changed && !await adapter.exists(path)) {
+            if (this.records.has(path)) updates.set(path, null);
+            return;
+          }
+          const text = await adapter.read(path);
+          // Even our own vault events may hide a concurrent remote edit.
+          if (changed && text === this.records.get(path)?.text) return;
+          updates.set(path, this.parse(path, text, headers));
+        }));
+      }
+      success = true;
+    } finally {
+      headers?.finish(success);
+    }
+    if (changed && config && config === this.loaded && !changed.has(MARKER)) {
+      if (!updates.size) return config;
+      // Replacing a task with the same ID/order cannot affect the other indexes.
+      const replacements = new Map();
+      for (const [path, record] of updates) {
+        const old = this.records.get(path);
+        if (!old?.task || old.task.id !== record?.task?.id || old.order !== record.order) break;
+        replacements.set(old.task.id, record.task);
+      }
+      if (replacements.size === updates.size) {
+        this.records = new Map(this.records);
+        for (const [path, record] of updates) this.records.set(path, record);
+        const tasks = config.tasks.map(task => replacements.get(task.id) || task);
+        const data = core.normalizeData({ ...config, tasks }, config);
+        this.loaded = data.tasks.every((task, i) => same(task, config.tasks[i])) ? config : data;
+        return this.loaded;
       }
     }
-    for (let start = 0; start < paths.length; start += 16) {
-      const batch = paths.slice(start, start + 16);
-      await Promise.all(batch.map(async path => {
-        if (changed && !await adapter.exists(path)) return;
-        records.set(path, this.parse(path, await adapter.read(path)));
-      }));
+    const records = changed ? new Map(this.records) : updates;
+    if (changed) {
+      for (const [path, record] of updates) {
+        if (record) records.set(path, record);
+        else records.delete(path);
+      }
     }
+    const tasks = [], focusSessions = [];
     const index = { tasks: new Map(), focusSessions: new Map() };
+    const deleted = new Set(), months = [];
+    // Originals and archives may arrive in either order. Collapse identical
+    // copies during transfer, never choose silently between conflicting edits.
     for (const [path, record] of records) {
+      if (record.sessions || record.deletions) {
+        months.push([path, record]);
+        continue;
+      }
       const files = record.session ? index.focusSessions : index.tasks;
       const id = record.deleted || record.task?.id || record.session.id;
       if (files.has(id)) throw Error("记录 ID 重复，请检查 " + files.get(id) + " 和 " + path);
       files.set(id, path);
-      if (record.deleted) continue;
-      if (record.task) tasks.push(record);
+      if (record.deleted) deleted.add(id);
+      else if (record.task) tasks.push(record);
       else focusSessions.push(record.session);
+    }
+    const archived = new Map();
+    for (const [path, record] of months) {
+      for (const id of record.deletions || []) {
+        if (index.tasks.has(id) && !deleted.has(id)) throw Error("历史删除标记与现有待办冲突 " + path);
+        deleted.add(id);
+        if (!index.tasks.has(id)) index.tasks.set(id, path);
+      }
+      for (const session of record.sessions || []) {
+        const prior = index.focusSessions.get(session.id);
+        if (prior) {
+          if (!same(records.get(prior).session || archived.get(session.id), session)) {
+            throw Error("专注记录 ID 冲突 " + path);
+          }
+          continue;
+        }
+        archived.set(session.id, session);
+        index.focusSessions.set(session.id, path);
+      }
+    }
+    for (const session of archived.values()) {
+      focusSessions.push(deleted.has(session.taskId) ? { ...session, taskId: null } : session);
     }
     tasks.sort((a, b) => a.order - b.order || a.task.id.localeCompare(b.task.id));
     focusSessions.sort((a, b) => Date.parse(a.endedAt) - Date.parse(b.endedAt) || a.id.localeCompare(b.id));
@@ -182,6 +244,7 @@ class VaultStore {
     if (data.focusSessions.length !== focusSessions.length) throw Error("专注记录格式错误，请检查 DailyFlow/Focus。");
     this.records = records;
     this.paths = index;
+    this.loaded = data;
     return data;
   }
 
@@ -212,14 +275,34 @@ class VaultStore {
   }
 
   async save(previous, next) {
+    // A partial failure must force a full index rebuild on the next read.
+    this.loaded = null;
     for (const key of ["focusSessions", "tasks"]) {
+      if (previous[key] === next[key]) continue;
       const files = this.paths[key];
-      const old = new Map(previous[key].map(item => [item.id, item]));
+      const batches = new Map();
+      const prior = previous[key];
+      const aligned = prior.length <= next[key].length && prior.every((item, i) => item.id === next[key][i].id);
+      const old = aligned ? null : new Map(prior.map(item => [item.id, item]));
       for (const [index, item] of next[key].entries()) {
-        const original = old.get(item.id);
-        old.delete(item.id);
+        const original = aligned ? prior[index] : old.get(item.id);
+        old?.delete(item.id);
         if (same(original, item)) continue;
-        const path = files.get(item.id) || await this.availablePath(recordName(key, item, next.tasks));
+        const existing = files.get(item.id);
+        if (existing && this.records.get(existing)?.sessions) {
+          // Unlink via the task deletion marker, never rewrite another device's archive.
+          if (key === "focusSessions" && original?.taskId && !next.tasks.some(t => t.id === original.taskId) &&
+              same({ ...original, taskId: null }, item)) continue;
+          throw Error("不能覆盖已归集的历史记录 " + existing);
+        }
+        if (existing && this.records.get(existing)?.deletions) throw Error("不能覆盖历史删除标记 " + existing);
+        const target = !existing && key === "focusSessions" && monthly.writerPath(this.app, item);
+        if (target) {
+          if (!batches.has(target)) batches.set(target, []);
+          batches.get(target).push(item);
+          continue;
+        }
+        const path = existing || await this.availablePath(recordName(key, item, next.tasks));
         if (key === "focusSessions") {
           await this.writeRecord(path, JSON.stringify(item, null, 2));
         } else {
@@ -233,7 +316,13 @@ class VaultStore {
         }
         files.set(item.id, path);
       }
-      if (key === "tasks") {
+      for (const [path, added] of batches) {
+        const focus = [...(this.records.get(path)?.sessions || []), ...added];
+        const month = monthly.pattern.exec(path)[2];
+        await this.writeRecord(path, JSON.stringify({ version: 1, month, focus }, null, 2));
+        for (const session of added) files.set(session.id, path);
+      }
+      if (key === "tasks" && old) {
         for (const id of old.keys()) {
           const deleted = this.yaml.stringifyYaml({ id, dailyFlowDeleted: true });
           await this.writeRecord(files.get(id), "---\n" + deleted.trimEnd() + "\n---\n");
@@ -242,6 +331,7 @@ class VaultStore {
     }
     if (!same(previous.settings, next.settings)) await this.plugin.saveData(splitConfig(next.settings));
     if (!same(previous.activeFocus, next.activeFocus)) this.app.saveLocalStorage(ACTIVE, next.activeFocus);
+    this.loaded = next;
   }
 }
 

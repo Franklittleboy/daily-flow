@@ -30362,13 +30362,21 @@ var require_core = __commonJS({
       const random = Math.random().toString(36).slice(2, 10);
       return `${prefix}-${Date.now().toString(36)}-${random}`;
     }
+    var normalizedSnapshots = /* @__PURE__ */ new WeakSet();
+    function snapshot(data) {
+      normalizedSnapshots.add(data);
+      return data;
+    }
+    function editable(data) {
+      return normalizedSnapshots.has(data) ? data : normalizeData(data);
+    }
     function createEmptyData() {
-      return {
+      return snapshot({
         tasks: [],
         focusSessions: [],
         activeFocus: null,
         settings: cloneSettings(DEFAULT_SETTINGS)
-      };
+      });
     }
     function normalizeSlashCommand(command) {
       if (!command || typeof command !== "object") {
@@ -30563,31 +30571,30 @@ var require_core = __commonJS({
         updatedAt: activeFocus.updatedAt
       };
     }
-    function normalizeData(raw) {
+    function normalizeData(raw, previous) {
       const source = raw && typeof raw === "object" ? raw : {};
-      return {
-        tasks: Array.isArray(source.tasks) ? source.tasks.map(normalizeTask).filter(Boolean) : [],
-        focusSessions: Array.isArray(source.focusSessions) ? source.focusSessions.map(normalizeFocusSession).filter(Boolean) : [],
+      function rows(key, normalize) {
+        const input = source[key];
+        if (!Array.isArray(input)) return [];
+        const before = previous?.[key];
+        if (input === before) return input;
+        return input.map((row, i) => row && row === before?.[i] ? row : normalize(row)).filter(Boolean);
+      }
+      return snapshot({
+        tasks: rows("tasks", normalizeTask),
+        focusSessions: rows("focusSessions", normalizeFocusSession),
         activeFocus: normalizeActiveFocus(source.activeFocus),
         settings: normalizeSettings(source.settings)
-      };
-    }
-    function cloneData(data) {
-      const normalized = normalizeData(data);
-      return {
-        tasks: normalized.tasks.map((task) => ({ ...task })),
-        focusSessions: normalized.focusSessions.map((session) => ({ ...session })),
-        activeFocus: normalized.activeFocus ? { ...normalized.activeFocus } : null,
-        settings: cloneSettings(normalized.settings)
-      };
+      });
     }
     function createTask(data, input) {
+      data = editable(data);
       const title = typeof input?.title === "string" ? input.title.trim() : "";
       if (!title) {
         throw new Error("Task title is required");
       }
       const now = input?.now instanceof Date ? input.now.toISOString() : (/* @__PURE__ */ new Date()).toISOString();
-      const next = cloneData(data);
+      const next = { ...data, tasks: data.tasks.slice() };
       const task = {
         id: createId("task"),
         title,
@@ -30610,13 +30617,14 @@ var require_core = __commonJS({
       } else {
         next.tasks.push(task);
       }
-      return next;
+      return snapshot(next);
     }
     function updateTask(data, taskId, changes) {
-      const next = cloneData(data);
+      data = editable(data);
+      const next = { ...data, tasks: data.tasks.slice() };
       const index = next.tasks.findIndex((task) => task.id === taskId);
       if (index === -1) {
-        return next;
+        return snapshot(next);
       }
       const title = Object.hasOwn(changes, "title") ? String(changes.title).trim() : next.tasks[index].title;
       if (!title) {
@@ -30641,24 +30649,26 @@ var require_core = __commonJS({
         else delete edited.schedule;
       }
       if (JSON.stringify(previous) !== JSON.stringify(edited)) edited.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
-      return next;
+      return snapshot(next);
     }
     function completeTask(data, taskId, completed = true) {
-      const next = cloneData(data);
-      const task = next.tasks.find((item) => item.id === taskId);
-      if (task && task.completed !== Boolean(completed)) {
-        if (task.completed && !completed && task.schedule) task.schedule.key = createId("schedule");
+      data = editable(data);
+      const next = { ...data, tasks: data.tasks.slice() };
+      const index = next.tasks.findIndex((item) => item.id === taskId);
+      if (index >= 0 && next.tasks[index].completed !== Boolean(completed)) {
+        const task = next.tasks[index] = { ...next.tasks[index] };
+        if (task.completed && !completed && task.schedule) task.schedule = { ...task.schedule, key: createId("schedule") };
         delete task.listRank;
         task.completed = Boolean(completed);
         task.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
       }
-      return next;
+      return snapshot(next);
     }
     function deleteTask(data, taskId) {
-      const next = cloneData(data);
-      next.tasks = next.tasks.filter((task) => task.id !== taskId);
-      next.focusSessions = next.focusSessions.map((session) => session.taskId === taskId ? { ...session, taskId: null } : session);
-      return next;
+      data = editable(data);
+      const next = { ...data, tasks: data.tasks.filter((task) => task.id !== taskId) };
+      next.focusSessions = data.focusSessions.map((session) => session.taskId === taskId ? { ...session, taskId: null } : session);
+      return snapshot(next);
     }
     function listRank(task) {
       if (Number.isFinite(task.listRank)) return task.listRank;
@@ -30685,7 +30695,8 @@ var require_core = __commonJS({
           while (first > 0 && listRank(group[first - 1]) === left) first--;
           const lower = first ? listRank(group[first - 1]) : left - 1;
           const step = (right - lower) / (index - first + 2);
-          for (let i = first; i < index; i++) group[i].listRank = lower + step * (i - first + 1);
+          const ranks = new Map(group.slice(first, index).map((task, i) => [task, lower + step * (i + 1)]));
+          next.tasks = next.tasks.map((task) => ranks.has(task) ? { ...task, listRank: ranks.get(task) } : task);
           moved.listRank = lower + step * (index - first + 1);
         }
       }
@@ -30775,7 +30786,8 @@ var require_core = __commonJS({
       return { byDate, todayCount: byDate.get(today) || 0, todayMinutes, weekCount, weekMinutes };
     }
     function createFocusSession(data, input) {
-      const next = cloneData(data);
+      data = editable(data);
+      const next = { ...data, focusSessions: data.focusSessions.slice() };
       next.focusSessions.push({
         id: createId("focus"),
         taskId: typeof input.taskId === "string" ? input.taskId : null,
@@ -30787,7 +30799,7 @@ var require_core = __commonJS({
         actualMinutes: Math.max(0, Math.round(input.actualMinutes)),
         completed: Boolean(input.completed)
       });
-      return next;
+      return snapshot(next);
     }
     function focusTaskId(session) {
       return session.taskId || session.allocations?.find((part) => part.taskId)?.taskId;
@@ -30815,9 +30827,10 @@ var require_core = __commonJS({
       return { byDate, byScheduledTask, total };
     }
     function updateSettings(data, changes) {
-      const next = cloneData(data);
+      data = editable(data);
+      const next = { ...data };
       next.settings = normalizeSettings({ ...next.settings, ...changes });
-      return next;
+      return snapshot(next);
     }
     module2.exports = {
       DEFAULT_SETTINGS,
@@ -30835,6 +30848,7 @@ var require_core = __commonJS({
       createLunarFormatter,
       createEmptyData,
       normalizeData,
+      normalizeTask,
       createTask,
       updateTask,
       completeTask,
@@ -36856,10 +36870,112 @@ var require_mac_focus_menu = __commonJS({
   }
 });
 
+// src/monthly-records.js
+var require_monthly_records = __commonJS({
+  "src/monthly-records.js"(exports2, module2) {
+    var { formatLocalDate } = require_core();
+    var directory = "DailyFlow/Archive";
+    var pattern = /^DailyFlow\/Archive\/(focus|deleted)-(\d{4}-(?:0[1-9]|1[0-2]))(?:-([a-z0-9-]+))?\.json$/;
+    function validSession(session) {
+      return typeof session?.id === "string" && session.id && Number.isFinite(Date.parse(session.startedAt)) && Number.isFinite(Date.parse(session.endedAt));
+    }
+    function parseMonth(path, text) {
+      const [, type, month, device] = pattern.exec(path);
+      const data = JSON.parse(text);
+      const rows = data?.[type];
+      if (data?.version !== 1 || month !== data.month || type === "focus" && !device || !Array.isArray(rows) || !rows.length || !rows.every(type === "focus" ? validSession : (id) => typeof id === "string" && id.length > 0) || new Set(rows.map((row) => type === "focus" ? row.id : row)).size !== rows.length) {
+        throw Error("\u6708\u5EA6\u8BB0\u5F55\u683C\u5F0F\u9519\u8BEF " + path);
+      }
+      return type === "focus" ? { text, sessions: rows } : { text, deletions: rows };
+    }
+    function writerPath(app, item) {
+      if (app.loadLocalStorage("daily-flow-monthly-focus") !== true) return;
+      const key = "daily-flow-focus-writer";
+      let device = app.loadLocalStorage(key);
+      if (!device) {
+        device = crypto.randomUUID();
+        app.saveLocalStorage(key, device);
+      }
+      if (!/^[a-f0-9-]{36}$/.test(device)) throw Error("\u4E13\u6CE8\u8BBE\u5907\u7F16\u53F7\u65E0\u6548");
+      const month = formatLocalDate(new Date(item.startedAt)).slice(0, 7);
+      return directory + "/focus-" + month + "-" + device + ".json";
+    }
+    module2.exports = { directory, pattern, parseMonth, writerPath, validSession };
+  }
+});
+
+// src/task-header-cache.js
+var require_task_header_cache = __commonJS({
+  "src/task-header-cache.js"(exports2, module2) {
+    async function readHeaders(app) {
+      const vault = app.appId || app.vault.getName?.();
+      if (!vault || !globalThis.indexedDB) return;
+      const entries = /* @__PURE__ */ new Map();
+      let dirty = false;
+      const db = await new Promise((resolve) => {
+        let blocked = false;
+        const request = indexedDB.open("daily-flow-task-headers-v1", 1);
+        request.onupgradeneeded = () => request.result.createObjectStore("headers");
+        request.onerror = request.onblocked = () => {
+          blocked = true;
+          resolve(null);
+        };
+        request.onsuccess = () => blocked ? request.result.close() : resolve(request.result);
+      });
+      if (!db) return;
+      db.onversionchange = () => db.close();
+      try {
+        const old = await new Promise((resolve) => {
+          const request = db.transaction("headers").objectStore("headers").get(vault);
+          request.onerror = () => resolve(null);
+          request.onsuccess = () => resolve(request.result);
+        });
+        return {
+          parse(path, header, parseYaml2) {
+            const cached = old instanceof Map && old.get(path);
+            const hit = cached?.header === header && typeof cached.fields?.id === "string" && (typeof cached.fields.title === "string" || cached.fields.dailyFlowDeleted === true);
+            const fields = hit ? cached.fields : parseYaml2(header);
+            if (!hit) dirty = true;
+            entries.set(path, { header, fields });
+            return fields;
+          },
+          finish(success) {
+            try {
+              if (success && (dirty || entries.size !== old?.size)) {
+                db.transaction("headers", "readwrite").objectStore("headers").put(entries, vault);
+              }
+            } catch {
+            } finally {
+              db.close();
+            }
+          }
+        };
+      } catch {
+        db.close();
+      }
+    }
+    async function openHeaders(app) {
+      if (!globalThis.indexedDB) return;
+      const pending = readHeaders(app).catch(() => null);
+      let timer;
+      const timeout = new Promise((resolve) => {
+        timer = setTimeout(() => resolve(null), 150);
+      });
+      const result = await Promise.race([pending, timeout]);
+      clearTimeout(timer);
+      if (!result) pending.then((cache) => cache?.finish(false));
+      return result;
+    }
+    module2.exports = { openHeaders };
+  }
+});
+
 // src/vault-store.js
 var require_vault_store = __commonJS({
   "src/vault-store.js"(exports2, module2) {
     var core2 = require_core();
+    var monthly = require_monthly_records();
+    var { openHeaders } = require_task_header_cache();
     var ROOT = "DailyFlow";
     var MARKER2 = ROOT + "/storage.json";
     var ACTIVE = "daily-flow-active-focus";
@@ -36881,10 +36997,10 @@ var require_vault_store = __commonJS({
       return FOCUS + date.replace("-", "/") + "/" + date + " " + time + " " + fileLabel(title, "\u81EA\u7531\u4E13\u6CE8") + ".json";
     }
     function isRecord2(path) {
-      return path.startsWith(TASKS) && path.endsWith(".md") || path.startsWith(FOCUS) && path.endsWith(".json");
+      return monthly.pattern.test(path) || path.startsWith(TASKS) && path.endsWith(".md") || path.startsWith(FOCUS) && path.endsWith(".json");
     }
     function same(a, b) {
-      return JSON.stringify(a) === JSON.stringify(b);
+      return a === b || JSON.stringify(a) === JSON.stringify(b);
     }
     function splitConfig(settings) {
       return { storageVersion: 1, settings };
@@ -36938,21 +37054,22 @@ var require_vault_store = __commonJS({
         const metadata = { ...extra, ...fields, dailyFlowOrder: order };
         return "---\n" + this.yaml.stringifyYaml(metadata).trimEnd() + "\n---\n" + note;
       }
-      parse(path, text) {
+      parse(path, text, headers) {
+        if (monthly.pattern.test(path)) return monthly.parseMonth(path, text);
         if (path.startsWith(FOCUS)) {
           const session = JSON.parse(text);
-          if (typeof session?.id !== "string" || !session.id || !Number.isFinite(Date.parse(session.startedAt)) || !Number.isFinite(Date.parse(session.endedAt))) throw Error("\u4E13\u6CE8\u6587\u4EF6\u683C\u5F0F\u9519\u8BEF " + path);
+          if (!monthly.validSession(session)) throw Error("\u4E13\u6CE8\u6587\u4EF6\u683C\u5F0F\u9519\u8BEF " + path);
           return { text, session };
         }
         const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
-        const fields = match && this.yaml.parseYaml(match[1]);
+        const fields = match && (headers ? headers.parse(path, match[1], this.yaml.parseYaml) : this.yaml.parseYaml(match[1]));
         if (typeof fields?.id !== "string" || !fields.id) throw Error("\u5F85\u529E\u6587\u4EF6\u7F3A\u5C11 ID " + path);
         if (fields.dailyFlowDeleted === true) return { text, deleted: fields.id };
         const { dailyFlowOrder: order, ...task } = fields;
         if (typeof task.title !== "string") throw Error("\u5F85\u529E\u7F3A\u5C11\u6807\u9898 " + path);
         task.note = text.slice(match[0].length);
         const extra = { ...fields };
-        for (const key of Object.keys(core2.normalizeData({ tasks: [task] }).tasks[0])) delete extra[key];
+        for (const key of Object.keys(core2.normalizeTask(task))) delete extra[key];
         delete extra.dailyFlowOrder;
         return { text, task, order, extra };
       }
@@ -36960,7 +37077,7 @@ var require_vault_store = __commonJS({
       async recordPaths() {
         const adapter = this.vault.adapter;
         const paths = [];
-        const pending = [TASKS.slice(0, -1), FOCUS.slice(0, -1)];
+        const pending = [TASKS.slice(0, -1), FOCUS.slice(0, -1), monthly.directory];
         while (pending.length) {
           const batch = pending.splice(0, 8);
           await Promise.all(batch.map(async (folder) => {
@@ -36989,31 +37106,87 @@ var require_vault_store = __commonJS({
         if (!await adapter.exists(MARKER2) || JSON.parse(await adapter.read(MARKER2)).version !== 1) {
           throw Error("\u8BF7\u7B49\u5F85 DailyFlow \u6587\u4EF6\u5939\u540C\u6B65\u5B8C\u6210\u540E\u91CD\u65B0\u52A0\u8F7D\u63D2\u4EF6\u3002");
         }
-        const records = /* @__PURE__ */ new Map();
-        const tasks = [];
-        const focusSessions = [];
         const paths = changed ? [...changed].filter(isRecord2) : await this.recordPaths();
-        if (changed) {
-          for (const [path, record] of this.records) {
-            if (!changed.has(path)) records.set(path, record);
+        const headers = !changed && paths.some((path) => path.startsWith(TASKS)) ? await openHeaders(this.app) : null;
+        const updates = /* @__PURE__ */ new Map();
+        let success = false;
+        try {
+          for (let start = 0; start < paths.length; start += 16) {
+            await Promise.all(paths.slice(start, start + 16).map(async (path) => {
+              if (changed && !await adapter.exists(path)) {
+                if (this.records.has(path)) updates.set(path, null);
+                return;
+              }
+              const text = await adapter.read(path);
+              if (changed && text === this.records.get(path)?.text) return;
+              updates.set(path, this.parse(path, text, headers));
+            }));
+          }
+          success = true;
+        } finally {
+          headers?.finish(success);
+        }
+        if (changed && config && config === this.loaded && !changed.has(MARKER2)) {
+          if (!updates.size) return config;
+          const replacements = /* @__PURE__ */ new Map();
+          for (const [path, record] of updates) {
+            const old = this.records.get(path);
+            if (!old?.task || old.task.id !== record?.task?.id || old.order !== record.order) break;
+            replacements.set(old.task.id, record.task);
+          }
+          if (replacements.size === updates.size) {
+            this.records = new Map(this.records);
+            for (const [path, record] of updates) this.records.set(path, record);
+            const tasks2 = config.tasks.map((task) => replacements.get(task.id) || task);
+            const data2 = core2.normalizeData({ ...config, tasks: tasks2 }, config);
+            this.loaded = data2.tasks.every((task, i) => same(task, config.tasks[i])) ? config : data2;
+            return this.loaded;
           }
         }
-        for (let start = 0; start < paths.length; start += 16) {
-          const batch = paths.slice(start, start + 16);
-          await Promise.all(batch.map(async (path) => {
-            if (changed && !await adapter.exists(path)) return;
-            records.set(path, this.parse(path, await adapter.read(path)));
-          }));
+        const records = changed ? new Map(this.records) : updates;
+        if (changed) {
+          for (const [path, record] of updates) {
+            if (record) records.set(path, record);
+            else records.delete(path);
+          }
         }
+        const tasks = [], focusSessions = [];
         const index = { tasks: /* @__PURE__ */ new Map(), focusSessions: /* @__PURE__ */ new Map() };
+        const deleted = /* @__PURE__ */ new Set(), months = [];
         for (const [path, record] of records) {
+          if (record.sessions || record.deletions) {
+            months.push([path, record]);
+            continue;
+          }
           const files = record.session ? index.focusSessions : index.tasks;
           const id = record.deleted || record.task?.id || record.session.id;
           if (files.has(id)) throw Error("\u8BB0\u5F55 ID \u91CD\u590D\uFF0C\u8BF7\u68C0\u67E5 " + files.get(id) + " \u548C " + path);
           files.set(id, path);
-          if (record.deleted) continue;
-          if (record.task) tasks.push(record);
+          if (record.deleted) deleted.add(id);
+          else if (record.task) tasks.push(record);
           else focusSessions.push(record.session);
+        }
+        const archived = /* @__PURE__ */ new Map();
+        for (const [path, record] of months) {
+          for (const id of record.deletions || []) {
+            if (index.tasks.has(id) && !deleted.has(id)) throw Error("\u5386\u53F2\u5220\u9664\u6807\u8BB0\u4E0E\u73B0\u6709\u5F85\u529E\u51B2\u7A81 " + path);
+            deleted.add(id);
+            if (!index.tasks.has(id)) index.tasks.set(id, path);
+          }
+          for (const session of record.sessions || []) {
+            const prior = index.focusSessions.get(session.id);
+            if (prior) {
+              if (!same(records.get(prior).session || archived.get(session.id), session)) {
+                throw Error("\u4E13\u6CE8\u8BB0\u5F55 ID \u51B2\u7A81 " + path);
+              }
+              continue;
+            }
+            archived.set(session.id, session);
+            index.focusSessions.set(session.id, path);
+          }
+        }
+        for (const session of archived.values()) {
+          focusSessions.push(deleted.has(session.taskId) ? { ...session, taskId: null } : session);
         }
         tasks.sort((a, b) => a.order - b.order || a.task.id.localeCompare(b.task.id));
         focusSessions.sort((a, b) => Date.parse(a.endedAt) - Date.parse(b.endedAt) || a.id.localeCompare(b.id));
@@ -37023,6 +37196,7 @@ var require_vault_store = __commonJS({
         if (data.focusSessions.length !== focusSessions.length) throw Error("\u4E13\u6CE8\u8BB0\u5F55\u683C\u5F0F\u9519\u8BEF\uFF0C\u8BF7\u68C0\u67E5 DailyFlow/Focus\u3002");
         this.records = records;
         this.paths = index;
+        this.loaded = data;
         return data;
       }
       async writeRecord(path, text) {
@@ -37051,14 +37225,31 @@ var require_vault_store = __commonJS({
         this.records.set(path, record);
       }
       async save(previous, next) {
+        this.loaded = null;
         for (const key of ["focusSessions", "tasks"]) {
+          if (previous[key] === next[key]) continue;
           const files = this.paths[key];
-          const old = new Map(previous[key].map((item) => [item.id, item]));
+          const batches = /* @__PURE__ */ new Map();
+          const prior = previous[key];
+          const aligned = prior.length <= next[key].length && prior.every((item, i) => item.id === next[key][i].id);
+          const old = aligned ? null : new Map(prior.map((item) => [item.id, item]));
           for (const [index, item] of next[key].entries()) {
-            const original = old.get(item.id);
-            old.delete(item.id);
+            const original = aligned ? prior[index] : old.get(item.id);
+            old?.delete(item.id);
             if (same(original, item)) continue;
-            const path = files.get(item.id) || await this.availablePath(recordName(key, item, next.tasks));
+            const existing = files.get(item.id);
+            if (existing && this.records.get(existing)?.sessions) {
+              if (key === "focusSessions" && original?.taskId && !next.tasks.some((t) => t.id === original.taskId) && same({ ...original, taskId: null }, item)) continue;
+              throw Error("\u4E0D\u80FD\u8986\u76D6\u5DF2\u5F52\u96C6\u7684\u5386\u53F2\u8BB0\u5F55 " + existing);
+            }
+            if (existing && this.records.get(existing)?.deletions) throw Error("\u4E0D\u80FD\u8986\u76D6\u5386\u53F2\u5220\u9664\u6807\u8BB0 " + existing);
+            const target = !existing && key === "focusSessions" && monthly.writerPath(this.app, item);
+            if (target) {
+              if (!batches.has(target)) batches.set(target, []);
+              batches.get(target).push(item);
+              continue;
+            }
+            const path = existing || await this.availablePath(recordName(key, item, next.tasks));
             if (key === "focusSessions") {
               await this.writeRecord(path, JSON.stringify(item, null, 2));
             } else {
@@ -37072,7 +37263,13 @@ var require_vault_store = __commonJS({
             }
             files.set(item.id, path);
           }
-          if (key === "tasks") {
+          for (const [path, added] of batches) {
+            const focus = [...this.records.get(path)?.sessions || [], ...added];
+            const month = monthly.pattern.exec(path)[2];
+            await this.writeRecord(path, JSON.stringify({ version: 1, month, focus }, null, 2));
+            for (const session of added) files.set(session.id, path);
+          }
+          if (key === "tasks" && old) {
             for (const id of old.keys()) {
               const deleted = this.yaml.stringifyYaml({ id, dailyFlowDeleted: true });
               await this.writeRecord(files.get(id), "---\n" + deleted.trimEnd() + "\n---\n");
@@ -37081,6 +37278,7 @@ var require_vault_store = __commonJS({
         }
         if (!same(previous.settings, next.settings)) await this.plugin.saveData(splitConfig(next.settings));
         if (!same(previous.activeFocus, next.activeFocus)) this.app.saveLocalStorage(ACTIVE, next.activeFocus);
+        this.loaded = next;
       }
     };
     module2.exports = { VaultStore: VaultStore2, MARKER: MARKER2, ATTACHMENTS: ATTACHMENTS2, isRecord: isRecord2 };
@@ -37436,6 +37634,8 @@ var DailyFlowPlugin = class extends Plugin {
       const reload = this.pendingSave.then(async () => {
         const fresh = new VaultStore(this, { parseYaml, stringifyYaml });
         fresh.records = this.store.records;
+        fresh.paths = this.store.paths;
+        fresh.loaded = this.store.loaded;
         const data = await fresh.read(this.saved, changed.size ? changed : null);
         if (this.stopped || this.pendingSave !== reload || this.editingChangedContent(data)) {
           for (const path of changed) this.changedPaths.add(path);
@@ -37443,7 +37643,13 @@ var DailyFlowPlugin = class extends Plugin {
           return;
         }
         this.store = fresh;
-        if (JSON.stringify(data) === JSON.stringify(this.data) && ![...changed].some((p) => p.startsWith(ATTACHMENTS))) return;
+        if (![...changed].some((p) => p.startsWith(ATTACHMENTS))) {
+          if (data === this.data) return;
+          if (data.focusSessions !== this.data.focusSessions && JSON.stringify(data) === JSON.stringify(this.data)) {
+            fresh.loaded = this.data;
+            return;
+          }
+        }
         this.data = this.saved = data;
         this.desktopReminders?.check(data.tasks);
         this.refreshDataViews();
