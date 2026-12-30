@@ -28,6 +28,7 @@ const { MacFocusMenu } = require("./mac-focus-menu");
 const { VaultStore, MARKER, ATTACHMENTS, isRecord } = require("./vault-store");
 const { parseYaml, stringifyYaml } = require("obsidian");
 
+const NOTE_DRAFTS = "daily-flow-unsaved-notes";
 const VIEW_TYPE_DAILY_FLOW = "daily-flow-view";
 const IMAGE_ATTACHMENT_EXTENSIONS = new Set(["avif", "bmp", "gif", "heic", "heif", "jpeg", "jpg", "png", "webp"]);
 const TASK_NAV_PANE_MIN_WIDTH = 240;
@@ -76,13 +77,28 @@ class DailyFlowPlugin extends Plugin {
     this.data = this.saved = changed?.size ? await this.store.read(data, changed) : data;
     if (this.stopped) return;
     if (this.changedPaths?.size) this.scheduleReload();
+    this.noteDrafts = new Map();
+    const drafts = this.app.loadLocalStorage(NOTE_DRAFTS);
+    if (Array.isArray(drafts)) {
+      for (const pair of drafts) {
+        if (Array.isArray(pair) && typeof pair[0] === "string" && typeof pair[1]?.before === "string" &&
+            typeof pair[1].note === "string") this.noteDrafts.set(pair[0], pair[1]);
+      }
+    }
+    this.app.workspace.onLayoutReady(() => {
+      if (!this.stopped && this.noteDrafts.size) this.recoverNotes().catch(error => new Notice(error.message));
+    });
+    if (this.registerDomEvent) {
+      this.registerDomEvent(window, "pagehide", () => this.flushNote());
+      this.registerDomEvent(document, "visibilitychange", () => { if (document.hidden) this.flushNote(); });
+    }
     this.focusTimer = new FocusTimerController({
       activeFocus: this.data.activeFocus,
       defaultFocusMinutes: this.data.settings.defaultFocusMinutes,
       persistActiveFocus: async (activeFocus, session) => {
         const data = session ? core.createFocusSession(this.data, session) : this.data;
         if (session) data.focusSessions.at(-1).id = this.data.activeFocus.sessionId;
-        await this.persist(core.normalizeData({ ...data, activeFocus }));
+        await this.persist(core.normalizeData({ ...data, activeFocus }, this.data));
       }
     });
     if (Platform.isDesktopApp && (Platform.isMacOS || Platform.isWin)) {
@@ -249,6 +265,7 @@ class DailyFlowPlugin extends Plugin {
   }
 
   onunload() {
+    this.flushNote();
     this.stopped = true;
     if (this.habits?.timer) clearTimeout(this.habits.timer);
     this.subscriptions?.pending.clear();
@@ -349,6 +366,7 @@ class DailyFlowPlugin extends Plugin {
       }
       const changed = this.changedPaths;
       this.changedPaths = new Set();
+      this.flushNote();
       const reload = this.pendingSave.then(async () => {
         const fresh = new VaultStore(this, { parseYaml, stringifyYaml });
         fresh.records = this.store.records;
@@ -390,10 +408,77 @@ class DailyFlowPlugin extends Plugin {
     }
   }
 
-  async persist(next, images) {
+  flushNote() {
+    const batch = this.pendingNote;
+    if (!batch) return;
+    this.pendingNote = null;
+    clearTimeout(batch.idle);
+    clearTimeout(batch.deadline);
+    batch.release();
+  }
+
+  saveDrafts() {
+    try {
+      this.app.saveLocalStorage(NOTE_DRAFTS, this.noteDrafts.size ? [...this.noteDrafts] : null);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async recoverNotes() {
+    for (const [id, draft] of [...this.noteDrafts]) {
+      if (this.stopped || this.noteDrafts.get(id) !== draft) continue;
+      const task = this.data.tasks.find(item => item.id === id);
+      if (task?.note !== draft.note) {
+        if (task && task.note === draft.before) {
+          await this.persist(core.updateTask(this.data, id, { note: draft.note }));
+          this.refreshDataViews();
+        } else {
+          // Never overwrite an edit that arrived while this device was offline.
+          const path = await this.store.availablePath("DailyFlow/Conflicts/" + Date.now() + "-draft.md");
+          await this.store.create(path, draft.note);
+          new Notice("未保存的正文已保留至 " + path, 10000);
+        }
+      }
+      if (this.noteDrafts.get(id) === draft) this.noteDrafts.delete(id);
+      this.saveDrafts();
+    }
+  }
+
+  async persist(next, images, noteId) {
+    if (this.pendingNote?.id !== noteId || images?.size) this.flushNote();
+    let batch;
+    if (noteId && !images?.size && this.noteDrafts) {
+      const before = this.pendingNote?.draft.before ?? this.data.tasks.find(t => t.id === noteId).note;
+      const note = next.tasks.find(t => t.id === noteId).note;
+      const draft = { before, note };
+      this.noteDrafts.set(noteId, draft);
+      const durable = this.saveDrafts();
+      batch = this.pendingNote;
+      if (batch) {
+        batch.next = this.data = next;
+        batch.draft = draft;
+        clearTimeout(batch.idle);
+        if (durable) batch.idle = setTimeout(() => this.flushNote(), 180);
+        else this.flushNote();
+        return this.pendingSave;
+      }
+      batch = { id: noteId, draft, next };
+      if (durable) {
+        this.pendingNote = batch;
+        batch.ready = new Promise(resolve => { batch.release = resolve; });
+        batch.idle = setTimeout(() => this.flushNote(), 180);
+        batch.deadline = setTimeout(() => this.flushNote(), 750);
+      }
+    }
     const previous = this.data;
     this.data = next;
     const write = this.pendingSave.then(async () => {
+      if (batch) {
+        await batch.ready;
+        next = batch.next;
+      }
       // A note must never reach the vault before its pasted files are verified.
       if (images?.size) {
         for (const [path, file] of images) {
@@ -404,12 +489,17 @@ class DailyFlowPlugin extends Plugin {
       }
       await this.store.save(previous, next);
       this.saved = next;
+      if (batch && this.noteDrafts.get(noteId) === batch.draft) {
+        this.noteDrafts.delete(noteId);
+        this.saveDrafts();
+      }
     });
     this.pendingSave = write;
     try {
       await write;
     } catch (error) {
       if (this.pendingSave === write) {
+        this.flushNote();
         this.pendingSave = Promise.resolve();
         this.data = this.saved;
         new Notice("DailyFlow 保存失败。" + error.message, 10000);
@@ -420,7 +510,7 @@ class DailyFlowPlugin extends Plugin {
   }
 
   async setDailyData(data, images) {
-    await this.persist(core.normalizeData(data), images);
+    await this.persist(core.normalizeData(data, this.data), images);
     this.syncCalendars();
     this.desktopReminders?.check(this.data.tasks);
     if (this.focusTimer) this.focusTimer.defaultFocusMinutes = this.data.settings.defaultFocusMinutes;
@@ -633,6 +723,7 @@ class DailyFlowView extends ItemView {
 
   destroyActiveMarkdownEditor() {
     if (this.activeMarkdownEditor) {
+      this.plugin.flushNote?.();
       this.activeMarkdownEditor.destroy();
       this.activeMarkdownEditor = null;
     }
@@ -2887,7 +2978,12 @@ class DailyFlowView extends ItemView {
     const task = this.plugin.data.tasks.find(item => item.id === taskId);
     if (!task) return;
     try {
-      await this.plugin.setDailyData(core.updateTask(this.plugin.data, taskId, changes), images);
+      const next = core.updateTask(this.plugin.data, taskId, changes);
+      if (Object.keys(changes).length === 1 && typeof changes.note === "string" && !images?.size) {
+        await this.plugin.persist(next, images, taskId);
+      } else {
+        await this.plugin.setDailyData(next, images);
+      }
       const row = this.containerEl.querySelector(`.daily-flow-task-row[data-task-id="${CSS.escape(taskId)}"]`);
       const check = row?.querySelector(".daily-flow-check");
       const updatedTask = this.plugin.data.tasks.find(item => item.id === taskId);
@@ -2906,6 +3002,7 @@ class DailyFlowView extends ItemView {
     const checklist = renderComposerChecklist(task.subtasks, subtasks => onChange({ subtasks }),
       () => setMode(false, { subtasks: [] }));
     wrapper.append(body, checklist);
+    if (task.id) body.addEventListener("focusout", () => this.plugin.flushNote?.());
 
     const hint = new Compartment();
     let checklistMode = task.checklistMode ?? task.subtasks.length > 0;
