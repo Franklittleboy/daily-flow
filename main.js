@@ -31018,6 +31018,8 @@ var require_habit_store = __commonJS({
     var { validDate, validate, today, summary } = require_habits();
     var folder = "DailyFlow/Habits";
     var pattern = /^DailyFlow\/Habits\/([a-zA-Z0-9-]+)(?:\/(\d{4}-\d{2}(?:-\d{2})?))?\.json$/;
+    var monthlyFolder = folder + "/Monthly";
+    var deviceMonth = /^DailyFlow\/Habits\/Monthly\/(\d{4}-(?:0[1-9]|1[0-2]))-([a-f0-9-]{36})\.json$/;
     var same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     function validateDay(day, data) {
       if (!validDate(day) || !data || typeof data !== "object" || Array.isArray(data) || data.status && !["done", "partial", "skip", "miss"].includes(data.status) || data.amount !== void 0 && (!Number.isFinite(data.amount) || data.amount < 0) || data.mood !== void 0 && typeof data.mood !== "string" || data.note !== void 0 && typeof data.note !== "string") throw Error("\u6253\u5361\u8BB0\u5F55\u683C\u5F0F\u9519\u8BEF");
@@ -31039,8 +31041,22 @@ var require_habit_store = __commonJS({
       }
       return data;
     }
+    function parseDeviceMonth(path, text) {
+      const data = JSON.parse(text);
+      if (data?.version !== 1 || data.month !== deviceMonth.exec(path)?.[1] || !data.entries || typeof data.entries !== "object" || Array.isArray(data.entries)) {
+        throw Error("\u4E60\u60EF\u8BBE\u5907\u6708\u5EA6\u8BB0\u5F55\u683C\u5F0F\u9519\u8BEF");
+      }
+      for (const [key, entry] of Object.entries(data.entries)) {
+        const day = /^[a-zA-Z0-9-]+\/(\d{4}-\d{2}-\d{2})$/.exec(key)?.[1];
+        if (!day?.startsWith(data.month + "-") || !Number.isSafeInteger(entry?.revision) || entry.revision <= 0 || !Number.isSafeInteger(entry.time)) throw Error("\u4E60\u60EF\u6253\u5361\u7248\u672C\u9519\u8BEF");
+        validateDay(day, entry.value);
+      }
+      return data;
+    }
     var HabitStore2 = class {
-      constructor(vault, refresh, report) {
+      constructor(vault, refresh, report, getWriter) {
+        this.getWriter = getWriter;
+        this.months = /* @__PURE__ */ new Map();
         this.vault = vault;
         this.refresh = refresh;
         this.report = report;
@@ -31061,13 +31077,13 @@ var require_habit_store = __commonJS({
         const paths = [];
         for (const entry of root?.children || []) {
           for (const file of entry.children || [entry]) {
-            if (pattern.test(file.path)) paths.push(file.path);
+            if (pattern.test(file.path) || deviceMonth.test(file.path)) paths.push(file.path);
           }
         }
         return this.load(paths);
       }
       watch(path) {
-        if (!pattern.test(path)) return;
+        if (!pattern.test(path) && !deviceMonth.test(path)) return;
         this.changed.add(path);
         clearTimeout(this.timer);
         this.timer = setTimeout(() => {
@@ -31082,11 +31098,16 @@ var require_habit_store = __commonJS({
           for (let i = 0; i < paths.length; i += 12) {
             await Promise.all(paths.slice(i, i + 12).map(async (path) => {
               const file = this.vault.getAbstractFileByPath(path);
-              if (!file) {
-                if (this.files.delete(path)) changed.add(path);
-                return;
-              }
               try {
+                if (deviceMonth.test(path)) {
+                  const month = file && parseDeviceMonth(path, await this.vault.read(file));
+                  this.updateMonth(path, month, changed);
+                  return;
+                }
+                if (!file) {
+                  if (this.files.delete(path)) changed.add(path);
+                  return;
+                }
                 const data = parse(path, await this.vault.read(file));
                 if (same(this.files.get(path), data)) return;
                 this.files.set(path, data);
@@ -31099,24 +31120,50 @@ var require_habit_store = __commonJS({
           if (changed.size) this.rebuild(changed);
         });
       }
-      // An individual day overrides an immutable archive, including an explicit reset ({}).
+      updateMonth(path, data, changed) {
+        const month = deviceMonth.exec(path)[1];
+        const sources = this.months.get(month) || /* @__PURE__ */ new Map();
+        const old = sources.get(path);
+        if (data) sources.set(path, data);
+        else sources.delete(path);
+        if (sources.size) this.months.set(month, sources);
+        else this.months.delete(month);
+        for (const key of /* @__PURE__ */ new Set([...Object.keys(old?.entries || {}), ...Object.keys(data?.entries || {})])) {
+          if (!same(old?.entries[key], data?.entries[key])) changed.add(folder + "/" + key + ".json");
+        }
+      }
+      // Resolve each day separately. A later edit that saw both copies beats either
+      // one. Concurrent edits use time and writer as a stable tie break, never a sum.
+      latest(id, day) {
+        let winner, source;
+        for (const [path, data] of this.months.get(day.slice(0, 7)) || []) {
+          const entry = data.entries[id + "/" + day];
+          if (!entry) continue;
+          if (!winner || entry.revision > winner.revision || entry.revision === winner.revision && (entry.time > winner.time || entry.time === winner.time && path > source)) {
+            winner = entry;
+            source = path;
+          }
+        }
+        return winner;
+      }
       dayRecord(id, day) {
         const base = folder + "/" + id + "/";
-        return this.files.get(base + day + ".json") ?? this.files.get(base + day.slice(0, 7) + ".json")?.days[day];
+        return this.latest(id, day)?.value ?? this.files.get(base + day + ".json") ?? this.files.get(base + day.slice(0, 7) + ".json")?.days[day];
       }
       rebuild(paths) {
         const touched = /* @__PURE__ */ new Set();
         for (const path of paths) {
           const [, id, day] = pattern.exec(path);
+          const days = !day ? [] : day.length === 10 ? [day] : Array.from({ length: 31 }, (_, i) => day + "-" + String(i + 1).padStart(2, "0"));
+          const old = this.byId.get(id);
+          if (day && days.every((date) => same(old?.records[date], this.dayRecord(id, date)))) continue;
           if (!touched.has(id)) {
-            const old = this.byId.get(id);
             this.byId.set(id, { habit: old?.habit, records: { ...old?.records } });
             touched.add(id);
           }
           const item = this.byId.get(id);
           if (!day) item.habit = this.files.get(path);
           else {
-            const days = day.length === 10 ? [day] : Array.from({ length: 31 }, (_, i) => day + "-" + String(i + 1).padStart(2, "0"));
             for (const date of days) {
               const value = this.dayRecord(id, date);
               if (value) item.records[date] = value;
@@ -31124,6 +31171,7 @@ var require_habit_store = __commonJS({
             }
           }
         }
+        if (!touched.size) return;
         this.items = [...this.byId.values()].filter((item) => item.habit && !item.habit.deleted).sort((a, b) => a.habit.order - b.habit.order || a.habit.id.localeCompare(b.habit.id));
         this.refresh();
       }
@@ -31145,16 +31193,66 @@ var require_habit_store = __commonJS({
         if (!validDate(day) || day > today() || day < habit.start || habit.archived) throw Error("\u8BE5\u65E5\u671F\u65E0\u6CD5\u6253\u5361");
         return this.write(folder + "/" + habit.id + "/" + day + ".json", previous, next, habit);
       }
+      async writeMonth(id, day, value, writer, conflict) {
+        const month = day.slice(0, 7);
+        const path = monthlyFolder + "/" + month + "-" + writer + ".json";
+        const dir = this.vault.getAbstractFileByPath(monthlyFolder);
+        const sources = this.months.get(month) || /* @__PURE__ */ new Map();
+        const key = id + "/" + day;
+        const latest = this.latest(id, day);
+        const check = new Set(sources.keys());
+        for (const file2 of dir?.children || []) {
+          if (deviceMonth.exec(file2.path)?.[1] === month) check.add(file2.path);
+        }
+        for (const other of check) {
+          if (other === path) continue;
+          const file2 = this.vault.getAbstractFileByPath(other);
+          const data2 = file2 && parseDeviceMonth(other, await this.vault.read(file2));
+          if (!same(data2?.entries[key], sources.get(other)?.entries[key])) conflict(other);
+        }
+        if (!latest) {
+          for (const date of [day, month]) {
+            const legacy = folder + "/" + id + "/" + date + ".json";
+            const file2 = this.vault.getAbstractFileByPath(legacy);
+            const data2 = file2 ? parse(legacy, await this.vault.read(file2)) : void 0;
+            if (!same(data2, this.files.get(legacy))) conflict(legacy);
+          }
+        }
+        const old = sources.get(path);
+        const entry = { revision: (latest?.revision || 0) + 1, time: Date.now(), value };
+        const text = JSON.stringify({ version: 1, month, entries: { ...old?.entries, [key]: entry } });
+        const data = parseDeviceMonth(path, text);
+        const file = this.vault.getAbstractFileByPath(path);
+        if (file) {
+          await this.vault.process(file, (current) => {
+            if (!same(parseDeviceMonth(path, current), old)) conflict(path);
+            return text;
+          });
+        } else {
+          if (old) conflict(path);
+          if (!dir) await this.vault.createFolder(monthlyFolder);
+          await this.vault.create(path, text);
+        }
+        const changed = /* @__PURE__ */ new Set();
+        this.updateMonth(path, data, changed);
+        this.rebuild(changed);
+        return value;
+      }
       write(path, previous, next, owner) {
         return this.enqueue(async () => {
-          const conflict = () => {
-            this.watch(path);
+          const conflict = (target = path) => {
+            this.watch(target);
             throw Error("\u4E60\u60EF\u5DF2\u53D1\u751F\u53D8\u5316\uFF0C\u8BF7\u5F85\u540C\u6B65\u5237\u65B0\u540E\u91CD\u8BD5\u3002\u672A\u8986\u76D6\u539F\u8BB0\u5F55\u3002");
           };
           if (owner && !same(this.files.get(folder + "/" + owner.id + ".json"), owner)) conflict();
           const [, id, day] = pattern.exec(path);
           if (!same(day ? this.dayRecord(id, day) : this.files.get(path), previous)) conflict();
           if (same(previous, next)) return;
+          if (day && this.getWriter) {
+            const writer = this.getWriter();
+            if (writer) return this.writeMonth(id, day, next, writer, conflict);
+            if (this.latest(id, day)) throw Error("\u8BBE\u5907\u7F16\u53F7\u4E0D\u53EF\u7528\uFF0C\u8BF7\u68C0\u67E5\u672C\u673A\u5B58\u50A8\u540E\u91CD\u8BD5\u3002");
+          }
           const text = JSON.stringify(next, null, 2);
           const data = parse(path, text);
           const file = this.vault.getAbstractFileByPath(path);
