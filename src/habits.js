@@ -54,6 +54,8 @@ function progress(h, record, action, amount) {
     next.amount = 0;
   } else {
     const increment = action === "add" && h.mode === "auto" ? h.step : amount;
+    if ((action === "manual" || (action === "add" && h.mode === "manual")) &&
+        (!Number.isFinite(increment) || increment <= 0)) throw Error("请输入大于零的完成量");
     const total = action === "set" ? amount : action === "add" && ["once", "all"].includes(h.mode)
       ? h.goal : rounded((record?.amount || 0) + increment);
     if (!Number.isFinite(total) || total <= 0) throw Error("请输入大于零的完成量");

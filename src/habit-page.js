@@ -27,7 +27,7 @@ function mark(ui, item, day, action, amount) {
   const { habit, records } = item;
   const old = records[day];
   const next = progress(habit, old, action, amount);
-  return ui.store.record(habit, day, old, next).then(saved => {
+  return ui.store.record(habit, day, old, next, action).then(saved => {
     if (saved && habit.autoLog && checked(saved) && !checked(old)) log(ui, habit, day, saved);
   });
 }
@@ -35,7 +35,7 @@ function mark(ui, item, day, action, amount) {
 function log(ui, habit, day, record) {
   journal(ui, day, record, next => {
     if (!record && !next.note && !next.mood) return;
-    return ui.store.record(habit, day, record, next);
+    return ui.store.record(habit, day, record, next, "journal");
   });
 }
 

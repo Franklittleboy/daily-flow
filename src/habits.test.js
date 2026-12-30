@@ -468,3 +468,270 @@ test("a month of 310 check-ins survives restart as a single device file with no 
   assert.ok(cold.items.every(i => i.stats.total === 31));
   assert.equal(writes.length, 320);
 });
+
+const third = "00000000-0000-4000-8000-000000000003";
+const testDay = "2024-12-15";
+async function offlineGroup(changes = {}) {
+  const h = habit({ mode: "auto", goal: 3, step: 1, ...changes });
+  const clients = [];
+  for (const writer of [mac, phone, third]) {
+    const vault = vaultFixture();
+    const store = vault.store(writer);
+    await store.save(h);
+    const read = () => store.dayRecord(h.id, testDay);
+    const send = async other => {
+      const path = monthlyPath(writer);
+      other.files.set(path, vault.files.get(path));
+      await other.store.load([path]);
+    };
+    const write = (action = "add", amount) => {
+      const old = read();
+      return store.record(h, testDay, old, progress(h, old, action, amount), action);
+    };
+    const journal = patch => store.record(h, testDay, read(), { ...read(), ...patch }, "journal");
+    clients.push({ ...vault, reopen: () => vault.store(writer), h, store, read, send, write, journal });
+  }
+  return clients;
+}
+
+test("one phone plus two PC taps total three regardless of when the phone syncs", async () => {
+  for (const syncAfter of [0, 1, 2]) {
+    const [pc, mobile, viewer] = await offlineGroup();
+    await mobile.write();
+    for (let n = 0; n <= 2; n++) {
+      if (n === syncAfter) await mobile.send(pc);
+      if (n < 2) await pc.write();
+    }
+    for (let i = 0; i < 5; i++) {
+      await pc.send(mobile);
+      await mobile.send(pc);
+      await mobile.send(viewer);
+      await pc.send(viewer);
+    }
+    for (const client of [pc, mobile, viewer]) {
+      assert.deepEqual(client.read(), { status: "done", amount: 3 });
+      const cold = client.reopen();
+      await cold.open();
+      assert.deepEqual(cold.dayRecord(client.h.id, testDay), client.read());
+      const stats = cold.overview(testDay)[0].stats;
+      assert.equal(stats.total, 1);
+      assert.equal(stats.monthStats("2024-12").amount, 3);
+    }
+    assert.equal(viewer.writes.length, 1);
+  }
+});
+
+test("three devices including a shared starting count merge fractional increments only once", async () => {
+  const [a,b,c] = await offlineGroup({ mode: "manual", goal: 1 });
+  await a.write("add", 0.1);
+  await a.send(b);
+  await a.send(c);
+  await a.write("manual", 0.2);
+  await b.write("add", 0.3);
+  await c.write("add", 0.4);
+  await b.send(a); await c.send(a);
+  await a.send(c); await b.send(c);
+  await c.send(b); await a.send(b);
+  for (const x of [a,b,c]) assert.deepEqual(x.read(), { amount: 1, status: "done" });
+  await b.write("add", 0.25);
+  await b.send(c);
+  await c.send(a);
+  await b.send(a);
+  assert.equal(a.read().amount, 1.25);
+});
+
+test("an offline journal, mood and increment coexist without restoring stale progress", async () => {
+  const [a,b,c] = await offlineGroup();
+  await a.write();
+  await a.send(b); await a.send(c);
+  await a.journal({ note: "散步" });
+  await b.journal({ mood: "laugh" });
+  await c.write();
+  await b.send(a); await c.send(a);
+  assert.deepEqual(a.read(), { amount: 2, status: "partial", note: "散步", mood: "laugh" });
+  await a.journal({ note: "", mood: undefined });
+  await a.send(b); await c.send(b);
+  assert.equal(b.read().note, "");
+  assert.equal(b.read().mood, undefined);
+  assert.equal(b.read().amount, 2);
+});
+
+test("one-tap and complete-all habits do not double count when two devices check in", async () => {
+  for (const mode of ["once", "all"]) {
+    const [a,b] = await offlineGroup({ mode });
+    await a.write(); await b.write();
+    await a.send(b); await b.send(a);
+    assert.deepEqual(a.read(), { status: "done", amount: 3 });
+    assert.deepEqual(b.read(), a.read());
+  }
+});
+
+function clockForDay(t) {
+  const at = hour => new Date(2024, 11, 15, hour).getTime();
+  const clock = t.mock.method(Date, "now", () => at(10));
+  return hour => clock.mock.mockImplementation(() => at(hour));
+}
+
+test("a 15:00 correction replaces the 14:00 tap and retains the offline 16:00 tap", async t => {
+  const hour = clockForDay(t);
+  for (const [action, expected] of [["set", 3], ["reset", 1], ["skip", 1], ["miss", 1]]) {
+    hour(10);
+    const [mobile, pc, observer] = await offlineGroup();
+    await mobile.write();
+    await mobile.send(pc);
+    hour(14);
+    await pc.write();
+    hour(15);
+    await mobile.write(action, 2);
+    hour(16);
+    await pc.write();
+    await pc.send(observer);
+    await mobile.send(observer);
+    await mobile.send(pc);
+    await pc.send(mobile);
+    for (const client of [mobile, pc, observer]) {
+      assert.deepEqual(client.read(), { amount: expected, status: expected === 3 ? "done" : "partial" });
+    }
+    hour(17);
+    await pc.write();
+    await pc.send(mobile);
+    assert.equal(mobile.read().amount, expected + 1);
+  }
+});
+
+test("an old offline device with many taps cannot revive reset, skipped, missed or edited amounts", async t => {
+  const hour = clockForDay(t);
+  for (const [action, value] of [["reset", {}], ["skip", {status:"skip", amount:0}],
+    ["miss", {status:"miss", amount:0}], ["set", {status:"partial", amount:1}]]) {
+    hour(12);
+    const [a,b,c] = await offlineGroup();
+    await a.write();
+    await a.send(b);
+    await a.send(c);
+    hour(13);
+    for (let i = 0; i < 7; i++) await b.write();
+    hour(14);
+    await a.write(action, 1);
+    hour(15);
+    await c.journal({ note: "保留文字" });
+    await a.send(b); await c.send(b); await b.send(a); await c.send(a);
+    assert.deepEqual(b.read(), { ...value, note: "保留文字" });
+    assert.deepEqual(a.read(), b.read());
+    const cold = b.reopen();
+    await cold.open();
+    assert.deepEqual(cold.dayRecord(b.h.id, testDay), b.read());
+  }
+});
+
+test("same millisecond concurrent taps are distinct and same millisecond corrections converge", async t => {
+  clockForDay(t);
+  const [a,b,c] = await offlineGroup();
+  await Promise.all([a.write(), a.write(), a.write(), b.write()]);
+  await a.send(b); await b.send(a);
+  assert.equal(a.read().amount, 4);
+  await a.write("set", 2); await b.write("reset");
+  await a.send(c); await b.send(c); await b.send(a); await a.send(b);
+  assert.deepEqual(a.read(), b.read());
+  assert.deepEqual(a.read(), c.read());
+  await a.write();
+  await a.send(b);
+  assert.equal(b.read().amount, (c.read().amount || 0) + 1);
+});
+
+test("a file arriving during the sync debounce and an open journal do not drop taps", async () => {
+  const [a,b] = await offlineGroup();
+  await a.write();
+  await a.send(b);
+  const original = b.read();
+  await a.write();
+  b.files.set(monthlyPath(mac), a.files.get(monthlyPath(mac)));
+  await b.write();
+  assert.equal(b.read().amount, 3);
+  await b.store.record(b.h, testDay, original, { ...original, note: "编辑中" }, "journal");
+  assert.deepEqual(b.read(), { amount: 3, status: "done", note: "编辑中" });
+  await b.journal({ note: "新日志" });
+  await assert.rejects(b.store.record(b.h, testDay, original, { ...original, note: "旧草稿" }, "journal"), /未覆盖/);
+  clearTimeout(b.store.timer);
+  assert.equal(b.read().note, "新日志");
+});
+
+test("1.7.1 snapshots serve as a single starting amount and are never rewritten on open", async () => {
+  const [a,b] = await offlineGroup();
+  for (const client of [a,b]) {
+    for (const device of [mac, phone]) {
+      const entry = { revision: device === mac ? 2 : 1, time: 1000, value: { amount: 1, status: "partial", note: "原日志" } };
+      client.files.set(monthlyPath(device), JSON.stringify({version: 1, month:"2024-12",
+        entries: { [client.h.id + "/" + testDay]: entry } }));
+    }
+    await client.store.load([monthlyPath(mac), monthlyPath(phone)]);
+    assert.equal(client.read().amount, 1);
+    assert.equal(client.writes.length, 1);
+    await client.write();
+  }
+  await a.send(b); await b.send(a);
+  assert.deepEqual(a.read(), { amount: 3, status: "done", note: "原日志" });
+  assert.deepEqual(a.read(), b.read());
+});
+
+test("log-only edits preserve historical status after a goal change and bad increments never overwrite good data", async () => {
+  const [a,b] = await offlineGroup();
+  await a.write();
+  await a.send(b);
+  const edited = { ...a.h, goal: 1 };
+  await a.store.save(edited, a.h);
+  const before = a.read();
+  await a.store.record(edited, testDay, before, { ...before, mood:"laugh" }, "journal");
+  assert.equal(a.read().status, "partial");
+  const bad = JSON.parse(a.files.get(monthlyPath(mac)));
+  bad.entries[a.h.id + "/" + testDay].merge.adds[0].amount = -1;
+  b.files.set(monthlyPath(mac), JSON.stringify(bad));
+  await b.store.load([monthlyPath(mac)]);
+  assert.equal(b.errors.length, 1);
+  assert.deepEqual(b.read(), before);
+});
+
+test("a replay of an older month cannot undo a synced reset or bring back cleared text", async () => {
+  const [a,b] = await offlineGroup();
+  await a.write();
+  await a.journal({ note: "旧" });
+  const path = monthlyPath(mac), stale = a.files.get(path);
+  await a.write("reset");
+  await a.journal({ note: "" });
+  await a.send(b);
+  b.files.set(path, stale);
+  await b.store.load([path]);
+  assert.deepEqual(b.read(), { note: "" });
+  await a.send(b);
+  assert.deepEqual(b.read(), { note: "" });
+});
+
+test("negative or zero manual adds cannot subtract an existing check-in", () => {
+  const h = habit({ mode: "manual", goal: 5 });
+  for (const action of ["add", "manual"]) {
+    for (const n of [0, -1]) assert.throws(() => progress(h, { amount: 3 }, action, n), /大于零/);
+  }
+});
+
+test("a stale offline edit cannot silently replace the same progress with a malformed event list", async () => {
+  const [a,b] = await offlineGroup();
+  await a.write();
+  await a.send(b);
+  const path = monthlyPath(mac), bad = JSON.parse(a.files.get(path));
+  bad.entries[a.h.id + "/" + testDay].merge.adds = [];
+  b.files.set(path, JSON.stringify(bad));
+  await b.store.load([path]);
+  assert.equal(b.read().amount, 1);
+  assert.equal(b.errors.length, 1);
+});
+
+test("a mood-only form submitting an untouched blank note preserves an offline text edit", async t => {
+  const hour = clockForDay(t);
+  const [a,b] = await offlineGroup();
+  hour(11);
+  await a.journal({ note: "手机日志" });
+  hour(12);
+  await b.journal({ note: "", mood: "laugh" });
+  await a.send(b); await b.send(a);
+  assert.deepEqual(a.read(), { note: "手机日志", mood: "laugh" });
+  assert.deepEqual(a.read(), b.read());
+});

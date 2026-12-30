@@ -30932,6 +30932,7 @@ var require_habits = __commonJS({
         next.amount = 0;
       } else {
         const increment = action === "add" && h.mode === "auto" ? h.step : amount;
+        if ((action === "manual" || action === "add" && h.mode === "manual") && (!Number.isFinite(increment) || increment <= 0)) throw Error("\u8BF7\u8F93\u5165\u5927\u4E8E\u96F6\u7684\u5B8C\u6210\u91CF");
         const total = action === "set" ? amount : action === "add" && ["once", "all"].includes(h.mode) ? h.goal : rounded((record?.amount || 0) + increment);
         if (!Number.isFinite(total) || total <= 0) throw Error("\u8BF7\u8F93\u5165\u5927\u4E8E\u96F6\u7684\u5B8C\u6210\u91CF");
         next.amount = total;
@@ -31012,15 +31013,127 @@ var require_habits = __commonJS({
   }
 });
 
+// src/habit-merge.js
+var require_habit_merge = __commonJS({
+  "src/habit-merge.js"(exports2, module2) {
+    var fields = ["note", "mood"];
+    var round = (number) => Number(number.toFixed(6));
+    var compare = (a, b) => a[0] - b[0] || a[1] - b[1] || (a[2] < b[2] ? -1 : a[2] > b[2] ? 1 : 0);
+    var later = (a, b) => !b || compare(a, b) > 0;
+    var validStamp = (at) => Array.isArray(at) && at.length === 3 && Number.isSafeInteger(at[0]) && at[0] >= 0 && Number.isSafeInteger(at[1]) && at[1] >= 0 && typeof at[2] === "string" && (at[2] === "" ? at[0] === 0 : /^[a-f0-9-]{36}$/.test(at[2]));
+    var positive = (n) => Number.isFinite(n) && n > 0;
+    function validateMerge(state, value, validateDay) {
+      if (state === void 0) return;
+      if (!state || !Array.isArray(state.adds) || state.adds.some((a) => !validStamp(a?.at) || !positive(a.amount) || !positive(a.goal)) || fields.some((k) => state[k] !== void 0 && !validStamp(state[k]))) {
+        throw Error("\u4E60\u60EF\u589E\u91CF\u8BB0\u5F55\u683C\u5F0F\u9519\u8BEF");
+      }
+      if (state.base !== void 0) {
+        if (!validStamp(state.base?.at)) throw Error("\u4E60\u60EF\u5B8C\u6210\u91CF\u7248\u672C\u9519\u8BEF");
+        validateDay(state.base);
+      }
+      let last = state.base?.at;
+      for (const add of state.adds) {
+        if (!later(add.at, last)) throw Error("\u4E60\u60EF\u6253\u5361\u987A\u5E8F\u9519\u8BEF");
+        last = add.at;
+      }
+      const result = materialize(state, value);
+      if (value.amount !== result.amount || value.status !== result.status || fields.some((k) => value[k] !== void 0 && !state[k])) throw Error("\u4E60\u60EF\u589E\u91CF\u548C\u5F53\u5929\u8BB0\u5F55\u4E0D\u4E00\u81F4");
+    }
+    function absolute(value, at) {
+      const base = { at };
+      if (value.status !== void 0) base.status = value.status;
+      if (value.amount !== void 0) base.amount = value.amount;
+      return base;
+    }
+    function materialize(state, journal) {
+      const value = {};
+      const base = state.base;
+      if (base?.amount !== void 0) value.amount = base.amount;
+      if (base?.status !== void 0) value.status = base.status;
+      for (const add of state.adds) {
+        value.amount = round((value.amount || 0) + add.amount);
+        value.status = value.amount >= add.goal ? "done" : "partial";
+      }
+      for (const k of fields) if (journal[k] !== void 0) value[k] = journal[k];
+      return value;
+    }
+    function mergeDay(sources, key) {
+      if (!sources) return;
+      let legacy, legacyPath, revision = 0, hasMerge = false;
+      const state = { adds: [] }, journal = {}, adds = /* @__PURE__ */ new Map();
+      for (const [path, data] of sources) {
+        const entry = data.entries[key];
+        if (!entry) continue;
+        revision = Math.max(revision, entry.revision);
+        const other = entry.merge;
+        if (!other) {
+          if (!legacy || entry.revision > legacy.revision || entry.revision === legacy.revision && (entry.time > legacy.time || entry.time === legacy.time && path > legacyPath)) {
+            legacy = entry;
+            legacyPath = path;
+          }
+          continue;
+        }
+        hasMerge = true;
+        if (other.base && later(other.base.at, state.base?.at)) state.base = other.base;
+        for (const add of other.adds) {
+          const id = add.at.join("/");
+          const prior = adds.get(id);
+          if (prior && (prior.amount !== add.amount || prior.goal !== add.goal)) throw Error("\u4E60\u60EF\u6253\u5361\u7F16\u53F7\u51B2\u7A81");
+          adds.set(id, add);
+        }
+        for (const k of fields) {
+          if (!other[k] || !later(other[k], state[k])) continue;
+          state[k] = other[k];
+          journal[k] = entry.value[k];
+        }
+      }
+      if (!hasMerge) return legacy;
+      state.adds = [...adds.values()].filter((add) => later(add.at, state.base?.at)).sort((a, b) => compare(a.at, b.at));
+      return { revision, value: materialize(state, journal), merge: state };
+    }
+    function newEntry(current, previous, next, habit, action, writer) {
+      const state = current?.merge || { adds: [] };
+      if (!current?.merge && previous) {
+        const seed = [current?.time || 0, current?.revision || 0, current ? writer : ""];
+        state.base = absolute(previous, seed);
+        for (const k of fields) if (previous[k] !== void 0) state[k] = seed;
+      }
+      const time = Date.now();
+      let at = [time, 0, writer];
+      for (const stamp of [state.base?.at, state.adds.at(-1)?.at, state.note, state.mood]) {
+        if (stamp && (stamp[0] > at[0] || stamp[0] === at[0] && stamp[1] >= at[1])) {
+          at = [stamp[0], stamp[1] + 1, writer];
+        }
+      }
+      const incremental = action === "manual" || ["auto", "manual"].includes(habit.mode) && (action === "add" || !action && next.amount > (previous?.amount || 0));
+      if (incremental) {
+        const amount = round(next.amount - (previous?.amount || 0));
+        if (!positive(amount)) throw Error("\u8BF7\u8F93\u5165\u5927\u4E8E\u96F6\u7684\u5B8C\u6210\u91CF");
+        state.adds.push({ at, amount, goal: habit.goal });
+      } else if (action !== "journal" && (action || next.status !== previous?.status || next.amount !== previous?.amount)) {
+        state.base = absolute(next, at);
+        state.adds = [];
+      }
+      for (const k of fields) if (previous?.[k] !== next[k]) state[k] = at;
+      return { revision: (current?.revision || 0) + 1, time, value: materialize(state, next), merge: state };
+    }
+    module2.exports = { mergeDay, newEntry, validateMerge };
+  }
+});
+
 // src/habit-store.js
 var require_habit_store = __commonJS({
   "src/habit-store.js"(exports2, module2) {
-    var { validDate, validate, today, summary } = require_habits();
+    var { validDate, validate, today, summary, progress } = require_habits();
+    var { mergeDay, newEntry, validateMerge } = require_habit_merge();
     var folder = "DailyFlow/Habits";
     var pattern = /^DailyFlow\/Habits\/([a-zA-Z0-9-]+)(?:\/(\d{4}-\d{2}(?:-\d{2})?))?\.json$/;
     var monthlyFolder = folder + "/Monthly";
     var deviceMonth = /^DailyFlow\/Habits\/Monthly\/(\d{4}-(?:0[1-9]|1[0-2]))-([a-f0-9-]{36})\.json$/;
     var same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    function sameDay(a, b) {
+      return a === b || a && b && a.amount === b.amount && a.status === b.status && a.note === b.note && a.mood === b.mood;
+    }
     function validateDay(day, data) {
       if (!validDate(day) || !data || typeof data !== "object" || Array.isArray(data) || data.status && !["done", "partial", "skip", "miss"].includes(data.status) || data.amount !== void 0 && (!Number.isFinite(data.amount) || data.amount < 0) || data.mood !== void 0 && typeof data.mood !== "string" || data.note !== void 0 && typeof data.note !== "string") throw Error("\u6253\u5361\u8BB0\u5F55\u683C\u5F0F\u9519\u8BEF");
     }
@@ -31050,6 +31163,7 @@ var require_habit_store = __commonJS({
         const day = /^[a-zA-Z0-9-]+\/(\d{4}-\d{2}-\d{2})$/.exec(key)?.[1];
         if (!day?.startsWith(data.month + "-") || !Number.isSafeInteger(entry?.revision) || entry.revision <= 0 || !Number.isSafeInteger(entry.time)) throw Error("\u4E60\u60EF\u6253\u5361\u7248\u672C\u9519\u8BEF");
         validateDay(day, entry.value);
+        validateMerge(entry.merge, entry.value, (base) => validateDay(day, base));
       }
       return data;
     }
@@ -31124,27 +31238,24 @@ var require_habit_store = __commonJS({
         const month = deviceMonth.exec(path)[1];
         const sources = this.months.get(month) || /* @__PURE__ */ new Map();
         const old = sources.get(path);
-        if (data) sources.set(path, data);
-        else sources.delete(path);
-        if (sources.size) this.months.set(month, sources);
-        else this.months.delete(month);
-        for (const key of /* @__PURE__ */ new Set([...Object.keys(old?.entries || {}), ...Object.keys(data?.entries || {})])) {
-          if (!same(old?.entries[key], data?.entries[key])) changed.add(folder + "/" + key + ".json");
-        }
-      }
-      // Resolve each day separately. A later edit that saw both copies beats either
-      // one. Concurrent edits use time and writer as a stable tie break, never a sum.
-      latest(id, day) {
-        let winner, source;
-        for (const [path, data] of this.months.get(day.slice(0, 7)) || []) {
-          const entry = data.entries[id + "/" + day];
-          if (!entry) continue;
-          if (!winner || entry.revision > winner.revision || entry.revision === winner.revision && (entry.time > winner.time || entry.time === winner.time && path > source)) {
-            winner = entry;
-            source = path;
+        if (old && data) {
+          for (const [key, prior] of Object.entries(old.entries)) {
+            if (prior.merge && (data.entries[key]?.revision || 0) < prior.revision) data.entries[key] = prior;
           }
         }
-        return winner;
+        const next = new Map(sources);
+        if (data) next.set(path, data);
+        else next.delete(path);
+        for (const key of /* @__PURE__ */ new Set([...Object.keys(old?.entries || {}), ...Object.keys(data?.entries || {})])) {
+          if (same(old?.entries[key], data?.entries[key])) continue;
+          if (next.size > 1 && data?.entries[key]?.merge) mergeDay(next, key);
+          changed.add(folder + "/" + key + ".json");
+        }
+        if (next.size) this.months.set(month, next);
+        else this.months.delete(month);
+      }
+      latest(id, day) {
+        return mergeDay(this.months.get(day.slice(0, 7)), id + "/" + day);
       }
       dayRecord(id, day) {
         const base = folder + "/" + id + "/";
@@ -31156,7 +31267,7 @@ var require_habit_store = __commonJS({
           const [, id, day] = pattern.exec(path);
           const days = !day ? [] : day.length === 10 ? [day] : Array.from({ length: 31 }, (_, i) => day + "-" + String(i + 1).padStart(2, "0"));
           const old = this.byId.get(id);
-          if (day && days.every((date) => same(old?.records[date], this.dayRecord(id, date)))) continue;
+          if (day && days.every((date) => sameDay(old?.records[date], this.dayRecord(id, date)))) continue;
           if (!touched.has(id)) {
             this.byId.set(id, { habit: old?.habit, records: { ...old?.records } });
             touched.add(id);
@@ -31189,17 +31300,21 @@ var require_habit_store = __commonJS({
         validate(habit);
         return this.write(folder + "/" + habit.id + ".json", previous, habit);
       }
-      async record(habit, day, previous, next) {
+      async record(habit, day, previous, next, action) {
         if (!validDate(day) || day > today() || day < habit.start || habit.archived) throw Error("\u8BE5\u65E5\u671F\u65E0\u6CD5\u6253\u5361");
-        return this.write(folder + "/" + habit.id + "/" + day + ".json", previous, next, habit);
+        if (action === "journal" && previous?.note === void 0 && next.note === "") {
+          next = { ...next, note: void 0 };
+        }
+        return this.write(folder + "/" + habit.id + "/" + day + ".json", previous, next, habit, action);
       }
-      async writeMonth(id, day, value, writer, conflict) {
+      async writeMonth(habit, day, previous, value, action, writer, conflict) {
+        const id = habit.id;
         const month = day.slice(0, 7);
         const path = monthlyFolder + "/" + month + "-" + writer + ".json";
         const dir = this.vault.getAbstractFileByPath(monthlyFolder);
         const sources = this.months.get(month) || /* @__PURE__ */ new Map();
         const key = id + "/" + day;
-        const latest = this.latest(id, day);
+        let latest = this.latest(id, day);
         const check = new Set(sources.keys());
         for (const file2 of dir?.children || []) {
           if (deviceMonth.exec(file2.path)?.[1] === month) check.add(file2.path);
@@ -31208,7 +31323,12 @@ var require_habit_store = __commonJS({
           if (other === path) continue;
           const file2 = this.vault.getAbstractFileByPath(other);
           const data2 = file2 && parseDeviceMonth(other, await this.vault.read(file2));
-          if (!same(data2?.entries[key], sources.get(other)?.entries[key])) conflict(other);
+          if (same(data2?.entries[key], sources.get(other)?.entries[key])) continue;
+          if (!data2 || !action) conflict(other);
+          const changed2 = /* @__PURE__ */ new Set();
+          this.updateMonth(other, data2, changed2);
+          this.rebuild(changed2);
+          latest = this.latest(id, day);
         }
         if (!latest) {
           for (const date of [day, month]) {
@@ -31219,13 +31339,29 @@ var require_habit_store = __commonJS({
           }
         }
         const old = sources.get(path);
-        const entry = { revision: (latest?.revision || 0) + 1, time: Date.now(), value };
+        const current = this.dayRecord(id, day);
+        if (!sameDay(current, previous)) {
+          if (action === "journal") {
+            const draft = { ...current };
+            for (const field of ["note", "mood"]) {
+              if (previous?.[field] === value[field]) continue;
+              if (current?.[field] !== previous?.[field] && current?.[field] !== value[field]) conflict();
+              draft[field] = value[field];
+            }
+            value = draft;
+          } else if (action) {
+            const amount = action === "set" ? value.amount : Number((value.amount - (previous?.amount || 0)).toFixed(6));
+            value = progress(habit, current, action, amount);
+          } else conflict();
+          previous = current;
+        }
+        const entry = newEntry(latest, previous, value, habit, action, writer);
         const text = JSON.stringify({ version: 1, month, entries: { ...old?.entries, [key]: entry } });
         const data = parseDeviceMonth(path, text);
         const file = this.vault.getAbstractFileByPath(path);
         if (file) {
-          await this.vault.process(file, (current) => {
-            if (!same(parseDeviceMonth(path, current), old)) conflict(path);
+          await this.vault.process(file, (current2) => {
+            if (!same(parseDeviceMonth(path, current2), old)) conflict(path);
             return text;
           });
         } else {
@@ -31236,9 +31372,9 @@ var require_habit_store = __commonJS({
         const changed = /* @__PURE__ */ new Set();
         this.updateMonth(path, data, changed);
         this.rebuild(changed);
-        return value;
+        return entry.value;
       }
-      write(path, previous, next, owner) {
+      write(path, previous, next, owner, action) {
         return this.enqueue(async () => {
           const conflict = (target = path) => {
             this.watch(target);
@@ -31246,12 +31382,17 @@ var require_habit_store = __commonJS({
           };
           if (owner && !same(this.files.get(folder + "/" + owner.id + ".json"), owner)) conflict();
           const [, id, day] = pattern.exec(path);
-          if (!same(day ? this.dayRecord(id, day) : this.files.get(path), previous)) conflict();
-          if (same(previous, next)) return;
-          if (day && this.getWriter) {
-            const writer = this.getWriter();
-            if (writer) return this.writeMonth(id, day, next, writer, conflict);
+          if (day) {
+            const current = this.dayRecord(id, day);
+            if (!action && !sameDay(current, previous)) conflict();
+            if (sameDay(previous, next) && action !== "set") return;
+            const writer = this.getWriter?.();
+            if (writer) return this.writeMonth(owner, day, previous, next, action, writer, conflict);
+            if (!sameDay(current, previous)) conflict();
             if (this.latest(id, day)) throw Error("\u8BBE\u5907\u7F16\u53F7\u4E0D\u53EF\u7528\uFF0C\u8BF7\u68C0\u67E5\u672C\u673A\u5B58\u50A8\u540E\u91CD\u8BD5\u3002");
+          } else {
+            if (!same(this.files.get(path), previous)) conflict();
+            if (same(previous, next)) return;
           }
           const text = JSON.stringify(next, null, 2);
           const data = parse(path, text);
@@ -32453,14 +32594,14 @@ var require_habit_page = __commonJS({
       const { habit, records } = item;
       const old = records[day];
       const next = progress(habit, old, action, amount);
-      return ui.store.record(habit, day, old, next).then((saved) => {
+      return ui.store.record(habit, day, old, next, action).then((saved) => {
         if (saved && habit.autoLog && checked(saved) && !checked(old)) log(ui, habit, day, saved);
       });
     }
     function log(ui, habit, day, record) {
       journal(ui, day, record, (next) => {
         if (!record && !next.note && !next.mood) return;
-        return ui.store.record(habit, day, record, next);
+        return ui.store.record(habit, day, record, next, "journal");
       });
     }
     function focusOption(ui, habit) {
