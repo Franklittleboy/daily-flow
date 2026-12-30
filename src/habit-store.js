@@ -2,6 +2,8 @@ const { validDate, validate, today, summary } = require("./habits");
 
 const folder = "DailyFlow/Habits";
 const pattern = /^DailyFlow\/Habits\/([a-zA-Z0-9-]+)(?:\/(\d{4}-\d{2}(?:-\d{2})?))?\.json$/;
+const monthlyFolder = folder + "/Monthly";
+const deviceMonth = /^DailyFlow\/Habits\/Monthly\/(\d{4}-(?:0[1-9]|1[0-2]))-([a-f0-9-]{36})\.json$/;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 function validateDay(day, data) {
@@ -31,8 +33,25 @@ function parse(path, text) {
   return data;
 }
 
+function parseDeviceMonth(path, text) {
+  const data = JSON.parse(text);
+  if (data?.version !== 1 || data.month !== deviceMonth.exec(path)?.[1] ||
+      !data.entries || typeof data.entries !== "object" || Array.isArray(data.entries)) {
+    throw Error("习惯设备月度记录格式错误");
+  }
+  for (const [key, entry] of Object.entries(data.entries)) {
+    const day = /^[a-zA-Z0-9-]+\/(\d{4}-\d{2}-\d{2})$/.exec(key)?.[1];
+    if (!day?.startsWith(data.month + "-") || !Number.isSafeInteger(entry?.revision) ||
+        entry.revision <= 0 || !Number.isSafeInteger(entry.time)) throw Error("习惯打卡版本错误");
+    validateDay(day, entry.value);
+  }
+  return data;
+}
+
 class HabitStore {
-  constructor(vault, refresh, report) {
+  constructor(vault, refresh, report, getWriter) {
+    this.getWriter = getWriter;
+    this.months = new Map();
     this.vault = vault;
     this.refresh = refresh;
     this.report = report;
@@ -54,14 +73,14 @@ class HabitStore {
     const paths = [];
     for (const entry of root?.children || []) {
       for (const file of entry.children || [entry]) {
-        if (pattern.test(file.path)) paths.push(file.path);
+        if (pattern.test(file.path) || deviceMonth.test(file.path)) paths.push(file.path);
       }
     }
     return this.load(paths);
   }
 
   watch(path) {
-    if (!pattern.test(path)) return;
+    if (!pattern.test(path) && !deviceMonth.test(path)) return;
     this.changed.add(path);
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
@@ -77,11 +96,16 @@ class HabitStore {
       for (let i = 0; i < paths.length; i += 12) {
         await Promise.all(paths.slice(i, i + 12).map(async path => {
           const file = this.vault.getAbstractFileByPath(path);
-          if (!file) {
-            if (this.files.delete(path)) changed.add(path);
-            return;
-          }
           try {
+            if (deviceMonth.test(path)) {
+              const month = file && parseDeviceMonth(path, await this.vault.read(file));
+              this.updateMonth(path, month, changed);
+              return;
+            }
+            if (!file) {
+              if (this.files.delete(path)) changed.add(path);
+              return;
+            }
             const data = parse(path, await this.vault.read(file));
             if (same(this.files.get(path), data)) return;
             this.files.set(path, data);
@@ -95,26 +119,57 @@ class HabitStore {
     });
   }
 
-  // An individual day overrides an immutable archive, including an explicit reset ({}).
+  updateMonth(path, data, changed) {
+    const month = deviceMonth.exec(path)[1];
+    const sources = this.months.get(month) || new Map();
+    const old = sources.get(path);
+    if (data) sources.set(path, data);
+    else sources.delete(path);
+    if (sources.size) this.months.set(month, sources);
+    else this.months.delete(month);
+    for (const key of new Set([...Object.keys(old?.entries || {}), ...Object.keys(data?.entries || {})])) {
+      if (!same(old?.entries[key], data?.entries[key])) changed.add(folder + "/" + key + ".json");
+    }
+  }
+
+  // Resolve each day separately. A later edit that saw both copies beats either
+  // one. Concurrent edits use time and writer as a stable tie break, never a sum.
+  latest(id, day) {
+    let winner, source;
+    for (const [path, data] of this.months.get(day.slice(0, 7)) || []) {
+      const entry = data.entries[id + "/" + day];
+      if (!entry) continue;
+      if (!winner || entry.revision > winner.revision || (entry.revision === winner.revision &&
+          (entry.time > winner.time || (entry.time === winner.time && path > source)))) {
+        winner = entry;
+        source = path;
+      }
+    }
+    return winner;
+  }
+
   dayRecord(id, day) {
     const base = folder + "/" + id + "/";
-    return this.files.get(base + day + ".json") ?? this.files.get(base + day.slice(0, 7) + ".json")?.days[day];
+    return this.latest(id, day)?.value ?? this.files.get(base + day + ".json") ??
+      this.files.get(base + day.slice(0, 7) + ".json")?.days[day];
   }
 
   rebuild(paths) {
     const touched = new Set();
     for (const path of paths) {
       const [, id, day] = pattern.exec(path);
+      const days = !day ? [] : day.length === 10 ? [day] : Array.from({ length: 31 }, (_, i) =>
+        day + "-" + String(i + 1).padStart(2, "0"));
+      // A monthly copy and the subsequent removal of its daily source are invisible.
+      const old = this.byId.get(id);
+      if (day && days.every(date => same(old?.records[date], this.dayRecord(id, date)))) continue;
       if (!touched.has(id)) {
-        const old = this.byId.get(id);
         this.byId.set(id, { habit: old?.habit, records: { ...old?.records } });
         touched.add(id);
       }
       const item = this.byId.get(id);
       if (!day) item.habit = this.files.get(path);
       else {
-        const days = day.length === 10 ? [day] : Array.from({ length: 31 }, (_, i) =>
-          day + "-" + String(i + 1).padStart(2, "0"));
         for (const date of days) {
           const value = this.dayRecord(id, date);
           if (value) item.records[date] = value;
@@ -122,6 +177,7 @@ class HabitStore {
         }
       }
     }
+    if (!touched.size) return;
     this.items = [...this.byId.values()].filter(item => item.habit && !item.habit.deleted)
       .sort((a, b) => a.habit.order - b.habit.order || a.habit.id.localeCompare(b.habit.id));
     this.refresh();
@@ -148,16 +204,68 @@ class HabitStore {
     return this.write(folder + "/" + habit.id + "/" + day + ".json", previous, next, habit);
   }
 
+  async writeMonth(id, day, value, writer, conflict) {
+    const month = day.slice(0, 7);
+    const path = monthlyFolder + "/" + month + "-" + writer + ".json";
+    const dir = this.vault.getAbstractFileByPath(monthlyFolder);
+    const sources = this.months.get(month) || new Map();
+    const key = id + "/" + day;
+    const latest = this.latest(id, day);
+    const check = new Set(sources.keys());
+    for (const file of dir?.children || []) {
+      if (deviceMonth.exec(file.path)?.[1] === month) check.add(file.path);
+    }
+    // A sync may already have changed disk before its debounced notification.
+    for (const other of check) {
+      if (other === path) continue;
+      const file = this.vault.getAbstractFileByPath(other);
+      const data = file && parseDeviceMonth(other, await this.vault.read(file));
+      if (!same(data?.entries[key], sources.get(other)?.entries[key])) conflict(other);
+    }
+    if (!latest) {
+      for (const date of [day, month]) {
+        const legacy = folder + "/" + id + "/" + date + ".json";
+        const file = this.vault.getAbstractFileByPath(legacy);
+        const data = file ? parse(legacy, await this.vault.read(file)) : undefined;
+        if (!same(data, this.files.get(legacy))) conflict(legacy);
+      }
+    }
+    const old = sources.get(path);
+    const entry = { revision: (latest?.revision || 0) + 1, time: Date.now(), value };
+    const text = JSON.stringify({ version: 1, month, entries: { ...old?.entries, [key]: entry } });
+    const data = parseDeviceMonth(path, text);
+    const file = this.vault.getAbstractFileByPath(path);
+    if (file) {
+      await this.vault.process(file, current => {
+        if (!same(parseDeviceMonth(path, current), old)) conflict(path);
+        return text;
+      });
+    } else {
+      if (old) conflict(path);
+      if (!dir) await this.vault.createFolder(monthlyFolder);
+      await this.vault.create(path, text);
+    }
+    const changed = new Set();
+    this.updateMonth(path, data, changed);
+    this.rebuild(changed);
+    return value;
+  }
+
   write(path, previous, next, owner) {
     return this.enqueue(async () => {
-      const conflict = () => {
-        this.watch(path);
+      const conflict = (target = path) => {
+        this.watch(target);
         throw Error("习惯已发生变化，请待同步刷新后重试。未覆盖原记录。");
       };
       if (owner && !same(this.files.get(folder + "/" + owner.id + ".json"), owner)) conflict();
       const [, id, day] = pattern.exec(path);
       if (!same(day ? this.dayRecord(id, day) : this.files.get(path), previous)) conflict();
       if (same(previous, next)) return;
+      if (day && this.getWriter) {
+        const writer = this.getWriter();
+        if (writer) return this.writeMonth(id, day, next, writer, conflict);
+        if (this.latest(id, day)) throw Error("设备编号不可用，请检查本机存储后重试。");
+      }
       const text = JSON.stringify(next, null, 2);
       const data = parse(path, text);
       const file = this.vault.getAbstractFileByPath(path);

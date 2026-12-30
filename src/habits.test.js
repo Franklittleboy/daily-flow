@@ -88,18 +88,20 @@ function vaultFixture() {
   const files = new Map([["DailyFlow/Tasks/unchanged.md", "原始待办"], ["DailyFlow/storage.json", "{}"]]);
   const writes = [];
   const errors = [];
+  const dirs = new Set();
   const write = (path, text) => { files.set(path, text); writes.push(path); };
   const vault = {
     getAbstractFileByPath(path) {
+      if (path === "DailyFlow/Habits/Monthly" && dirs.has(path)) return { children: [...files.keys()].filter(k => k.startsWith(path + "/")).map(path => ({ path })) };
       if (path === "DailyFlow/Habits") return { children: [...files.keys()].map(path => ({ path })) };
       return files.has(path) ? { path } : null;
     },
     read: async file => files.get(file.path),
-    createFolder: async path => assert.match(path, /^DailyFlow\/Habits/),
+    createFolder: async path => { assert.match(path, /^DailyFlow\/Habits/); dirs.add(path); },
     create: async (path, text) => { assert.ok(!files.has(path)); write(path, text); },
     process: async (file, fn) => write(file.path, fn(files.get(file.path)))
   };
-  return { files, writes, errors, store: () => new HabitStore(vault, () => {}, e => errors.push(e)) };
+  return { files, writes, errors, store: device => new HabitStore(vault, () => {}, e => errors.push(e), () => device) };
 }
 
 test("habit vault stores one definition and one file per day, reloads without writes and leaves tasks alone", async () => {
@@ -347,4 +349,122 @@ test("monthly habit records survive mixed delivery, resets, backfills and stale 
   await b.load([path]);
   assert.equal(errors.length, 1);
   assert.deepEqual(b.items[0].records["2024-12-15"], {});
+});
+
+test("monthly handoff keeps the open habit and cached stats until a real edit arrives", async () => {
+  const { files, store } = vaultFixture();
+  const a = store(), h = habit(), day = "2024-12-15";
+  await a.save(h);
+  await a.record(h, day, undefined, done);
+  const item = a.overview(day)[0];
+  let renders = 0;
+  a.refresh = () => renders++;
+  const base = "DailyFlow/Habits/" + h.id + "/";
+  const archive = base + "2024-12.json", single = base + day + ".json";
+  files.set(archive, JSON.stringify({ version: 1, id: h.id, days: { [day]: done } }));
+  await a.load([archive]);
+  files.delete(single);
+  await a.load([single]);
+  assert.equal(renders, 0);
+  assert.equal(a.overview(day)[0], item);
+  files.set(single, JSON.stringify({ note: "补记" }));
+  await a.load([single]);
+  assert.equal(renders, 1);
+  assert.equal(a.overview(day)[0].stats.total, 0);
+  assert.deepEqual(a.dayRecord(h.id, day), { note: "补记" });
+});
+
+const mac = "00000000-0000-4000-8000-000000000001";
+const phone = "00000000-0000-4000-8000-000000000002";
+const monthlyPath = (device, month = "2024-12") => "DailyFlow/Habits/Monthly/" + month + "-" + device + ".json";
+
+test("one monthly file per device across habits, with a separate file for a new year", async () => {
+  const { store, files, writes } = vaultFixture();
+  const a = store(mac), h = habit(), other = habit({ name: "跑步" });
+  await a.save(h);
+  await a.save(other);
+  await a.record(h, "2024-12-15", undefined, done);
+  await a.record(other, "2024-12-16", undefined, { ...done, note: "日志" });
+  await a.record(h, "2024-12-16", undefined, done);
+  assert.equal(files.size, 5);
+  const b = store(mac);
+  await b.open();
+  assert.equal(b.byId.get(h.id).stats, undefined);
+  assert.equal(b.overview("2024-12-31").find(i => i.habit.id === h.id).stats.total, 2);
+  await b.record(h, "2024-12-16", done, done);
+  assert.equal(writes.length, 5);
+  await b.record(h, "2025-01-01", undefined, done);
+  assert.ok(files.has(monthlyPath(mac, "2025-01")));
+  assert.equal(b.dayRecord(other.id, "2024-12-16").note, "日志");
+});
+
+test("offline device months merge by day in either order, retain both logs and respect resets", async () => {
+  const x = vaultFixture(), y = vaultFixture();
+  const a = x.store(mac), b = y.store(phone), h = habit();
+  await a.save(h);
+  await b.save(h);
+  const day = "2024-12-15";
+  await a.record(h, day, undefined, { ...done, note: "A" });
+  await b.record(h, day, undefined, { ...done, note: "B" });
+  await a.record(h, "2024-12-16", undefined, done);
+  await b.record(h, "2024-12-17", undefined, done);
+  x.files.set(monthlyPath(phone), y.files.get(monthlyPath(phone)));
+  y.files.set(monthlyPath(mac), x.files.get(monthlyPath(mac)));
+  await a.load([monthlyPath(phone)]);
+  await b.load([monthlyPath(mac)]);
+  assert.deepEqual(a.items[0].records, b.items[0].records);
+  assert.equal(a.overview("2024-12-17")[0].stats.total, 3);
+  assert.ok(x.files.get(monthlyPath(mac)).includes('"A"'));
+  assert.ok(x.files.get(monthlyPath(phone)).includes('"B"'));
+  await b.record(h, day, b.dayRecord(h.id, day), {});
+  x.files.set(monthlyPath(phone), y.files.get(monthlyPath(phone)));
+  await a.load([monthlyPath(phone)]);
+  assert.deepEqual(a.dayRecord(h.id, day), {});
+  assert.equal(a.overview("2024-12-17")[0].stats.total, 2);
+  await a.record(h, day, {}, { ...done, note: "补记" });
+  const reopened = x.store(phone);
+  await reopened.open();
+  assert.equal(reopened.dayRecord(h.id, day).note, "补记");
+});
+
+test("old daily records and monthly history stay intact, stale disk edits and broken data are not overwritten", async () => {
+  const { store, files, errors } = vaultFixture();
+  const a = store(mac), h = habit(), day = "2024-12-15";
+  await a.save(h);
+  const old = "DailyFlow/Habits/" + h.id + "/2024-12.json";
+  files.set(old, JSON.stringify({ version: 1, id: h.id, days: { [day]: done } }));
+  await a.load([old]);
+  await a.record(h, day, done, {});
+  assert.deepEqual(JSON.parse(files.get(old)).days[day], done);
+  const peer = store(phone);
+  await peer.open();
+  await peer.record(h, day, {}, done);
+  await assert.rejects(a.record(h, day, {}, { note: "stale" }), /未覆盖/);
+  clearTimeout(a.timer);
+  await a.load([monthlyPath(phone)]);
+  files.set(monthlyPath(mac), "{}");
+  await a.load([monthlyPath(mac)]);
+  assert.equal(errors.length, 1);
+  await assert.rejects(a.record(h, day, done, {}));
+  clearTimeout(a.timer);
+  assert.equal(files.get(monthlyPath(mac)), "{}");
+});
+
+test("a month of 310 check-ins survives restart as a single device file with no repeat writes", async () => {
+  const { store, files, writes } = vaultFixture();
+  const a = store(mac);
+  const habits = Array.from({ length: 10 }, (_, i) => habit({ name: "习惯" + i }));
+  for (const h of habits) {
+    await a.save(h);
+    for (let n = 1; n <= 31; n++) {
+      await a.record(h, "2025-01-" + String(n).padStart(2, "0"), undefined, done);
+    }
+  }
+  assert.equal([...files.keys()].filter(p => p.includes("/Monthly/")).length, 1);
+  assert.equal(files.size, 13);
+  const cold = store(phone);
+  await cold.open();
+  assert.equal(cold.overview("2025-02-01").length, 10);
+  assert.ok(cold.items.every(i => i.stats.total === 31));
+  assert.equal(writes.length, 320);
 });
