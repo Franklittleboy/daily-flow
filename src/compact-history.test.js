@@ -45,6 +45,39 @@ test("offline archive exports only to a fresh sibling, verifies originals and pr
   assert.deepEqual((await read("Archive/deleted-2025-03.json")).deleted, ["task-01", "task-02", "task-03"]);
   assert.equal((await read("Habits/h/2025-03.json")).days["2025-03-02"].note, "02");
   assert.equal((await compactHistory(dest, null, now)).grouped, 0);
+  const full = join(dir, "full");
+  const all = await compactHistory(src, full, now, { all: true });
+  assert.deepEqual(all, { before: null, files: 14, grouped: 11, archives: 5, result: 8 });
+  for (const month of ["2025-12", "2026-01"]) {
+    const archive = JSON.parse(await readFile(join(full, "Habits/h/" + month + ".json"), "utf8"));
+    assert.equal(Object.keys(archive.days).length, 1);
+  }
+  assert.equal((await compactHistory(full, null, now, { all: true })).grouped, 0);
   await add("Habits/h/2025-03-02.json", "{");
   await assert.rejects(compactHistory(src, null, now), SyntaxError);
+});
+
+test("explicit full export includes today's sessions and deletion markers without replacing an archive", async t => {
+  const { compactHistory } = await import("../scripts/compact-history.mjs");
+  const dir = await mkdtemp(join(tmpdir(), "daily-flow-full-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const src = join(dir, "source"), dest = join(dir, "result");
+  for (const folder of ["Tasks", "Focus"]) await mkdir(join(src, folder), { recursive: true });
+  await writeFile(join(src, "storage.json"), '{"version":1}');
+  const now = new Date(2026, 11, 30, 12);
+  const marker = join(src, "Tasks/remove.md");
+  await writeFile(marker, "---\nid: task-a\ndailyFlowDeleted: true\n---\n");
+  await utimes(marker, now, now);
+  const session = { id: "a", startedAt: now.toISOString(), endedAt: now.toISOString() };
+  await writeFile(join(src, "Focus/one.json"), JSON.stringify(session));
+  assert.equal((await compactHistory(src, null, now)).grouped, 0);
+  const all = { all: true };
+  assert.equal((await compactHistory(src, dest, now, all)).grouped, 2);
+  const read = async name => JSON.parse(await readFile(join(dest, "Archive", name), "utf8"));
+  assert.deepEqual((await read("focus-2026-12-history.json")).focus, [session]);
+  assert.deepEqual((await read("deleted-2026-12.json")).deleted, ["task-a"]);
+  await mkdir(join(dest, "Focus"));
+  await writeFile(join(dest, "Focus/new.json"), JSON.stringify({ ...session, id: "b" }));
+  assert.equal((await compactHistory(dest, null, now, all)).grouped, 0);
+  assert.deepEqual((await read("focus-2026-12-history.json")).focus, [session]);
 });

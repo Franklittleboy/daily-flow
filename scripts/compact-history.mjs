@@ -20,10 +20,10 @@ async function inventory(root, dir = "") {
   return files.sort();
 }
 
-export async function compactHistory(source, output, now = new Date()) {
+export async function compactHistory(source, output, now = new Date(), { all = false } = {}) {
   const root = await realpath(source);
   if (JSON.parse(await readFile(join(root, "storage.json"), "utf8")).version !== 1) throw Error("不支持的存储版本");
-  const before = formatLocalDate(new Date(now.getFullYear(), now.getMonth() - 1, 1)).slice(0, 7);
+  const before = all ? null : formatLocalDate(new Date(now.getFullYear(), now.getMonth() - 1, 1)).slice(0, 7);
   const files = await inventory(root);
   const existing = new Set(files);
   const groups = new Map(), originals = new Map();
@@ -32,7 +32,7 @@ export async function compactHistory(source, output, now = new Date()) {
     const full = join(root, path);
     const day = /^Habits\/([a-zA-Z0-9-]+)\/(\d{4}-\d{2}-\d{2})\.json$/.exec(path);
     let target, text, row, type, month;
-    if (day && validDate(day[2]) && day[2].slice(0, 7) < before) {
+    if (day && validDate(day[2]) && (all || day[2].slice(0, 7) < before)) {
       month = day[2].slice(0, 7);
       target = "Habits/" + day[1] + "/" + month + ".json";
       text = await readFile(full, "utf8");
@@ -65,7 +65,7 @@ export async function compactHistory(source, output, now = new Date()) {
       target = "Archive/deleted-" + month + ".json";
     } else continue;
     // Never modify a previously published archive or absorb later corrections.
-    if (month >= before || existing.has(target)) continue;
+    if ((!all && month >= before) || existing.has(target)) continue;
     if (!groups.has(target)) groups.set(target, { version: 1, month, ...(day ? { id: day[1], days: {} } : { [type]: [] }) });
     const group = groups.get(target);
     if (day) group.days[day[2]] = row;
@@ -106,9 +106,11 @@ export async function compactHistory(source, output, now = new Date()) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [source, option, output] = process.argv.slice(2);
-  if (!source || (option && (option !== "--output" || !output))) {
-    throw Error("用法：node scripts/compact-history.mjs 备份中的DailyFlow目录 [--output 全新目录]");
+  const [source, ...args] = process.argv.slice(2);
+  const all = args[0] === "--all";
+  if (all) args.shift();
+  if (!source || (args.length && (args.length !== 2 || args[0] !== "--output" || !args[1]))) {
+    throw Error("用法：node scripts/compact-history.mjs 备份中的DailyFlow目录 [--all] [--output 全新目录]");
   }
-  console.log(await compactHistory(source, output));
+  console.log(await compactHistory(source, args[1], new Date(), { all }));
 }
