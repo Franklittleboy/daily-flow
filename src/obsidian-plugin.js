@@ -206,11 +206,11 @@ class DailyFlowPlugin extends Plugin {
         return calendar;
       });
       this.registerDomEvent(document, "visibilitychange", () => {
-        if (!document.hidden) this.syncCalendars();
+        if (!document.hidden) this.syncCalendars(true);
       });
     }
     if (this.calendars) {
-      this.registerInterval(window.setInterval(() => this.syncCalendars(), 60000));
+      this.registerInterval(window.setInterval(() => this.syncCalendars(true), 60000));
       this.syncCalendars();
     }
     const outlook = Platform.isDesktopApp && this.calendars?.find(calendar => calendar instanceof OutlookCalendar);
@@ -285,8 +285,26 @@ class DailyFlowPlugin extends Plugin {
     }
   }
 
-  syncCalendars() {
-    this.calendars?.forEach(calendar => calendar.sync());
+  syncCalendars(force = false) {
+    if (!this.calendars) return;
+    // Only scheduled tasks can affect a remote event. Periodic and foreground
+    // checks must still reconcile remote edits and retry interrupted writes.
+    const tasks = this.data.tasks;
+    if (!force && tasks === this.lastCalendarTasks) return;
+    this.lastCalendarTasks = tasks;
+    const scheduled = new Map();
+    for (const task of tasks) {
+      if (task.kind === "note" || !task.dueDate || !task.schedule) continue;
+      scheduled.set(task.id, task);
+    }
+    const previous = this.scheduledTasks;
+    this.scheduledTasks = scheduled;
+    if (!force && previous?.size === scheduled.size && [...scheduled].every(([id, task]) => {
+      const old = previous.get(id);
+      return old === task || (old && task.title === old.title && task.completed === old.completed &&
+        task.dueDate === old.dueDate && JSON.stringify(task.schedule) === JSON.stringify(old.schedule));
+    })) return;
+    this.calendars.forEach(calendar => calendar.sync());
   }
 
   showDataFolder(show) {
