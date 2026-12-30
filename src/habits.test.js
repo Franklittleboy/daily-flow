@@ -308,3 +308,43 @@ test("habit details, list and day menus offer focus once and start either mode w
   habitMenu(ui, { habit: habit({ archived: "2026-12-21" }) }, {}, true);
   assert.ok(!labels().includes("开始专注"));
 });
+
+test("a habit edit keeps unrelated cached statistics and updates only the changed habit", async () => {
+  const a = vaultFixture().store();
+  const one = habit({ order: 1 }), two = habit({ name: "跑步", order: 2 });
+  await a.save(one);
+  await a.save(two);
+  const [before, other] = a.overview("2024-12-16");
+  await a.record(one, "2024-12-16", undefined, done);
+  const after = a.overview("2024-12-16");
+  assert.equal(before.stats.total, 0);
+  assert.equal(after[0].stats.total, 1);
+  assert.equal(after[1].stats, other.stats);
+});
+
+test("monthly habit records survive mixed delivery, resets, backfills and stale device writes", async () => {
+  const { files, store, writes, errors } = vaultFixture();
+  const a = store(), h = habit();
+  await a.save(h);
+  const path = "DailyFlow/Habits/" + h.id + "/2024-12.json";
+  const month = { version: 1, id: h.id, days: { "2024-12-15": done, "2024-12-16": done } };
+  files.set(path, JSON.stringify(month));
+  await a.load([path]);
+  assert.equal(a.overview("2024-12-16")[0].stats.total, 2);
+  await a.record(h, "2024-12-15", done, {});
+  assert.equal(writes.length, 2);
+  assert.equal(files.get(path), JSON.stringify(month));
+  const b = store();
+  await b.open();
+  assert.equal(b.overview("2024-12-16")[0].stats.total, 1);
+  month.days["2024-12-16"] = { ...done, note: "同步" };
+  files.set(path, JSON.stringify(month));
+  await assert.rejects(a.record(h, "2024-12-16", done, {}), /未覆盖/);
+  clearTimeout(a.timer);
+  await b.load([path]);
+  assert.equal(b.items[0].records["2024-12-16"].note, "同步");
+  files.set(path, "{}");
+  await b.load([path]);
+  assert.equal(errors.length, 1);
+  assert.deepEqual(b.items[0].records["2024-12-15"], {});
+});

@@ -31017,13 +31017,22 @@ var require_habit_store = __commonJS({
   "src/habit-store.js"(exports2, module2) {
     var { validDate, validate, today, summary } = require_habits();
     var folder = "DailyFlow/Habits";
-    var pattern = /^DailyFlow\/Habits\/([a-zA-Z0-9-]+)(?:\/(\d{4}-\d{2}-\d{2}))?\.json$/;
+    var pattern = /^DailyFlow\/Habits\/([a-zA-Z0-9-]+)(?:\/(\d{4}-\d{2}(?:-\d{2})?))?\.json$/;
     var same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    function validateDay(day, data) {
+      if (!validDate(day) || !data || typeof data !== "object" || Array.isArray(data) || data.status && !["done", "partial", "skip", "miss"].includes(data.status) || data.amount !== void 0 && (!Number.isFinite(data.amount) || data.amount < 0) || data.mood !== void 0 && typeof data.mood !== "string" || data.note !== void 0 && typeof data.note !== "string") throw Error("\u6253\u5361\u8BB0\u5F55\u683C\u5F0F\u9519\u8BEF");
+    }
     function parse(path, text) {
       const [, id, day] = pattern.exec(path);
       const data = JSON.parse(text);
-      if (day) {
-        if (!validDate(day) || !data || typeof data !== "object" || Array.isArray(data) || data.status && !["done", "partial", "skip", "miss"].includes(data.status) || data.amount !== void 0 && (!Number.isFinite(data.amount) || data.amount < 0) || data.mood !== void 0 && typeof data.mood !== "string" || data.note !== void 0 && typeof data.note !== "string") throw Error("\u6253\u5361\u8BB0\u5F55\u683C\u5F0F\u9519\u8BEF");
+      if (day?.length === 7) {
+        if (data?.version !== 1 || data.id !== id || !data.days || typeof data.days !== "object" || Array.isArray(data.days)) throw Error("\u4E60\u60EF\u6708\u5EA6\u8BB0\u5F55\u683C\u5F0F\u9519\u8BEF");
+        for (const [key, value] of Object.entries(data.days)) {
+          if (!key.startsWith(day + "-")) throw Error("\u6253\u5361\u6708\u4EFD\u4E0D\u5339\u914D");
+          validateDay(key, value);
+        }
+      } else if (day) {
+        validateDay(day, data);
       } else {
         validate(data);
         if (data.id !== id) throw Error("\u4E60\u60EF\u7F16\u53F7\u548C\u6587\u4EF6\u540D\u4E0D\u4E00\u81F4");
@@ -31037,6 +31046,7 @@ var require_habit_store = __commonJS({
         this.report = report;
         this.files = /* @__PURE__ */ new Map();
         this.items = [];
+        this.byId = /* @__PURE__ */ new Map();
         this.pending = Promise.resolve();
         this.changed = /* @__PURE__ */ new Set();
       }
@@ -31068,37 +31078,53 @@ var require_habit_store = __commonJS({
       }
       load(paths) {
         return this.enqueue(async () => {
-          let changed = false;
+          const changed = /* @__PURE__ */ new Set();
           for (let i = 0; i < paths.length; i += 12) {
             await Promise.all(paths.slice(i, i + 12).map(async (path) => {
               const file = this.vault.getAbstractFileByPath(path);
               if (!file) {
-                if (this.files.delete(path)) changed = true;
+                if (this.files.delete(path)) changed.add(path);
                 return;
               }
               try {
                 const data = parse(path, await this.vault.read(file));
                 if (same(this.files.get(path), data)) return;
                 this.files.set(path, data);
-                changed = true;
+                changed.add(path);
               } catch (e) {
                 this.report(Error("\u65E0\u6CD5\u8BFB\u53D6 " + path + "\uFF0C\u8BF7\u68C0\u67E5\u540C\u6B65\u6216\u6587\u4EF6\u5185\u5BB9\u3002" + e.message));
               }
             }));
           }
-          if (changed) this.rebuild();
+          if (changed.size) this.rebuild(changed);
         });
       }
-      rebuild() {
-        const byId = /* @__PURE__ */ new Map();
-        for (const [path, data] of this.files) {
+      // An individual day overrides an immutable archive, including an explicit reset ({}).
+      dayRecord(id, day) {
+        const base = folder + "/" + id + "/";
+        return this.files.get(base + day + ".json") ?? this.files.get(base + day.slice(0, 7) + ".json")?.days[day];
+      }
+      rebuild(paths) {
+        const touched = /* @__PURE__ */ new Set();
+        for (const path of paths) {
           const [, id, day] = pattern.exec(path);
-          if (!byId.has(id)) byId.set(id, { records: {} });
-          const item = byId.get(id);
-          if (day) item.records[day] = data;
-          else item.habit = data;
+          if (!touched.has(id)) {
+            const old = this.byId.get(id);
+            this.byId.set(id, { habit: old?.habit, records: { ...old?.records } });
+            touched.add(id);
+          }
+          const item = this.byId.get(id);
+          if (!day) item.habit = this.files.get(path);
+          else {
+            const days = day.length === 10 ? [day] : Array.from({ length: 31 }, (_, i) => day + "-" + String(i + 1).padStart(2, "0"));
+            for (const date of days) {
+              const value = this.dayRecord(id, date);
+              if (value) item.records[date] = value;
+              else delete item.records[date];
+            }
+          }
         }
-        this.items = [...byId.values()].filter((item) => item.habit && !item.habit.deleted).sort((a, b) => a.habit.order - b.habit.order || a.habit.id.localeCompare(b.habit.id));
+        this.items = [...this.byId.values()].filter((item) => item.habit && !item.habit.deleted).sort((a, b) => a.habit.order - b.habit.order || a.habit.id.localeCompare(b.habit.id));
         this.refresh();
       }
       overview(day = today(), weekStart = "monday") {
@@ -31126,7 +31152,8 @@ var require_habit_store = __commonJS({
             throw Error("\u4E60\u60EF\u5DF2\u53D1\u751F\u53D8\u5316\uFF0C\u8BF7\u5F85\u540C\u6B65\u5237\u65B0\u540E\u91CD\u8BD5\u3002\u672A\u8986\u76D6\u539F\u8BB0\u5F55\u3002");
           };
           if (owner && !same(this.files.get(folder + "/" + owner.id + ".json"), owner)) conflict();
-          if (!same(this.files.get(path), previous)) conflict();
+          const [, id, day] = pattern.exec(path);
+          if (!same(day ? this.dayRecord(id, day) : this.files.get(path), previous)) conflict();
           if (same(previous, next)) return;
           const text = JSON.stringify(next, null, 2);
           const data = parse(path, text);
@@ -31137,13 +31164,22 @@ var require_habit_store = __commonJS({
               return text;
             });
           } else {
-            if (previous) conflict();
+            if (previous || day) {
+              if (!day || this.files.has(path)) conflict();
+              const archive = folder + "/" + id + "/" + day.slice(0, 7) + ".json";
+              const month = this.vault.getAbstractFileByPath(archive);
+              const record = month && parse(archive, await this.vault.read(month)).days[day];
+              if (!same(record ?? void 0, previous)) {
+                this.watch(archive);
+                conflict();
+              }
+            }
             const dir = path.slice(0, path.lastIndexOf("/"));
             if (!this.vault.getAbstractFileByPath(dir)) await this.vault.createFolder(dir);
             await this.vault.create(path, text);
           }
           this.files.set(path, data);
-          this.rebuild();
+          this.rebuild([path]);
           return data;
         });
       }
