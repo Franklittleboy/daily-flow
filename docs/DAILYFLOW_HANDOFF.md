@@ -26,7 +26,7 @@ gh release list --repo Franklittleboy/daily-flow --exclude-drafts --limit 100 --
 
 ### 上次核对的状态
 
-- 2026-12-30 发布基线为 [1.7.0](../release-notes/1.7.0.md)。从上一正式版 `1.6.3`（`8bcae9b`）合入共享存储与本机缓存 `eb66e52`、正文保存 `042921c`、日历同步筛选 `4f6d624`、习惯增量统计 `25ac37e` 和 Windows 专注小窗修复 `9cc278c`。五分支发布预览 `9569e7b` 通过 242 项自动化测试和 75 项验收检查。发布提交用 `git rev-parse '1.7.0^{commit}'` 查询。
+- 2026-12-30 发布基线为 [1.7.1](../release-notes/1.7.1.md)。从上版 `1.7.0`（`a9be209`）合入离线全量归集工具 `4d3fbbb`、月度专注和删除标记自动归集 `670087b`、习惯按设备分月写入 `6fc721c`。五分支发布预览 `7309d6f` 通过 254 项测试、80 项验收检查。正式提交用 `git rev-parse '1.7.1^{commit}'` 查询。
 - 选时控件在 `src/time-picker.js`，由 `src/obsidian-plugin.js` 的日期选择器和 `src/habit-dialogs.js` 的习惯提醒共用，仍按 `HH:mm` 保存。浏览器模拟已验证跨中午、跨午夜、键盘取消和手机触摸。习惯模式在 `src/habit-page.js` 通过本机键 `daily-flow-habit-list-mode` 记忆，单日模式重开时回到今天。待实机复核桌面重启恢复和 iPhone、Android 滚动选时。
 - 最近测试版 `1.4.1-beta.1` 早于正式版。[仓库首页](https://github.com/Franklittleboy/daily-flow) 位于远端 `main`，应用集成基线在 `feature/release-polish`。接手时核对[最新正式版](https://github.com/Franklittleboy/daily-flow/releases/latest)。
 - Windows 小窗保留阶段切换前移、丢失置顶恢复和每 5 秒检查。过滤过期通知、重复重绘和延迟到达的画面。模拟窗口与浏览器验证通过。待 Windows 实机在 Obsidian 后台操作浏览器或 Word，检查休息和下一轮切换时的闪烁、置顶和键盘焦点。
@@ -66,7 +66,7 @@ gh release list --repo Franklittleboy/daily-flow --exclude-drafts --limit 100 --
 
 ## 4. 数据与验证
 
-- 笔记库内 `DailyFlow/` 通过 Remotely Save 等工具同步。保护 `Tasks/`、`Focus/`、`Attachments/`、`Calendar/`、`Habits/` 和 `storage.json`。习惯定义在 `Habits/<id>.json`，每日记录在 `Habits/<id>/YYYY-MM-DD.json`。发现并发冲突时重新读取，避免覆盖。保留后台分批加载和无内容变化不重复写入。
+- 笔记库内 `DailyFlow/` 通过 Remotely Save 等工具同步。保护 `Tasks/`、`Focus/`、`Attachments/`、`Calendar/`、`Habits/` 和 `storage.json`。习惯定义在 `Habits/<id>.json`，新版打卡在 `Habits/Monthly/YYYY-MM-<设备编号>.json`，同设备同月所有习惯共用一个文件。旧版单日及月度记录保留。发现并发冲突时重新读取，避免覆盖。保留后台分批加载和无内容变化不重复写入。
 - 未经明确授权，不迁移、改名、删除、重建或重置真实数据，不清除授权，不改真实第三方日程和提醒。使用临时库、样例数据和模拟服务。凭证不得进入日志、截图、普通同步文件、Git 或发布包，构建前检查私有客户端配置。
 - 尽量先复现，再修复并补回归测试。每个受影响工作树分别执行以下命令。保留已有验收测试及名称。界面调整对比截图，触摸交互检查滚动、长按、键盘和安全区域。同步改动模拟多端并发、断网重试、重复创建和状态冲突。
 
@@ -120,6 +120,8 @@ git diff --check
 
 | 需求与复现步骤 | 工作树、提交或未提交文件 | 已验证结果 | 剩余问题和下一步 |
 | --- | --- | --- | --- |
-| 已按用户确认完成一次全量归集，待核对其他设备 | release-polish 的离线工具新增 `--all`，1.7.0 插件未改动 | Mac 原库已独立备份，归集后回读一致。副本验证了中断恢复和新旧记录共存 | 不要重复迁移。Windows 版本和跨端同步结果待确认。后续自动按月维护尚未启用 |
+| 真机复核各端更新及同步 | 1.7.1 自动分设备按月保存，旧版看不到新版打卡 | 三个模拟实例离线写入并按不同顺序同步，结果一致。首次全量归集已在 Mac 完成，勿重复迁移 | 待实机观察 Remotely Save、OneDrive、手机离线补记与删除标记延迟清理 |
 
-归集脚本只针对静止的离线备份。参数为备份内的 DailyFlow 目录，默认仅统计，附加 `--output` 和全新目录才生成副本。默认保留当月及上月的分文件记录，目录参数后显式加 `--all` 可纳入近期记录。已有同名月度文件时跳过该组，避免覆盖已同步的归集文件或后续补记。旧打卡补记以单日文件优先，删除标记继续参与外部日历核对。原始库与副本不能直接叠加同步。设备本机键 `daily-flow-monthly-focus` 默认关闭，新专注仍保持单文件。归集后的本机写入标识 `daily-flow-focus-writer` 不应跨设备复制。
+新专注和打卡直接写入各自设备的月文件，各设备独立工作。不要复制本机的 `daily-flow-focus-writer`。习惯同日记录按修订次数、写入时间、设备标识依次选取，重置也参与合并。待办正文和附件保持独立。删除标记由 `src/auto-archive.js` 空闲分批处理，标记和归集副本各需稳定至少一天。核对源文件仍为相同的纯删除标记、月度文件已加载且回读一致后才移至回收站。
+
+`scripts/compact-history.mjs` 只用于离线备份，默认仅统计。备份路径后加 `--all` 可纳入近期记录，指定 `--output 全新目录` 才生成副本。已存在同名归集文件的记录跳过，新版设备月文件原样保留。不要将副本叠加同步到真实库。

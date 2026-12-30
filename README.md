@@ -4,7 +4,7 @@
 
 周六有一场读书会。你可以先在收集箱写下「准备读书会分享」，在周历里留出周二下午的一个半小时。写讲稿时，从这条待办启动番茄计时。回到日历，任务旁就能看到当天完成的番茄数。
 
-待办、专注和习惯记录保存在你的笔记库里。支持 macOS、Windows、iPhone 和 Android，离线也能使用。
+待办、专注和习惯记录保存在你的笔记库里。每台设备自动按月保存新专注和习惯打卡，所有习惯共用当月的打卡文件。支持 macOS、Windows、iPhone 和 Android，离线也能使用。
 
 [下载最新版与版本说明](https://github.com/Franklittleboy/daily-flow/releases/latest) · [安装与升级](#安装与升级) · [更新日志](https://github.com/Franklittleboy/daily-flow/blob/feature/release-polish/CHANGELOG.md)
 
@@ -166,7 +166,7 @@ Windows 和 macOS 可在「设置 → DailyFlow」连接以下服务，支持同
 
 4. 选择「Latest version」，勾选「Enable after installing the plugin」，点击「Add plugin」完成安装。
 
-后续可以通过 BRAT 检查更新，也可以开启自动更新。
+后续可以通过 BRAT 检查更新，也可以开启自动更新。多台设备使用同一笔记库时，请在各端更新并重新加载插件，以便读取新写入的打卡记录。
 
 ### 方式二 · 手动安装
 
