@@ -20,19 +20,29 @@ function parseMonth(path, text) {
   return type === "focus" ? { text, sessions: rows } : { text, deletions: rows };
 }
 
-// The switch and writer ID live on this device only. Until all devices are
-// upgraded, read both formats but continue creating individual session files.
-function writerPath(app, item) {
-  if (app.loadLocalStorage("daily-flow-monthly-focus") !== true) return;
+// Never share the writer ID through the vault. If local persistence is unavailable
+// the original per-session writer can still save the completed focus.
+function writerId(app) {
   const key = "daily-flow-focus-writer";
-  let device = app.loadLocalStorage(key);
-  if (!device) {
-    device = crypto.randomUUID();
-    app.saveLocalStorage(key, device);
+  try {
+    let device = app.loadLocalStorage(key);
+    if (!device) {
+      device = crypto.randomUUID();
+      app.saveLocalStorage(key, device);
+      if (app.loadLocalStorage(key) !== device) return;
+    }
+    if (/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(device)) return device;
+  } catch {
+    return;
   }
-  if (!/^[a-f0-9-]{36}$/.test(device)) throw Error("专注设备编号无效");
+}
+
+function writerPath(app, item, automatic) {
+  if (!automatic && app.loadLocalStorage("daily-flow-monthly-focus") !== true) return;
+  const device = writerId(app);
+  if (!device) return;
   const month = formatLocalDate(new Date(item.startedAt)).slice(0, 7);
   return directory + "/focus-" + month + "-" + device + ".json";
 }
 
-module.exports = { directory, pattern, parseMonth, writerPath, validSession };
+module.exports = { directory, pattern, parseMonth, writerPath, writerId, validSession };

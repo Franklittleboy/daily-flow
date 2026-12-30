@@ -26,6 +26,8 @@ const { DesktopTaskReminders } = require("./desktop-task-reminders");
 
 const { MacFocusMenu } = require("./mac-focus-menu");
 const { VaultStore, MARKER, ATTACHMENTS, isRecord } = require("./vault-store");
+const { writerId } = require("./monthly-records");
+const { archiveDeletions } = require("./auto-archive");
 const { parseYaml, stringifyYaml } = require("obsidian");
 
 const NOTE_DRAFTS = "daily-flow-unsaved-notes";
@@ -61,11 +63,12 @@ class DailyFlowPlugin extends Plugin {
   async initialize() {
     const config = await this.loadData();
     if (this.stopped) return;
+    this.monthlyFocus = true;
     this.store = new VaultStore(this, { parseYaml, stringifyYaml });
     this.habits = new HabitStore(this.app.vault, () => {
       if (this.stopped) return;
       for (const { view } of this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)) view.refreshHabits?.();
-    }, error => new Notice("习惯文件读取失败。" + error.message, 10000));
+    }, error => new Notice("习惯文件读取失败。" + error.message, 10000), () => writerId(this.app));
     this.app.workspace.onLayoutReady(() => {
       if (!this.stopped) this.watchDataFolder();
     });
@@ -168,8 +171,26 @@ class DailyFlowPlugin extends Plugin {
       if (this.app.vault.getAbstractFileByPath) {
         const seen = new Map();
         let day = habitToday();
+        let nextArchive = Date.now() + 15000;
+        const maintain = async () => {
+          if (this.stopped || Date.now() < nextArchive) return;
+          const store = this.store;
+          const idle = () => !this.stopped && this.store === store && this.data === this.saved &&
+            !this.changedPaths?.size && !document.hidden &&
+            !document.activeElement?.closest("input, textarea, [contenteditable=true]");
+          if (!idle()) return;
+          nextArchive = Infinity;
+          try {
+            await archiveDeletions(store, idle);
+            nextArchive = Date.now() + (idle() ? 6 * 3600000 : 60000);
+          } catch (error) {
+            console.warn("DailyFlow 删除标记归集将在稍后重试", error);
+            nextArchive = Date.now() + 3600000;
+          }
+        };
         const check = () => {
           if (this.stopped) return;
+          maintain();
           if (day !== habitToday()) {
             day = habitToday();
             seen.clear();
@@ -179,6 +200,8 @@ class DailyFlowPlugin extends Plugin {
           if (names.length) new Notice("习惯打卡 · " + names.join("、"), 30000);
         };
         this.habits.open().then(check).catch(this.habits.report);
+        const deferred = timers.setTimeout(maintain, 15000);
+        this.register(() => timers.clearTimeout(deferred));
         const minute = timers.setInterval(check, 60000);
         this.register(() => timers.clearInterval(minute));
       }

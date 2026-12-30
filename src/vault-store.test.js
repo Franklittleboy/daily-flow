@@ -298,3 +298,34 @@ test("blocked or unavailable local caches fall back to the vault without creatin
   assert.deepEqual(await newStore().open(await plugin.loadData()), raw);
   assert.deepEqual((await adapter.list("DailyFlow")).files, [MARKER]);
 });
+
+test("automatic focus storage appends per device, survives restarts and never overwrites a different device", async t => {
+  const { plugin, raw, store, newStore, adapter } = await fixture(t);
+  plugin.monthlyFocus = true;
+  await store.save(await store.open(null), raw);
+  const first = store.paths.focusSessions.get("focus1");
+  assert.match(first, /^DailyFlow\/Archive\/focus-2026-12-[a-f0-9-]+\.json$/);
+  const append = (data, id) => ({ ...data, focusSessions: [...data.focusSessions, { ...data.focusSessions[0], id }] });
+  const second = newStore();
+  const data = await second.open(await plugin.loadData());
+  await second.save(data, append(data, "second"));
+  assert.equal(second.paths.focusSessions.get("second"), first);
+  const saved = await adapter.read(first);
+  const local = new Map();
+  const phone = new VaultStore({ ...plugin, app: { ...plugin.app, loadLocalStorage: k => local.get(k),
+    saveLocalStorage: (k, v) => local.set(k, v) } }, { parseYaml: JSON.parse });
+  const offline = await phone.open(await plugin.loadData());
+  await phone.save(offline, append(offline, "phone"));
+  assert.notEqual(phone.paths.focusSessions.get("phone"), first);
+  assert.equal(await adapter.read(first), saved);
+  assert.equal((await newStore().open(await plugin.loadData())).focusSessions.length, 3);
+});
+
+test("missing device storage falls back to an independent focus record", async t => {
+  const { plugin, store, raw, newStore } = await fixture(t);
+  plugin.monthlyFocus = true;
+  plugin.app.saveLocalStorage = () => {};
+  await store.save(await store.open(null), raw);
+  assert.ok(store.paths.focusSessions.get("focus1").startsWith("DailyFlow/Focus/"));
+  assert.deepEqual((await newStore().open(await plugin.loadData())).focusSessions, raw.focusSessions);
+});

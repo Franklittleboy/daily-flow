@@ -36949,19 +36949,28 @@ var require_monthly_records = __commonJS({
       }
       return type === "focus" ? { text, sessions: rows } : { text, deletions: rows };
     }
-    function writerPath(app, item) {
-      if (app.loadLocalStorage("daily-flow-monthly-focus") !== true) return;
+    function writerId2(app) {
       const key = "daily-flow-focus-writer";
-      let device = app.loadLocalStorage(key);
-      if (!device) {
-        device = crypto.randomUUID();
-        app.saveLocalStorage(key, device);
+      try {
+        let device = app.loadLocalStorage(key);
+        if (!device) {
+          device = crypto.randomUUID();
+          app.saveLocalStorage(key, device);
+          if (app.loadLocalStorage(key) !== device) return;
+        }
+        if (/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(device)) return device;
+      } catch {
+        return;
       }
-      if (!/^[a-f0-9-]{36}$/.test(device)) throw Error("\u4E13\u6CE8\u8BBE\u5907\u7F16\u53F7\u65E0\u6548");
+    }
+    function writerPath(app, item, automatic) {
+      if (!automatic && app.loadLocalStorage("daily-flow-monthly-focus") !== true) return;
+      const device = writerId2(app);
+      if (!device) return;
       const month = formatLocalDate(new Date(item.startedAt)).slice(0, 7);
       return directory + "/focus-" + month + "-" + device + ".json";
     }
-    module2.exports = { directory, pattern, parseMonth, writerPath, validSession };
+    module2.exports = { directory, pattern, parseMonth, writerPath, writerId: writerId2, validSession };
   }
 });
 
@@ -37304,7 +37313,7 @@ var require_vault_store = __commonJS({
               throw Error("\u4E0D\u80FD\u8986\u76D6\u5DF2\u5F52\u96C6\u7684\u5386\u53F2\u8BB0\u5F55 " + existing);
             }
             if (existing && this.records.get(existing)?.deletions) throw Error("\u4E0D\u80FD\u8986\u76D6\u5386\u53F2\u5220\u9664\u6807\u8BB0 " + existing);
-            const target = !existing && key === "focusSessions" && monthly.writerPath(this.app, item);
+            const target = !existing && key === "focusSessions" && monthly.writerPath(this.app, item, this.plugin.monthlyFocus);
             if (target) {
               if (!batches.has(target)) batches.set(target, []);
               batches.get(target).push(item);
@@ -37327,7 +37336,7 @@ var require_vault_store = __commonJS({
           for (const [path, added] of batches) {
             const focus = [...this.records.get(path)?.sessions || [], ...added];
             const month = monthly.pattern.exec(path)[2];
-            await this.writeRecord(path, JSON.stringify({ version: 1, month, focus }, null, 2));
+            await this.writeRecord(path, JSON.stringify({ version: 1, month, focus }));
             for (const session of added) files.set(session.id, path);
           }
           if (key === "tasks" && old) {
@@ -37343,6 +37352,69 @@ var require_vault_store = __commonJS({
       }
     };
     module2.exports = { VaultStore: VaultStore2, MARKER: MARKER2, ATTACHMENTS: ATTACHMENTS2, isRecord: isRecord2 };
+  }
+});
+
+// src/auto-archive.js
+var require_auto_archive = __commonJS({
+  "src/auto-archive.js"(exports2, module2) {
+    var { formatLocalDate } = require_core();
+    var { directory, writerId: writerId2, parseMonth } = require_monthly_records();
+    var day = 864e5;
+    var marker = /^---\r?\nid: (task-[a-z0-9-]+)\r?\ndailyFlowDeleted: true\r?\n---\r?\n?$/;
+    async function archiveDeletions2({ app, records }, idle, now = Date.now()) {
+      const vault = app.vault;
+      if (!idle() || !vault.trash) return;
+      const published = /* @__PURE__ */ new Map(), groups = /* @__PURE__ */ new Map();
+      for (const [path, record] of records) {
+        for (const id of record.deletions || []) published.set(id, path);
+      }
+      let remaining = 32;
+      for (const [path, record] of records) {
+        const id = record.deleted;
+        if (!id || !/^DailyFlow\/Tasks\/[^/]+\.md$/.test(path) || marker.exec(record.text)?.[1] !== id) continue;
+        const file = vault.getAbstractFileByPath(path);
+        const modified = file?.stat?.mtime;
+        if (!(modified > 0 && modified <= now - day)) continue;
+        if (!idle()) return;
+        const copy = published.get(id);
+        if (copy) {
+          const archive = vault.getAbstractFileByPath(copy);
+          if (!(archive?.stat?.mtime > 0 && archive.stat.mtime <= now - day)) continue;
+          if (await vault.read(archive) !== records.get(copy).text || !idle()) continue;
+          if (await vault.read(file) !== record.text || file.stat.mtime !== modified || !idle() || vault.getAbstractFileByPath(path) !== file || vault.getAbstractFileByPath(copy) !== archive) continue;
+          await vault.trash(file, true);
+        } else {
+          if (await vault.read(file) !== record.text || file.stat.mtime !== modified) continue;
+          const month = formatLocalDate(new Date(modified)).slice(0, 7);
+          if (!groups.has(month)) groups.set(month, []);
+          groups.get(month).push(id);
+        }
+        if (!--remaining) break;
+      }
+      if (!groups.size || !idle()) return;
+      const device = writerId2(app);
+      if (!device) return;
+      if (!vault.getAbstractFileByPath(directory)) await vault.createFolder(directory);
+      for (const [month, ids] of groups) {
+        if (!idle()) return;
+        const path = directory + "/deleted-" + month + "-" + device + ".json";
+        const file = vault.getAbstractFileByPath(path);
+        const prior = records.get(path);
+        if (Boolean(file) !== Boolean(prior)) continue;
+        const text = JSON.stringify({ version: 1, month, deleted: [...prior?.deletions || [], ...ids] });
+        parseMonth(path, text);
+        if (file) {
+          await vault.process(file, (current) => {
+            if (!idle() || current !== prior.text) throw Error("\u5F52\u96C6\u6587\u4EF6\u6B63\u5728\u540C\u6B65");
+            return text;
+          });
+        } else await vault.create(path, text);
+        const saved = vault.getAbstractFileByPath(path);
+        if (!saved || await vault.read(saved) !== text) throw Error("\u5220\u9664\u6807\u8BB0\u5F52\u96C6\u6821\u9A8C\u5931\u8D25");
+      }
+    }
+    module2.exports = { archiveDeletions: archiveDeletions2 };
   }
 });
 
@@ -37374,6 +37446,8 @@ var { DesktopFocusDisplay } = require_desktop_focus_display();
 var { DesktopTaskReminders } = require_desktop_task_reminders();
 var { MacFocusMenu } = require_mac_focus_menu();
 var { VaultStore, MARKER, ATTACHMENTS, isRecord } = require_vault_store();
+var { writerId } = require_monthly_records();
+var { archiveDeletions } = require_auto_archive();
 var { parseYaml, stringifyYaml } = require("obsidian");
 var NOTE_DRAFTS = "daily-flow-unsaved-notes";
 var VIEW_TYPE_DAILY_FLOW = "daily-flow-view";
@@ -37404,11 +37478,12 @@ var DailyFlowPlugin = class extends Plugin {
   async initialize() {
     const config = await this.loadData();
     if (this.stopped) return;
+    this.monthlyFocus = true;
     this.store = new VaultStore(this, { parseYaml, stringifyYaml });
     this.habits = new HabitStore(this.app.vault, () => {
       if (this.stopped) return;
       for (const { view } of this.app.workspace.getLeavesOfType(VIEW_TYPE_DAILY_FLOW)) view.refreshHabits?.();
-    }, (error) => new Notice("\u4E60\u60EF\u6587\u4EF6\u8BFB\u53D6\u5931\u8D25\u3002" + error.message, 1e4));
+    }, (error) => new Notice("\u4E60\u60EF\u6587\u4EF6\u8BFB\u53D6\u5931\u8D25\u3002" + error.message, 1e4), () => writerId(this.app));
     this.app.workspace.onLayoutReady(() => {
       if (!this.stopped) this.watchDataFolder();
     });
@@ -37512,8 +37587,24 @@ var DailyFlowPlugin = class extends Plugin {
       if (this.app.vault.getAbstractFileByPath) {
         const seen = /* @__PURE__ */ new Map();
         let day = habitToday();
+        let nextArchive = Date.now() + 15e3;
+        const maintain = async () => {
+          if (this.stopped || Date.now() < nextArchive) return;
+          const store = this.store;
+          const idle = () => !this.stopped && this.store === store && this.data === this.saved && !this.changedPaths?.size && !document.hidden && !document.activeElement?.closest("input, textarea, [contenteditable=true]");
+          if (!idle()) return;
+          nextArchive = Infinity;
+          try {
+            await archiveDeletions(store, idle);
+            nextArchive = Date.now() + (idle() ? 6 * 36e5 : 6e4);
+          } catch (error) {
+            console.warn("DailyFlow \u5220\u9664\u6807\u8BB0\u5F52\u96C6\u5C06\u5728\u7A0D\u540E\u91CD\u8BD5", error);
+            nextArchive = Date.now() + 36e5;
+          }
+        };
         const check = () => {
           if (this.stopped) return;
+          maintain();
           if (day !== habitToday()) {
             day = habitToday();
             seen.clear();
@@ -37523,6 +37614,8 @@ var DailyFlowPlugin = class extends Plugin {
           if (names.length) new Notice("\u4E60\u60EF\u6253\u5361 \xB7 " + names.join("\u3001"), 3e4);
         };
         this.habits.open().then(check).catch(this.habits.report);
+        const deferred = timers.setTimeout(maintain, 15e3);
+        this.register(() => timers.clearTimeout(deferred));
         const minute = timers.setInterval(check, 6e4);
         this.register(() => timers.clearInterval(minute));
       }

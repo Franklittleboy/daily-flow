@@ -296,7 +296,7 @@ class VaultStore {
           throw Error("不能覆盖已归集的历史记录 " + existing);
         }
         if (existing && this.records.get(existing)?.deletions) throw Error("不能覆盖历史删除标记 " + existing);
-        const target = !existing && key === "focusSessions" && monthly.writerPath(this.app, item);
+        const target = !existing && key === "focusSessions" && monthly.writerPath(this.app, item, this.plugin.monthlyFocus);
         if (target) {
           if (!batches.has(target)) batches.set(target, []);
           batches.get(target).push(item);
@@ -319,7 +319,7 @@ class VaultStore {
       for (const [path, added] of batches) {
         const focus = [...(this.records.get(path)?.sessions || []), ...added];
         const month = monthly.pattern.exec(path)[2];
-        await this.writeRecord(path, JSON.stringify({ version: 1, month, focus }, null, 2));
+        await this.writeRecord(path, JSON.stringify({ version: 1, month, focus }));
         for (const session of added) files.set(session.id, path);
       }
       if (key === "tasks" && old) {
