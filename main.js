@@ -37525,11 +37525,11 @@ var DailyFlowPlugin = class extends Plugin {
         return calendar;
       });
       this.registerDomEvent(document, "visibilitychange", () => {
-        if (!document.hidden) this.syncCalendars();
+        if (!document.hidden) this.syncCalendars(true);
       });
     }
     if (this.calendars) {
-      this.registerInterval(window.setInterval(() => this.syncCalendars(), 6e4));
+      this.registerInterval(window.setInterval(() => this.syncCalendars(true), 6e4));
       this.syncCalendars();
     }
     const outlook = Platform.isDesktopApp && this.calendars?.find((calendar) => calendar instanceof OutlookCalendar);
@@ -37599,8 +37599,23 @@ var DailyFlowPlugin = class extends Plugin {
       leaf.view.openTaskDetail(task);
     }
   }
-  syncCalendars() {
-    this.calendars?.forEach((calendar) => calendar.sync());
+  syncCalendars(force = false) {
+    if (!this.calendars) return;
+    const tasks = this.data.tasks;
+    if (!force && tasks === this.lastCalendarTasks) return;
+    this.lastCalendarTasks = tasks;
+    const scheduled = /* @__PURE__ */ new Map();
+    for (const task of tasks) {
+      if (task.kind === "note" || !task.dueDate || !task.schedule) continue;
+      scheduled.set(task.id, task);
+    }
+    const previous = this.scheduledTasks;
+    this.scheduledTasks = scheduled;
+    if (!force && previous?.size === scheduled.size && [...scheduled].every(([id, task]) => {
+      const old = previous.get(id);
+      return old === task || old && task.title === old.title && task.completed === old.completed && task.dueDate === old.dueDate && JSON.stringify(task.schedule) === JSON.stringify(old.schedule);
+    })) return;
+    this.calendars.forEach((calendar) => calendar.sync());
   }
   showDataFolder(show) {
     document.body.classList.toggle("daily-flow-hide-data", !show);

@@ -355,3 +355,25 @@ test("the habit context menu targets the clicked calendar day even for a past en
   entries("2026-12-20")[0].context(event);
   assert.deepEqual(calls, [[ui, item, "2026-12-20", event, "calendar"]]);
 });
+
+test("calendar scheduler ignores notes, sorting and display settings but keeps timed changes and retries", () => {
+  const mod = { exports: {} };
+  require("node:vm").runInNewContext(source, { module: mod, require: name => name === "obsidian" ? {
+    ItemView: class {}, Modal: class {}, Plugin: class {}, PluginSettingTab: class {}
+  } : require(name) });
+  const plugin = new mod.exports();
+  let calls = 0;
+  plugin.calendars = [{ sync: () => calls++ }];
+  const task = { id: "a", title: "A", dueDate: "2026-12-01", schedule: { key: "key", start: "09:00" } };
+  const update = row => { plugin.data = { tasks: [row, { id: "b", title: "B" }] }; plugin.syncCalendars(); };
+  update(task);
+  update({ ...task, note: "输入正文", listRank: 3, attachments: [{}] });
+  plugin.syncCalendars();
+  assert.equal(calls, 1);
+  plugin.syncCalendars(true);
+  update({ ...task, title: "C" });
+  update({ ...task, schedule: { ...task.schedule, start: "10:00" } });
+  update({ ...task, completed: true });
+  update({ ...task, schedule: undefined });
+  assert.equal(calls, 6);
+});
