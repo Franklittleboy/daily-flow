@@ -76,14 +76,31 @@ function mountWindowsPanel() {
     for (const id of ["today", "future", "undated"]) el(id).setAttribute("aria-pressed", String(id === tab));
   }
 
-  window.paintFocus = (next, tasks) => {
+  let lastPaint = 0, lastTasks = 0;
+  window.paintFocus = (next, tasks, sequence = lastPaint + 1) => {
+    if (tasks && sequence > lastTasks) {
+      lastTasks = sequence;
+      data = tasks;
+      if (sequence <= lastPaint && state?.expanded) renderTasks();
+    }
+    if (sequence <= lastPaint) return;
+    lastPaint = sequence;
+    if (state?.progress !== next.progress) {
+      el("ring").style.setProperty("--progress", Math.min(1, Math.max(0, next.progress)) + "turn");
+    }
+    if (state?.time !== next.time) el("time").textContent = next.time;
+    if (state?.wait !== next.wait) el("wait").textContent = next.wait || "";
+    if (state && state.phase === next.phase && state.sessionId === next.sessionId &&
+        state.revision === next.revision && state.binding === next.binding && state.expanded === next.expanded && !tasks) {
+      state = next;
+      return;
+    }
     const opened = next.expanded && !state?.expanded;
     const closed = !next.expanded && state?.expanded;
     if (state?.revision !== next.revision || state?.sessionId !== next.sessionId) {
       document.querySelector("dialog[open]")?.close();
     }
     state = next;
-    if (tasks) data = tasks;
     const active = ["running", "paused"].includes(next.phase);
     const finished = next.phase === "finished";
     const resting = next.phase === "break";
@@ -96,20 +113,17 @@ function mountWindowsPanel() {
     el("rest").hidden = !finished;
     el("skip").hidden = !(resting || finished);
     el("tomato").hidden = !finished;
-    el("ring").style.setProperty("--progress", Math.min(1, Math.max(0, next.progress)) + "turn");
     el("binding").hidden = !(active || ready);
     el("taskName").textContent = next.binding;
     el("taskName").title = next.binding;
     el("label").hidden = !resting;
     el("next").hidden = !ready;
-    el("time").textContent = next.time;
     el("wait").hidden = !finished;
-    el("wait").textContent = next.wait || "";
     el("card").classList.toggle("complete", finished);
     el("card").classList.toggle("resting", resting);
     el("picker").hidden = !next.expanded;
     if (opened) { tab = "today"; el("search").value = ""; el("search").focus(); }
-    if (next.expanded && (opened || tasks)) renderTasks();
+    if (next.expanded && data && (opened || tasks)) renderTasks();
     if (closed && (active || ready)) el("binding").focus();
   };
 

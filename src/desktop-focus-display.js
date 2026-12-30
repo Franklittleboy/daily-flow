@@ -70,12 +70,13 @@ class DesktopFocusDisplay {
       ...COMPACT, title: "DailyFlow 专注", useContentSize: true, frame: false,
       alwaysOnTop: true, show: false, skipTaskbar: true, transparent: true,
       resizable: false, maximizable: false, minimizable: false,
-      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false }
+      webPreferences: { backgroundThrottling: false, sandbox: true, contextIsolation: true, nodeIntegration: false }
     });
     this.win = win;
     win.removeMenu();
     win.on("always-on-top-changed", (_event, onTop) => {
-      if (onTop === false) this.checkOnTop(win, true);
+      // A delayed notification can arrive after Windows has already restored the window.
+      if (onTop === false) this.checkOnTop(win, false);
     });
     win.once("closed", () => {
       if (this.win === win) this.disposeSurface();
@@ -93,16 +94,27 @@ class DesktopFocusDisplay {
   }
 
   checkOnTop(win, raise) {
-    if (this.win !== win || !this.ready) return;
-    this.nextTopCheck = this.now() + TOP_CHECK_MS;
+    if (this.win !== win || !this.ready || this.checkingTop) return;
+    this.checkingTop = true;
+    const now = this.now();
     try {
       if (win.isDestroyed() || win.isVisible?.() === false) return;
       const lost = win.isAlwaysOnTop?.() === false;
-      if (lost) win.setAlwaysOnTop(true);
+      if (!raise && lost && now < this.retryTopAfter) {
+        this.nextTopCheck = this.retryTopAfter;
+        return;
+      }
+      if (raise || now >= this.nextTopCheck || this.nextTopCheck == null || lost) this.nextTopCheck = now + TOP_CHECK_MS;
+      if (lost) {
+        this.retryTopAfter = now + 1000;
+        win.setAlwaysOnTop(true);
+      }
       if (raise || lost) win.moveTop?.();
     } catch (error) {
       // A native window error must not close the timer or end the break.
       console.warn("DailyFlow Windows focus window stacking", error);
+    } finally {
+      this.checkingTop = false;
     }
   }
 
@@ -137,9 +149,9 @@ class DesktopFocusDisplay {
     };
     if (round) {
       if (round.phase === "break") {
-        const remaining = round.breakEnd - now;
-        state.time = formatSeconds(Math.ceil(remaining / 1000));
-        state.progress = 1 - remaining / BREAK_MS;
+        const seconds = Math.ceil((round.breakEnd - now) / 1000);
+        state.time = formatSeconds(seconds);
+        state.progress = 1 - seconds * 1000 / BREAK_MS;
       } else if (round.phase === "finished") {
         state.time = formatSeconds(round.focus.plannedSeconds);
         state.wait = "+" + formatSeconds(Math.floor((now - round.finishedAt) / 1000));
@@ -166,7 +178,8 @@ class DesktopFocusDisplay {
     const json = JSON.stringify(state);
     if (this.lastState === json && !taskData) return;
     this.lastState = json;
-    await this.win.webContents.executeJavaScript('window.paintFocus(' + json + ',' + (JSON.stringify(taskData) || 'null') + ')');
+    const seq = this.paintSequence = (this.paintSequence || 0) + 1;
+    await this.win.webContents.executeJavaScript('window.paintFocus(' + json + ',' + (JSON.stringify(taskData) || 'null') + ',' + seq + ')');
   }
 
   async listen(win) {
@@ -239,7 +252,7 @@ class DesktopFocusDisplay {
     const win = this.win;
     this.win = null;
     this.ready = this.expanded = false;
-    this.nextTopCheck = null;
+    this.nextTopCheck = this.retryTopAfter = null;
     this.sentTasks = null;
     this.lastState = "";
     if (win && !win.isDestroyed()) win.destroy();

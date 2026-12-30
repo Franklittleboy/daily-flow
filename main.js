@@ -35511,14 +35511,30 @@ var require_windows_focus_panel = __commonJS({
         }
         for (const id of ["today", "future", "undated"]) el(id).setAttribute("aria-pressed", String(id === tab));
       }
-      window.paintFocus = (next, tasks) => {
+      let lastPaint = 0, lastTasks = 0;
+      window.paintFocus = (next, tasks, sequence = lastPaint + 1) => {
+        if (tasks && sequence > lastTasks) {
+          lastTasks = sequence;
+          data = tasks;
+          if (sequence <= lastPaint && state?.expanded) renderTasks();
+        }
+        if (sequence <= lastPaint) return;
+        lastPaint = sequence;
+        if (state?.progress !== next.progress) {
+          el("ring").style.setProperty("--progress", Math.min(1, Math.max(0, next.progress)) + "turn");
+        }
+        if (state?.time !== next.time) el("time").textContent = next.time;
+        if (state?.wait !== next.wait) el("wait").textContent = next.wait || "";
+        if (state && state.phase === next.phase && state.sessionId === next.sessionId && state.revision === next.revision && state.binding === next.binding && state.expanded === next.expanded && !tasks) {
+          state = next;
+          return;
+        }
         const opened = next.expanded && !state?.expanded;
         const closed = !next.expanded && state?.expanded;
         if (state?.revision !== next.revision || state?.sessionId !== next.sessionId) {
           document.querySelector("dialog[open]")?.close();
         }
         state = next;
-        if (tasks) data = tasks;
         const active = ["running", "paused"].includes(next.phase);
         const finished = next.phase === "finished";
         const resting = next.phase === "break";
@@ -35531,15 +35547,12 @@ var require_windows_focus_panel = __commonJS({
         el("rest").hidden = !finished;
         el("skip").hidden = !(resting || finished);
         el("tomato").hidden = !finished;
-        el("ring").style.setProperty("--progress", Math.min(1, Math.max(0, next.progress)) + "turn");
         el("binding").hidden = !(active || ready);
         el("taskName").textContent = next.binding;
         el("taskName").title = next.binding;
         el("label").hidden = !resting;
         el("next").hidden = !ready;
-        el("time").textContent = next.time;
         el("wait").hidden = !finished;
-        el("wait").textContent = next.wait || "";
         el("card").classList.toggle("complete", finished);
         el("card").classList.toggle("resting", resting);
         el("picker").hidden = !next.expanded;
@@ -35548,7 +35561,7 @@ var require_windows_focus_panel = __commonJS({
           el("search").value = "";
           el("search").focus();
         }
-        if (next.expanded && (opened || tasks)) renderTasks();
+        if (next.expanded && data && (opened || tasks)) renderTasks();
         if (closed && (active || ready)) el("binding").focus();
       };
       el("toggle").onclick = () => send(state.phase === "paused" ? "resume" : "pause");
@@ -35689,12 +35702,12 @@ var require_desktop_focus_display = __commonJS({
           resizable: false,
           maximizable: false,
           minimizable: false,
-          webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false }
+          webPreferences: { backgroundThrottling: false, sandbox: true, contextIsolation: true, nodeIntegration: false }
         });
         this.win = win;
         win.removeMenu();
         win.on("always-on-top-changed", (_event, onTop) => {
-          if (onTop === false) this.checkOnTop(win, true);
+          if (onTop === false) this.checkOnTop(win, false);
         });
         win.once("closed", () => {
           if (this.win === win) this.disposeSurface();
@@ -35711,15 +35724,26 @@ var require_desktop_focus_display = __commonJS({
         }).catch((error) => this.fail(error, win));
       }
       checkOnTop(win, raise) {
-        if (this.win !== win || !this.ready) return;
-        this.nextTopCheck = this.now() + TOP_CHECK_MS;
+        if (this.win !== win || !this.ready || this.checkingTop) return;
+        this.checkingTop = true;
+        const now = this.now();
         try {
           if (win.isDestroyed() || win.isVisible?.() === false) return;
           const lost = win.isAlwaysOnTop?.() === false;
-          if (lost) win.setAlwaysOnTop(true);
+          if (!raise && lost && now < this.retryTopAfter) {
+            this.nextTopCheck = this.retryTopAfter;
+            return;
+          }
+          if (raise || now >= this.nextTopCheck || this.nextTopCheck == null || lost) this.nextTopCheck = now + TOP_CHECK_MS;
+          if (lost) {
+            this.retryTopAfter = now + 1e3;
+            win.setAlwaysOnTop(true);
+          }
           if (raise || lost) win.moveTop?.();
         } catch (error) {
           console.warn("DailyFlow Windows focus window stacking", error);
+        } finally {
+          this.checkingTop = false;
         }
       }
       resize(expand) {
@@ -35754,9 +35778,9 @@ var require_desktop_focus_display = __commonJS({
         };
         if (round) {
           if (round.phase === "break") {
-            const remaining = round.breakEnd - now;
-            state.time = formatSeconds2(Math.ceil(remaining / 1e3));
-            state.progress = 1 - remaining / BREAK_MS;
+            const seconds = Math.ceil((round.breakEnd - now) / 1e3);
+            state.time = formatSeconds2(seconds);
+            state.progress = 1 - seconds * 1e3 / BREAK_MS;
           } else if (round.phase === "finished") {
             state.time = formatSeconds2(round.focus.plannedSeconds);
             state.wait = "+" + formatSeconds2(Math.floor((now - round.finishedAt) / 1e3));
@@ -35782,7 +35806,8 @@ var require_desktop_focus_display = __commonJS({
         const json = JSON.stringify(state);
         if (this.lastState === json && !taskData) return;
         this.lastState = json;
-        await this.win.webContents.executeJavaScript("window.paintFocus(" + json + "," + (JSON.stringify(taskData) || "null") + ")");
+        const seq = this.paintSequence = (this.paintSequence || 0) + 1;
+        await this.win.webContents.executeJavaScript("window.paintFocus(" + json + "," + (JSON.stringify(taskData) || "null") + "," + seq + ")");
       }
       async listen(win) {
         while (this.win === win) {
@@ -35852,7 +35877,7 @@ var require_desktop_focus_display = __commonJS({
         const win = this.win;
         this.win = null;
         this.ready = this.expanded = false;
-        this.nextTopCheck = null;
+        this.nextTopCheck = this.retryTopAfter = null;
         this.sentTasks = null;
         this.lastState = "";
         if (win && !win.isDestroyed()) win.destroy();

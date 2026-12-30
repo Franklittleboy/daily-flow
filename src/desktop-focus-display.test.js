@@ -80,6 +80,7 @@ test("only the current window appears, and dismissing it lasts until the next se
   assert.equal(old.visible, undefined);
   assert.equal(current.visible, true);
   assert.equal(current.options.alwaysOnTop, true);
+  assert.equal(current.options.webPreferences.backgroundThrottling, false);
   assert.match(current.writes[0], /"time":"00:02"/);
   current.destroy();
   display.update(reading("00:03"));
@@ -362,4 +363,35 @@ test("Windows break label, time and ring share the sampled rest color", () => {
   assert.match(html, /\.resting\{--rest:#0cce9b\}/);
   assert.match(html, /\.resting #ring\{--blue:var\(--rest\)\}/);
   assert.match(html, /\.resting #time,\.resting #label\{color:var\(--rest\)\}/);
+});
+
+test("Windows ignores stale topmost notifications and prevents repair feedback during a break", async () => {
+  const { display, win, advance, click } = await windowsClock();
+  await advance(1500000);
+  await click("rest");
+  const raised = win.raises;
+  for (let i = 0; i < 20; i++) win.emit("always-on-top-changed", {}, false);
+  assert.equal(win.raises, raised);
+  win.top = false;
+  const repair = win.setAlwaysOnTop;
+  win.setAlwaysOnTop = function(value) {
+    this.emit("always-on-top-changed", {}, false);
+    repair.call(this, value);
+  };
+  win.emit("always-on-top-changed", {}, false);
+  assert.equal(win.repairs, 1);
+  assert.equal(win.raises, raised + 1);
+  display.close();
+});
+
+test("Windows break refreshes once per displayed second, even when the host queues extra ticks", async () => {
+  const { display, win, advance, click } = await windowsClock();
+  const frames = [];
+  win.webContents.executeJavaScript = async script => runInNewContext(script, { window: { paintFocus: frame => frames.push(frame) } });
+  await advance(1500000);
+  await click("rest");
+  for (let i = 0; i < 8; i++) await advance(125);
+  assert.deepEqual(frames.map(frame => frame.time), ["25:00", "10:00", "09:59"]);
+  assert.equal(display.win, win);
+  display.close();
 });
